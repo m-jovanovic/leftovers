@@ -21,7 +21,9 @@
       <button class="button strong" onclick={() => store.addFolder()}>Add a folder</button>
     {:else if summary}
       <h1>{summary.lead} <mark>probably done</mark></h1>
-      <p>{summary.detail}</p>
+      <p>
+        {#each summary.detail as sentence (sentence)}<span class="fact">{sentence} </span>{/each}
+      </p>
     {:else if store.groups}
       <h1>Nothing left behind</h1>
       <p>No linked worktrees or running dev servers in the folders Leftovers looks in.</p>
@@ -97,6 +99,10 @@
     margin-top: 5px;
     color: var(--ink-soft);
     text-wrap: pretty;
+  }
+
+  .fact {
+    display: block;
   }
 
   .strong {

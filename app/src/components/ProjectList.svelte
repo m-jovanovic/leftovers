@@ -39,7 +39,7 @@
 
 <style>
   section {
-    padding-bottom: 26px;
+    padding-bottom: 22px;
   }
 
   .project {
@@ -49,8 +49,9 @@
     display: flex;
     align-items: baseline;
     gap: 10px;
-    padding: 12px var(--gutter) 8px;
+    padding: 14px var(--gutter) 8px;
     background: var(--shelf);
+    border-bottom: 1px solid var(--line);
   }
 
   h2 {
@@ -74,10 +75,6 @@
     white-space: nowrap;
     color: var(--ink-soft);
     font-size: var(--size-small);
-  }
-
-  ul {
-    border-bottom: 1px solid var(--line);
   }
 
   @media (max-width: 460px) {

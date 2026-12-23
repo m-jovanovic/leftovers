@@ -63,14 +63,18 @@
       <span class="name">
         <Icon name={item.kind} />
         <b>{item.name}</b>
-        {#if item.kind === "process" && item.inside}<span class="inside">in {item.inside}</span>{/if}
+        {#if item.kind === "process" && item.inside}
+          <span class="inside">in {item.inside}</span>
+        {:else if item.kind === "worktree" && item.worktree.branch === null}
+          <span class="inside">no branch</span>
+        {/if}
       </span>
       <span class="reason">{item.reason}</span>
     </span>
     <span class={["port", { none: item.ports.length === 0 }]}>
       {#if item.ports[0]}
         <span class="code"
-          >:{item.ports[0].port}{#if item.ports.length > 1}<span class="more"> +{item.ports.length - 1}</span
+          >:{item.ports[0].port}{#if item.ports.length > 1}<span class="more">+{item.ports.length - 1}</span
             >{/if}</span
         >
         {#if exposed}<span class="exposed">on your network</span>{/if}
@@ -88,7 +92,7 @@
 
 <style>
   li {
-    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
   }
 
   .row {
@@ -167,6 +171,10 @@
     line-height: 18px;
   }
 
+  .more {
+    margin-left: 7px;
+  }
+
   .chevron {
     padding-top: 2px;
     color: var(--ink-soft);
@@ -182,43 +190,48 @@
 
   @media (max-width: 640px) {
     .row {
-      grid-template-columns: var(--label-width) auto minmax(0, 1fr) 16px;
+      display: flex;
+      flex-wrap: wrap;
       column-gap: 0;
     }
 
+    .row > :global(.label) {
+      flex: none;
+    }
+
     .main {
-      grid-column: 2 / 4;
-      padding: 0 10px 0 var(--column-gap);
+      flex: 1;
+      width: calc(100% - var(--label-width) - 16px);
+      padding: 0 8px 0 var(--column-gap);
     }
 
     .chevron {
-      grid-column: 4;
-      grid-row: 1;
+      order: 1;
+    }
+
+    /* Port and agent share a third line under the reason. */
+    .row::after {
+      content: "";
+      order: 2;
+      flex-basis: 100%;
     }
 
     .port,
     .agent {
-      grid-row: 2;
+      order: 3;
+      display: flex;
+      gap: 6px;
+      margin-right: 12px;
       font-size: var(--size-small);
       line-height: 18px;
     }
 
-    .port {
-      grid-column: 2;
-      display: flex;
-      gap: 6px;
-      padding-left: calc(var(--column-gap) + 23px);
+    .port:not(.none),
+    .port.none + .agent {
+      margin-left: calc(var(--label-width) + var(--column-gap) + 23px);
     }
 
-    .port:not(.none) + .agent {
-      padding-left: 12px;
-    }
-
-    .port.none {
-      padding-left: calc(var(--column-gap) + 23px);
-    }
-
-    .agent.none {
+    .none {
       display: none;
     }
   }

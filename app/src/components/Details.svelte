@@ -71,7 +71,11 @@
     {#each facts as fact, index (index)}
       <div class={{ wide: fact.wide }}>
         <dt>{fact.term}</dt>
-        <dd class={["select", { code: fact.code }]}>{fact.value}</dd>
+        <dd class={["select", { code: fact.code }]}>
+          {#if fact.term === "Command"}
+            {#each fact.value.split(" ") as word, at (at)}<span class="word">{word}</span>{" "}{/each}
+          {:else}{fact.value}{/if}
+        </dd>
       </div>
     {/each}
   </dl>
@@ -114,6 +118,12 @@
 
   dd {
     overflow-wrap: anywhere;
+  }
+
+  /* Break a command between its words, not at the dashes of an option. */
+  .word {
+    display: inline-block;
+    max-width: 100%;
   }
 
   .buttons {

@@ -6,7 +6,8 @@ import { countByStatus, type Group, type Item, type ProcessItem, type WorktreeIt
 export interface Summary {
   /** The headline up to the words "probably done", which are set as a label. */
   lead: string;
-  detail: string;
+  /** One sentence for each kind of thing. */
+  detail: string[];
 }
 
 export function summarise(groups: Group[]): Summary {
@@ -18,7 +19,7 @@ export function summarise(groups: Group[]): Summary {
   const processes = done.filter((item: Item): item is ProcessItem => item.kind === "process");
   return {
     lead: done.length === 1 ? "1 leftover is" : `${done.length} leftovers are`,
-    detail: [describeWorktrees(worktrees), describeProcesses(processes)].filter(Boolean).join(" "),
+    detail: [describeWorktrees(worktrees), describeProcesses(processes)].filter(Boolean),
   };
 }
 
@@ -43,10 +44,10 @@ function describeProcesses(items: ProcessItem[]): string {
   return `${plural(items.length, "process", "processes")}${idle ? " with nothing connected" : ""}, holding ${holding}.`;
 }
 
-function describeRest(inUse: number, unknown: number): string {
+function describeRest(inUse: number, unknown: number): string[] {
   const parts = [
     ...(inUse > 0 ? [`${plural(inUse, "item")} ${inUse === 1 ? "is" : "are"} in use`] : []),
     ...(unknown > 0 ? [`${inUse > 0 ? unknown : plural(unknown, "item")} could not be judged`] : []),
   ];
-  return parts.length > 0 ? `${joinWords(parts)}.` : "";
+  return parts.length > 0 ? [`${joinWords(parts)}.`] : [];
 }

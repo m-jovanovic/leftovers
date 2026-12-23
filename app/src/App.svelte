@@ -102,7 +102,7 @@
       </ul>
     {/if}
     <div class="line">
-      <span>Leftovers only looks. It never stops or deletes anything.</span>
+      <span>Leftovers only looks. It changes nothing.</span>
       {#if store.warnings.length > 0}
         <button
           aria-expanded={warningsOpen}
@@ -130,8 +130,7 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding-top: 6px;
-    scroll-padding: 48px 0 12px;
+    scroll-padding: 50px 0 12px;
     scrollbar-color: var(--edge) transparent;
     scrollbar-width: thin;
   }
@@ -145,7 +144,6 @@
     align-items: center;
     justify-content: space-between;
     gap: 24px;
-    margin-top: -6px;
     padding: 12px var(--gutter);
     background: var(--alarm-ground);
     color: var(--alarm);

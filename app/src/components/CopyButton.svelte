@@ -32,7 +32,6 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    transition: opacity var(--quick);
   }
 
   .hidden {
