@@ -65,7 +65,7 @@ pub enum Target {
     Volume(String),
 }
 
-/// What cleaning up one target takes. Only `plan` makes them.
+/// What cleaning up one target takes. Only `plan` makes ones that run.
 #[derive(Debug, Clone)]
 pub struct Plan {
     pub target: Target,
@@ -80,6 +80,19 @@ pub struct Plan {
     /// Every checkout of the scan, to sort processes the way it did.
     places: Vec<Place>,
     limits: Limits,
+}
+
+impl Plan {
+    /// For made-up data. `run` refuses it, because nothing backs its steps.
+    pub fn example(
+        target: Target,
+        title: String,
+        steps: Vec<Step>,
+        warning: Option<String>,
+    ) -> Self {
+        let (actions, places, limits) = Default::default();
+        Self { target, title, steps, warning, actions, places, limits }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

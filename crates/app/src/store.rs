@@ -215,11 +215,6 @@ impl Store {
         }
     }
 
-    /// Groups that match the search, whatever their status. Cheap.
-    pub fn found(&self) -> Rc<[Group]> {
-        self.found.clone()
-    }
-
     /// Counts for the filter tabs, after the search. Cheap.
     pub fn counts(&self) -> Counts {
         self.counts
@@ -666,7 +661,7 @@ mod tests {
                 Target::Worktree(_) => vec![step(&["stop", "77"]), step(&["remove"])],
                 _ => vec![step(&["one"]), step(&["two"])],
             };
-            Ok(Plan { target: target.clone(), title: String::new(), steps, warning: None })
+            Ok(Plan::example(target.clone(), String::new(), steps, None))
         }
 
         fn run(&self, plan: &Plan, done: &mut dyn FnMut(usize)) -> Result<(), String> {
@@ -792,7 +787,7 @@ mod tests {
             assert_eq!(names(store), ["b"]);
             assert_eq!(store.counts().all, 2, "the tabs count every status");
             store.set_query("nowhere".into(), cx);
-            assert!(store.found().is_empty() && store.visible().is_empty());
+            assert!(store.found.is_empty() && store.visible().is_empty());
             assert_eq!(store.counts(), Counts::default());
             store.show_everything(cx);
             assert_eq!(names(store), ["b", "a"]);

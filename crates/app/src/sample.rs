@@ -24,6 +24,7 @@ use crate::{
 };
 
 /// What `--sample=` takes.
+#[cfg(test)]
 pub const STATES: [&str; 11] = [
     "default",
     "first-run",
@@ -213,7 +214,7 @@ fn plan(report: &Report, target: &Target) -> Result<Plan, String> {
             (format!("Remove volume {name}"), steps, Some("The data in it is lost."))
         }
     };
-    Ok(Plan { target: target.clone(), title, steps, warning: warning.map(String::from) })
+    Ok(Plan::example(target.clone(), title, steps, warning.map(String::from)))
 }
 
 /// The abandoned processes and containers in a worktree, and how they go.
@@ -264,7 +265,7 @@ fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as i64)
 }
 
-/// The report for one of [`STATES`]. Anything else gets the default one.
+/// The report for one of `STATES`. Anything else gets the default one.
 pub fn report(state: &str) -> Report {
     let mut report = Report {
         schema_version: SCHEMA_VERSION,

@@ -1,15 +1,13 @@
 //! The Leftovers tray app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-// Until every part of the skeleton is filled in.
-#![allow(dead_code)]
 
 #[cfg(test)]
 mod fixtures;
 mod format;
 mod items;
 mod merged;
-mod sample;
 mod quit;
+mod sample;
 mod settings;
 mod single_instance;
 mod store;
@@ -61,6 +59,8 @@ fn main() {
     app.run(move |cx: &mut App| {
         // No Dock icon. Info.plist says so too, for the moment before this.
         cx.set_activation_policy(gpui::ActivationPolicy::Accessory);
+        cx.set_app_identity(APP_ID, "Leftovers");
+        cx.on_system_notification_response(|_, cx| window::show(cx));
         ui::init(cx);
 
         let store = cx.new(|cx| match &sample {

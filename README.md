@@ -28,7 +28,7 @@ For a worktree, process, container or volume, the app shows the exact commands a
 
 ## What it never does
 
-- It never deletes or stops anything on its own. There are no timers, and it never uses `--force`.
+- It never deletes or stops anything on its own. There are no timers, and it never forces git or Docker. On Windows, `taskkill` needs `/F` to stop a program without a window, and the command you see says so.
 - It never changes anything while scanning. It reads git with hooks, filters and background writes switched off, and never fetches.
 - It never starts Docker and never connects to Docker on another machine.
 - It never stores or shows the environment variables or commands of containers.

@@ -12,7 +12,7 @@ use crate::{Requests, store::Store, tray};
 
 /// The programs that scans and cleanups run. The app may have opened other
 /// things for the user, such as a file manager, and those stay.
-const PROGRAMS: [&str; 3] = ["git", "docker", "gh"];
+const PROGRAMS: [&str; 5] = ["git", "docker", "gh", "systemctl", "taskkill"];
 
 const PAUSE: Duration = Duration::from_millis(5);
 
