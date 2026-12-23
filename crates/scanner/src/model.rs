@@ -2,9 +2,9 @@
 //! `app/src/lib/types.ts` mirrors this file; change both together.
 //! All times are milliseconds since the Unix epoch.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -39,6 +39,7 @@ impl Default for Limits {
 #[serde(rename_all = "camelCase")]
 pub struct Project {
     /// The main checkout's path. Unique within a report.
+    #[serde(serialize_with = "lossy")]
     pub path: PathBuf,
     pub name: String,
     /// Linked worktrees only. The main checkout is the project itself.
@@ -67,6 +68,7 @@ pub enum Agent {
 #[serde(rename_all = "camelCase")]
 pub struct Worktree {
     /// Unique within a report.
+    #[serde(serialize_with = "lossy")]
     pub path: PathBuf,
     pub name: String,
     /// `None` when HEAD is detached.
@@ -97,8 +99,10 @@ pub struct Process {
     /// Short, recognisable name, such as "vite" or "npm run dev".
     pub name: String,
     pub command: String,
+    #[serde(serialize_with = "lossy")]
     pub cwd: PathBuf,
     /// The linked worktree it runs in. `None` for the main checkout.
+    #[serde(serialize_with = "lossy_option")]
     pub worktree_path: Option<PathBuf>,
     pub agent: Agent,
     pub status: Status,
@@ -124,4 +128,47 @@ pub struct Port {
     pub exposed: bool,
     /// Open connections to it right now.
     pub connections: u32,
+}
+
+/// JSON cannot hold a path that is not valid Unicode, and one odd folder must
+/// not cost the user the whole report.
+fn lossy<S: Serializer>(path: &Path, to: S) -> Result<S::Ok, S::Error> {
+    to.serialize_str(&path.to_string_lossy())
+}
+
+fn lossy_option<S: Serializer>(path: &Option<PathBuf>, to: S) -> Result<S::Ok, S::Error> {
+    path.as_ref().map(|path| path.to_string_lossy()).serialize(to)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_survives_paths_that_are_not_unicode() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let odd = PathBuf::from(std::ffi::OsString::from_vec(b"/code/\xff".to_vec()));
+        let process = Process {
+            pid: 1,
+            name: "odd".into(),
+            command: "odd".into(),
+            cwd: odd.clone(),
+            worktree_path: Some(odd),
+            agent: Agent::Unknown,
+            status: Status::Unknown,
+            reason: String::new(),
+            started_at: None,
+            started_by: None,
+            ports: Vec::new(),
+            child_count: 0,
+            memory_bytes: 0,
+            folder_missing: false,
+        };
+        let json = serde_json::to_value(&process).unwrap();
+        assert_eq!(json["cwd"], "/code/\u{fffd}");
+        assert_eq!(json["worktreePath"], "/code/\u{fffd}");
+        let none = Process { worktree_path: None, ..process };
+        assert!(serde_json::to_value(&none).unwrap()["worktreePath"].is_null());
+    }
 }

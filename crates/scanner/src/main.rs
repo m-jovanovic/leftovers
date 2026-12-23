@@ -50,9 +50,9 @@ fn main() -> ExitCode {
             process_age_hours: args.process_age_hours,
         },
     };
-    let mut report = scan(&options);
+    let report = scan(&options);
 
-    let printed = if args.json { print_json(&mut report) } else { print_text(&report, &options) };
+    let printed = if args.json { print_json(&report) } else { print_text(&report, &options) };
     match printed {
         // The reader has seen enough, as with `leftovers | head`.
         Err(error) if error.kind() != ErrorKind::BrokenPipe => {
@@ -63,8 +63,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn print_json(report: &mut Report) -> io::Result<()> {
-    make_paths_printable(report);
+fn print_json(report: &Report) -> io::Result<()> {
     let mut json = serde_json::to_vec(report)?;
     json.push(b'\n');
     let mut out = io::stdout().lock();
@@ -88,26 +87,6 @@ fn print_text(report: &Report, options: &Options) -> io::Result<()> {
         let _ = writeln!(io::stderr(), "Warning: {}", text::clean(warning));
     }
     printed
-}
-
-/// JSON cannot hold a path that is not valid Unicode, and one odd folder must
-/// not cost the user the whole report.
-fn make_paths_printable(report: &mut Report) {
-    let fix = |path: &mut PathBuf| {
-        if path.to_str().is_none() {
-            *path = path.to_string_lossy().into_owned().into();
-        }
-    };
-    for project in &mut report.projects {
-        fix(&mut project.path);
-        for worktree in &mut project.worktrees {
-            fix(&mut worktree.path);
-        }
-        for process in &mut project.processes {
-            fix(&mut process.cwd);
-            process.worktree_path.iter_mut().for_each(fix);
-        }
-    }
 }
 
 /// Shells do this on macOS and Linux, but not on Windows or in `--root=~/code`.
@@ -139,23 +118,5 @@ mod tests {
         assert_eq!(expand_home(Path::new("~/code")), home.join("code"));
         assert_eq!(expand_home(Path::new("~other/code")), Path::new("~other/code"));
         assert_eq!(expand_home(Path::new("code/~")), Path::new("code/~"));
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn json_survives_paths_that_are_not_unicode() {
-        use std::os::unix::ffi::OsStringExt;
-
-        let odd = PathBuf::from(std::ffi::OsString::from_vec(b"/code/\xff".to_vec()));
-        let mut report = scan(&Options::default());
-        report.projects = vec![leftovers::model::Project {
-            path: odd,
-            name: "odd".into(),
-            worktrees: Vec::new(),
-            processes: Vec::new(),
-        }];
-        assert!(serde_json::to_vec(&report).is_err());
-        make_paths_printable(&mut report);
-        assert!(serde_json::to_string(&report).unwrap().contains("/code/\u{fffd}"));
     }
 }
