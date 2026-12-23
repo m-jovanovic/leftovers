@@ -177,6 +177,45 @@ fn agent(words: &[&str], exe: &str, program: &str, title: &str, script: &str) ->
     None
 }
 
+/// Programs that detach themselves on purpose, so that a parent that has
+/// exited says nothing about whether they are still needed.
+pub fn detaches_itself(process: &RawProcess) -> bool {
+    let words = name::words(process);
+    let exe = process.exe.as_ref().map(|exe| exe.to_string_lossy()).unwrap_or_default();
+    let title = words.first().copied().unwrap_or_default();
+    let known = [exe.as_ref(), title].iter().any(|path| {
+        let program = name::program(path).to_ascii_lowercase();
+        matches!(
+            program.trim_end_matches(':'),
+            // Databases, queues and model servers.
+            "postgres" | "postmaster" | "mysqld" | "mariadbd" | "mongod" | "redis-server"
+                | "valkey-server" | "memcached" | "clickhouse" | "clickhouse-server"
+                | "cockroach" | "etcd" | "influxd" | "minio" | "meilisearch" | "nats-server"
+                | "sqlservr" | "ollama"
+                // Container engines and the virtual machines under them. They
+                // hold the ports that containers publish.
+                | "docker desktop" | "dockerd" | "docker-proxy" | "containerd" | "limactl"
+                | "colima" | "vfkit" | "krunkit" | "gvproxy" | "orbstack" | "orbstack helper"
+                | "rootlesskit" | "rootlessport" | "slirp4netns" | "pasta"
+                // Tunnels and shared connections.
+                | "ssh" | "autossh"
+                | "bazel" | "adb" | "sccache" | "eslint_d" | "prettierd"
+        ) || program.starts_with("com.docker.")
+            || program.starts_with("qemu-system-")
+    });
+    let script = name::script(&words).unwrap_or_default().replace('\\', "/");
+    known
+        // Build servers, kept for the next build.
+        || script.contains("/nx/src/daemon/")
+        || name::base(&script) == "VBCSCompiler.dll"
+        || words.iter().any(|word| {
+            let option = word.trim_start_matches(['/', '-']).to_ascii_lowercase();
+            word.contains("GradleDaemon")
+                || word.contains("KotlinCompileDaemon")
+                || option.starts_with("nodemode:") && option.len() < word.len()
+        })
+}
+
 /// Name of the file, and what to call it.
 const EDITORS: &[(&str, &str)] = &[
     ("code", "VS Code"),

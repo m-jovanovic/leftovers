@@ -223,6 +223,10 @@ impl Group<'_> {
         if root.cwd_missing {
             return (Status::ProbablyDone, "Its folder was deleted".to_owned());
         }
+        if kind::detaches_itself(root) {
+            let reason = "Often kept running on purpose, so it may still be needed";
+            return unknown(reason.to_owned());
+        }
         if age >= i64::from(ctx.limits.process_age_hours) * HOUR {
             return (Status::ProbablyDone, format!("{closed}, running {}", duration(age)));
         }

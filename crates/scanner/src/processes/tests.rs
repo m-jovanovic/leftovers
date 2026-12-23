@@ -427,6 +427,42 @@ fn supervised_processes_are_not_leftovers() {
 }
 
 #[test]
+fn programs_that_detach_themselves_may_still_be_needed() {
+    let gradle = "org.gradle.launcher.daemon.bootstrap.GradleDaemon";
+    for args in [
+        &["/opt/homebrew/opt/postgresql@17/bin/postgres", "-D", "data"][..],
+        &["redis-server *:6379"],
+        &["limactl", "hostagent", "--pidfile", "x", "colima"],
+        &["com.docker.backend", "services"],
+        &["ssh", "-fNL", "5432:db:5432", "me@host"],
+        &["node", "/code/app/node_modules/nx/src/daemon/server/start.js"],
+        &["dotnet", "/usr/local/share/dotnet/sdk/9.0.1/MSBuild.dll", "/nologo", "/nodemode:1"],
+        &["java", "-cp", "x", gradle, "8"],
+    ] {
+        let row = one(vec![init(), process(9, 1, args).port(5432, 0)]);
+        let reason = "Often kept running on purpose, so it may still be needed";
+        check(&row, Status::Unknown, reason, None);
+    }
+
+    // The Gradle daemon runs the app for a client that may still be there.
+    let row = one(vec![
+        init(),
+        process(5, 1, &["java", "-cp", "x", gradle, "8"]).cwd("/home/me/.gradle/daemon/8"),
+        process(9, 5, &["java", "-jar", "app.jar"]).port(8080, 0),
+    ]);
+    let reason = "Runs in the background under gradle daemon";
+    check(&row, Status::Unknown, reason, Some("gradle daemon"));
+
+    // One that npm started is part of npm.
+    let row = one(vec![
+        init(),
+        process(8, 1, &["npm run dev"]),
+        process(9, 8, &["postgres", "-D", "data"]).port(5432, 0),
+    ]);
+    check(&row, Status::ProbablyDone, "What started it has closed, running 3 days", None);
+}
+
+#[test]
 fn a_connection_means_in_use() {
     let row = |ports: &[(u16, u32)], counts| {
         let vite = ports.iter().fold(process(9, 1, VITE), |vite, (port, n)| vite.port(*port, *n));

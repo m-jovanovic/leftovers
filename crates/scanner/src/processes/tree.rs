@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use super::{
     Location, Place, RawProcess, Snapshot,
-    kind::{Kind, agent_name, classify},
+    kind::{Kind, agent_name, classify, detaches_itself},
     locate, name,
 };
 use crate::{model::Agent, paths};
@@ -200,6 +200,7 @@ impl<'a> Tree<'a> {
         };
         // A shell proves nothing until something is found that holds it open.
         let mut shell: Option<String> = None;
+        let mut daemon: Option<String> = None;
         let mut last = index;
         let mut end = None;
 
@@ -216,6 +217,9 @@ impl<'a> Tree<'a> {
                         3,
                         shell.take().unwrap_or_else(|| name::display_name(self.process(ancestor))),
                     );
+                }
+                Kind::Runner if detaches_itself(self.process(ancestor)) => {
+                    daemon.get_or_insert(name::display_name(self.process(ancestor)));
                 }
                 Kind::Runner | Kind::ShellCommand | Kind::Wrapper | Kind::Login => {}
                 Kind::Supervisor(name) => end = Some(Origin::Service(Some(name))),
@@ -261,9 +265,10 @@ impl<'a> Tree<'a> {
             Parent::Exited => Origin::Closed,
             Parent::Alive(_) => Origin::Unclear,
         });
-        match living {
-            Some((_, name)) => Origin::Living(name),
-            None => end,
+        match (living, daemon) {
+            (Some((_, name)), _) => Origin::Living(name),
+            (None, Some(name)) if end == Origin::Closed => Origin::Service(Some(name)),
+            _ => end,
         }
     }
 
