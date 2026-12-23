@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use super::{
     Location, Place, RawProcess, Snapshot,
-    kind::{Kind, agent_name, classify, detaches_itself},
+    kind::{Kind, agent_name, classify, detaches_itself, works_for},
     locate, name,
 };
 use crate::{model::Agent, paths};
@@ -134,6 +134,12 @@ impl<'a> Tree<'a> {
 
     fn parent(&self, index: usize) -> Parent {
         let process = self.process(index);
+        if let Some(&host) = works_for(process).and_then(|pid| self.by_pid.get(&pid))
+            && host != index
+            && self.process(host).started_at.is_some_and(|at| Some(at) <= process.started_at)
+        {
+            return Parent::Alive(host);
+        }
         let may_be_stale = self.snapshot.parents_outlive_exit;
         let Some(pid) = process.parent_pid.filter(|pid| *pid != process.pid) else {
             return Parent::Unreadable;

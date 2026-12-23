@@ -216,6 +216,18 @@ pub fn detaches_itself(process: &RawProcess) -> bool {
         })
 }
 
+/// The process that .NET Aspire's orchestrator works for. It detaches from
+/// the app host, watches it, and exits after it.
+pub fn works_for(process: &RawProcess) -> Option<u32> {
+    let words = name::words(process);
+    let program = name::program(words.first()?).to_ascii_lowercase();
+    if !matches!(program.as_str(), "dcp" | "dcpctrl" | "dcpproc") {
+        return None;
+    }
+    let at = words.iter().position(|word| *word == "--monitor")?;
+    words.get(at + 1)?.parse().ok()
+}
+
 /// Name of the file, and what to call it.
 const EDITORS: &[(&str, &str)] = &[
     ("code", "VS Code"),

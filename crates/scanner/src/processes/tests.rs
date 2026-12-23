@@ -126,6 +126,41 @@ fn npm_and_everything_under_it_is_one_row() {
 }
 
 #[test]
+fn aspire_and_its_services_are_one_row() {
+    let dcp = "/Users/me/.nuget/packages/aspire.hosting.orchestration.osx-arm64/9.0.0/tools/dcp";
+    let aspire = |parent| {
+        vec![
+            init(),
+            process(4, 1, &["tmux"]).cwd("/"),
+            process(5, 4, &["-zsh"]),
+            process(20, parent, &["dotnet", "run", "--project", "App.AppHost"]),
+            process(21, 20, &["/code/app/App.AppHost/bin/Debug/net9.0/App.AppHost"]),
+            // Detached, but it exits after the app host.
+            process(22, 1, &[dcp, "start-apiserver", "--monitor", "21"]),
+            process(23, 22, &[dcp, "run-controllers", "--monitor", "22"]),
+            process(24, 23, &["dotnet", "run", "--project", "Api"]),
+            process(25, 24, &["/code/app/Api/bin/Debug/net9.0/Api"]).port(5001, 0),
+        ]
+    };
+    let row = one(aspire(5));
+    assert_eq!((row.pid, row.name.as_str(), row.child_count), (20, "dotnet run", 5));
+    assert_eq!(row.ports[0].pid, 25);
+    check(&row, Status::InUse, "Started by tmux, still open", Some("tmux"));
+
+    let row = one(aspire(1));
+    check(&row, Status::ProbablyDone, "What started it has closed, running 3 days", None);
+
+    // Its app host has gone, and the pid may have been given away.
+    for host in [None, Some(process(21, 5, &["node", "x.js"]).age(HOUR).cwd("/"))] {
+        let mut left = aspire(1);
+        left.retain(|p| !matches!(p.pid, 20 | 21));
+        left.extend(host);
+        let row = one(left);
+        assert_eq!((row.pid, row.status), (22, Status::ProbablyDone));
+    }
+}
+
+#[test]
 fn living_starters() {
     let node = |pid, parent| process(pid, parent, VITE);
     let claude = "/home/me/.local/share/claude/versions/2.1.0";
