@@ -1,5 +1,7 @@
 // A believable machine for working on the window without the shell.
 // ?state=empty|first-run|error|loading|clean|huge forces a situation.
+// ?state=flaky scans once, then fails every scan and every change of settings.
+// Reasons and warnings are worded the way the scanner words them.
 
 import type { Backend } from "./backend";
 import type { Agent, Port, Process, Project, Report, Settings, Status, Worktree } from "./types";
@@ -77,7 +79,7 @@ function projects(): Project[] {
           head: "e41f7a2",
           agent: "claude_code",
           status: "probably_done",
-          reason: "Clean, every commit is pushed, idle 12 days",
+          reason: "Clean and pushed, idle 12 days",
           lastActivityAt: ago(12 * DAY + 3 * HOUR),
         }),
         worktree(`${shop}/.claude/worktrees/fix-cart-rounding`, {
@@ -85,7 +87,7 @@ function projects(): Project[] {
           head: "0b93d5c",
           agent: "claude_code",
           status: "probably_done",
-          reason: "Clean, every commit is pushed, idle 6 days",
+          reason: "Clean and pushed, idle 6 days",
           lastActivityAt: ago(6 * DAY + 5 * HOUR),
         }),
         worktree(`${shop}/.claude/worktrees/product-search`, {
@@ -93,7 +95,7 @@ function projects(): Project[] {
           head: "9ad2c10",
           agent: "claude_code",
           status: "in_use",
-          reason: "Claude Code and 1 other process are running inside it",
+          reason: "Claude Code is open in it",
           lastActivityAt: ago(4 * MINUTE),
           changedFiles: 7,
           untrackedFiles: 2,
@@ -116,7 +118,7 @@ function projects(): Project[] {
           worktreePath: `${shop}/.claude/worktrees/checkout-address-form`,
           agent: "claude_code",
           status: "probably_done",
-          reason: "What started it has closed, nothing connected, running 12 days",
+          reason: "Claude Code that started it has closed, running 12 days",
           startedAt: ago(12 * DAY + 4 * HOUR),
           ports: [port(3001, 48230)],
           childCount: 3,
@@ -127,10 +129,10 @@ function projects(): Project[] {
           worktreePath: `${shop}/.claude/worktrees/product-search`,
           agent: "claude_code",
           status: "in_use",
-          reason: "Claude Code started it and is still open",
+          reason: "Claude Code is still open",
           startedAt: ago(2 * HOUR + 10 * MINUTE),
           startedBy: "Claude Code",
-          ports: [port(3000, 71911, 2)],
+          ports: [port(3000, 71911, 1)],
           childCount: 3,
           memoryBytes: 655 * MB,
         }),
@@ -145,7 +147,7 @@ function projects(): Project[] {
           head: "c02d1ee",
           agent: "cursor",
           status: "probably_done",
-          reason: "Clean, every commit is pushed, idle 23 days",
+          reason: "Clean and pushed, idle 23 days",
           lastActivityAt: ago(23 * DAY),
         }),
         worktree("/Users/sam/.cursor/worktrees/tidewater-maps/m81ab", {
@@ -153,7 +155,7 @@ function projects(): Project[] {
           head: "5f7730d",
           agent: "cursor",
           status: "unknown",
-          reason: "2 commits are on no remote branch, idle 16 days",
+          reason: "2 commits not pushed, idle 16 days",
           lastActivityAt: ago(16 * DAY),
           unpushedCommits: 2,
         }),
@@ -161,7 +163,7 @@ function projects(): Project[] {
           branch: "offline-tiles",
           head: "1187acb",
           status: "unknown",
-          reason: "Its folder is gone, so there is nothing to check",
+          reason: "Folder is gone, but git still lists it",
           changedFiles: null,
           untrackedFiles: null,
           unpushedCommits: null,
@@ -173,7 +175,7 @@ function projects(): Project[] {
           command: "node node_modules/.bin/vite --host 0.0.0.0 --port 5174",
           agent: "cursor",
           status: "probably_done",
-          reason: "Its folder was deleted and nothing is connected",
+          reason: "Its folder was deleted",
           startedAt: ago(8 * DAY + 7 * HOUR),
           ports: [port(5174, 39081, 0, true), port(24678, 39081)],
           childCount: 1,
@@ -184,7 +186,7 @@ function projects(): Project[] {
           command:
             "/Users/sam/code/tidewater-maps/target/release/tileserver --bind 0.0.0.0:8080 --cache-dir /Users/sam/Library/Caches/tidewater/tiles --max-zoom 18 --styles config/styles/nautical.json --styles config/styles/satellite-hybrid.json --log-level info",
           status: "in_use",
-          reason: "1 connection to port 8080",
+          reason: "Something is connected to port 8080",
           startedAt: ago(3 * DAY),
           startedBy: "zsh",
           ports: [port(8080, 80112, 1, true)],
@@ -201,14 +203,14 @@ function projects(): Project[] {
           head: "ab90f3e",
           agent: "codex",
           status: "probably_done",
-          reason: "Clean, every commit is pushed, idle 4 days",
+          reason: "Clean and pushed, idle 4 days",
           lastActivityAt: ago(4 * DAY + 2 * HOUR),
         }),
         worktree(`${CODE}/ledger-api-release`, {
           branch: "release/2026.12",
           head: "d3308c4",
           status: "unknown",
-          reason: "Locked by you, idle 31 days",
+          reason: "Locked: keep until the December close is signed off, idle 31 days",
           lastActivityAt: ago(31 * DAY),
           locked: true,
           lockReason: "keep until the December close is signed off",
@@ -220,7 +222,7 @@ function projects(): Project[] {
           worktreePath: "/Users/sam/.codex/worktrees/2fd0/ledger-api",
           agent: "codex",
           status: "probably_done",
-          reason: "What started it has closed, nothing connected, running 4 days",
+          reason: "Codex that started it has closed, running 4 days",
           startedAt: ago(4 * DAY + 3 * HOUR),
           ports: [port(8000, 20660)],
           childCount: 1,
@@ -244,7 +246,7 @@ function projects(): Project[] {
           head: "6e5b2d7",
           agent: "claude_code",
           status: "unknown",
-          reason: "The repository has no remote, so nothing shows its commits are saved elsewhere",
+          reason: "No remote to compare with, idle 41 days",
           lastActivityAt: ago(41 * DAY),
           unpushedCommits: null,
         }),
@@ -253,7 +255,7 @@ function projects(): Project[] {
           head: "f0921bb",
           agent: "claude_code",
           status: "unknown",
-          reason: "Git could not read it: permission denied",
+          reason: "Could not open the folder: Permission denied (os error 13)",
           lastActivityAt: ago(430 * DAY),
           changedFiles: null,
           untrackedFiles: null,
@@ -271,7 +273,7 @@ function projects(): Project[] {
           command: "node node_modules/.bin/storybook dev -p 6006 --no-open",
           agent: "cursor",
           status: "in_use",
-          reason: "Cursor started it and is still open",
+          reason: "Cursor is still open",
           startedAt: ago(26 * HOUR),
           startedBy: "Cursor",
           ports: [port(6006, 66120)],
@@ -289,7 +291,7 @@ function projects(): Project[] {
           head: "28d61c9",
           agent: "claude_code",
           status: "in_use",
-          reason: "It changed 40 minutes ago",
+          reason: "Changed 40 minutes ago",
           lastActivityAt: ago(40 * MINUTE),
           changedFiles: 1,
         }),
@@ -306,8 +308,8 @@ function manyProjects(): Project[] {
   const statuses: Status[] = ["probably_done", "in_use", "unknown", "in_use"];
   const agents: Agent[] = ["claude_code", "codex", "cursor", "unknown"];
   const reasons: Record<Status, string> = {
-    probably_done: "Clean, every commit is pushed, idle 8 days",
-    in_use: "It changed 3 hours ago",
+    probably_done: "Clean and pushed, idle 8 days",
+    in_use: "Changed 3 hours ago",
     unknown: "1 uncommitted file, idle 8 days",
   };
   return NAMES.split(",").map((name, p) => {
@@ -331,7 +333,7 @@ function manyProjects(): Project[] {
       processes: [0, 1].map((n) =>
         process(30_000 + p * 10 + n, "vite", path, {
           status: "in_use",
-          reason: "zsh started it and is still open",
+          reason: "Started by zsh, still open",
           startedAt: ago(5 * HOUR),
           startedBy: "zsh",
           ports: [port(5100 + p * 10 + n, 30_000 + p * 10 + n)],
@@ -375,17 +377,19 @@ export function sampleBackend(params: URLSearchParams): Backend {
     worktreeIdleHours: 72,
     processAgeHours: 24,
   };
+  let scans = 0;
   return {
     async scan() {
       if (state === "loading") return new Promise<never>(() => {});
       await wait(500);
-      if (state === "error") throw "The scanner stopped before it finished: git was not found on this computer.";
+      if (state === "error" || (state === "flaky" && ++scans > 1)) throw "The scanner stopped before it finished: git was not found on this computer.";
       return reportFor(state, settings);
     },
     async getSettings() {
       return structuredClone(settings);
     },
     async saveSettings(next) {
+      if (state === "flaky") throw "Could not save the settings: No space left on device (os error 28).";
       settings = structuredClone(next);
     },
     async pickFolder() {
