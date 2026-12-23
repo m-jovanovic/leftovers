@@ -409,6 +409,7 @@ fn command(dir: &Path, overrides: &[String]) -> Command {
         .env("GIT_ALLOW_PROTOCOL", "none")
         // Count the commits as they are.
         .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_GRAFT_FILE", NULL_DEVICE)
         .env("LC_ALL", "C")
         // Not the working directory of the child: a relative entry in PATH
         // must not lead to a "git" inside the repository.

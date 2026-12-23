@@ -485,6 +485,20 @@ fn commits_left_behind_without_a_branch_are_unknown() {
 }
 
 #[test]
+fn a_grafted_history_does_not_count_as_pushed() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("grafted");
+    let pushed = git(&path, &["rev-parse", "HEAD"]);
+    commit(&path, "x\n");
+    let graft = format!("{pushed} {}\n", git(&path, &["rev-parse", "HEAD"]));
+    let info = sandbox.app.join(".git").join("info");
+    fs::create_dir_all(&info).unwrap();
+    fs::write(info.join("grafts"), graft).unwrap();
+    age(&path, 9);
+    assert_is(&sandbox.only(), Status::Unknown, "1 commit not pushed, idle 9 days");
+}
+
+#[test]
 fn no_commits_is_unknown() {
     let sandbox = Sandbox::new();
     let path = sandbox.worktree("unborn");
