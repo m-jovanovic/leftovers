@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 /// existing parent.
 pub fn normalize(path: &Path) -> PathBuf {
     if let Ok(found) = dunce::canonicalize(path) {
-        return found;
+        return plain(found);
     }
     match (path.parent(), path.file_name()) {
         (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => {
@@ -15,6 +15,43 @@ pub fn normalize(path: &Path) -> PathBuf {
         }
         _ => path.to_path_buf(),
     }
+}
+
+/// Without the `\\?\` prefix that `dunce` leaves on long paths and network
+/// folders. Git never writes it, so one folder would have two spellings.
+#[cfg(windows)]
+fn plain(path: PathBuf) -> PathBuf {
+    use std::path::{Component, Prefix};
+
+    let mut parts = path.components();
+    let Some(Component::Prefix(prefix)) = parts.next() else { return path };
+    let mut plain = match prefix.kind() {
+        Prefix::VerbatimDisk(disk) => PathBuf::from(format!(r"{}:\", char::from(disk))),
+        Prefix::VerbatimUNC(server, share) => {
+            let mut root = std::ffi::OsString::from(r"\\");
+            root.push(server);
+            root.push(r"\");
+            root.push(share);
+            root.push(r"\");
+            root.into()
+        }
+        _ => return path,
+    };
+    for part in parts {
+        let Component::Normal(name) = part else { continue };
+        // Names such as "con" and "app." need the prefix.
+        let alone = Path::new(r"\\?\C:\").join(name);
+        if dunce::simplified(&alone) == alone {
+            return path;
+        }
+        plain.push(name);
+    }
+    plain
+}
+
+#[cfg(not(windows))]
+fn plain(path: PathBuf) -> PathBuf {
+    path
 }
 
 /// Whether `child` is `parent` or sits inside it. Both must be normalized.
@@ -56,5 +93,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let gone = dir.path().join("gone").join("deeper");
         assert_eq!(normalize(&gone), normalize(dir.path()).join("gone").join("deeper"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn long_and_network_paths_have_one_spelling() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = normalize(dir.path());
+        let long = (0..8).fold(base.clone(), |path, _| path.join("x".repeat(40)));
+        std::fs::create_dir_all(&long).unwrap();
+        assert_eq!(normalize(&long), long);
+        assert_eq!(plain(format!(r"\\?\{}", long.display()).into()), long);
+        assert!(contains(&base, &normalize(&long)));
+
+        assert_eq!(plain(r"\\?\UNC\server\share\app".into()), Path::new(r"\\server\share\app"));
+        assert_eq!(plain(r"\\?\UNC\server\share".into()), Path::new(r"\\server\share"));
+        // Without the prefix, these mean something else.
+        for odd in [r"\\?\C:\app\con", r"\\?\C:\app.", r"\\?\Volume{1}\app"] {
+            assert_eq!(plain(odd.into()), Path::new(odd));
+        }
     }
 }
