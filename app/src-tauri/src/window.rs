@@ -30,10 +30,14 @@ const SHOW_ANYWAY: Duration = Duration::from_secs(3);
 /// reported. A window that lost focus this recently was in front.
 const JUST_NOW: Duration = Duration::from_millis(500);
 
+/// The second half of a double click on the tray icon does not undo the first.
+const DOUBLE_CLICK: Duration = Duration::from_millis(500);
+
 #[derive(Default)]
 struct WindowState {
     shown_once: AtomicBool,
     lost_focus: Mutex<Option<Instant>>,
+    tray_click: Mutex<Option<Instant>>,
 }
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
@@ -104,6 +108,10 @@ pub fn show(app: &AppHandle) {
 
 /// For a click on the tray icon: hides the window if it is in front.
 pub fn toggle(app: &AppHandle) {
+    let last = app.state::<WindowState>().tray_click.lock().unwrap().replace(Instant::now());
+    if last.is_some_and(|at| at.elapsed() < DOUBLE_CLICK) {
+        return;
+    }
     let Some(window) = app.get_webview_window(LABEL) else { return };
     if window.is_visible().unwrap_or(false) && is_in_front(app, &window) {
         let _ = window.hide();
