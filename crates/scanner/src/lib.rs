@@ -2,6 +2,7 @@
 //! Read-only: it never changes a repository, stops a process or uses the
 //! network.
 
+pub mod agents;
 pub mod discover;
 pub mod git;
 pub mod model;
