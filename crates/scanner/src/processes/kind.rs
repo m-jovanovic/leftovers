@@ -451,8 +451,36 @@ fn powershell_runs_command(args: &[&str]) -> bool {
         || args.first().is_some_and(|arg| !arg.starts_with(['-', '/']))
 }
 
+/// A browser window somebody opened, not one that a program controls.
+fn is_plain_browser(program: &str, words: &[&str]) -> bool {
+    let browser = matches!(
+        program,
+        "chrome"
+            | "google chrome"
+            | "google-chrome"
+            | "chromium"
+            | "chromium-browser"
+            | "firefox"
+            | "firefox-bin"
+            | "msedge"
+            | "microsoft edge"
+            | "brave"
+            | "brave browser"
+            | "vivaldi"
+            | "opera"
+    );
+    browser
+        && !words.iter().any(|word| {
+            let flag = word.trim_start_matches('-');
+            flag.len() < word.len()
+                && ["headless", "remote-debugging", "enable-automation", "marionette", "juggler"]
+                    .iter()
+                    .any(|start| flag.starts_with(start))
+        })
+}
+
 fn is_helper(exe: &str, program: &str, script: &str, words: &[&str]) -> bool {
-    if program == "git" || program.starts_with("git-") {
+    if program == "git" || program.starts_with("git-") || is_plain_browser(program, words) {
         return true;
     }
     let editor_plugin = [exe, script].iter().any(|path| {
@@ -475,6 +503,10 @@ fn is_helper(exe: &str, program: &str, script: &str, words: &[&str]) -> bool {
                 | "ssh-agent"
                 | "gpg-agent"
                 | "watchman"
+                // Leaves the program it reports crashes for on purpose.
+                | "chrome_crashpad_handler"
+                | "crashpad_handler"
+                | "crashpad-handler"
                 | "gopls"
                 | "clangd"
                 | "pylsp"

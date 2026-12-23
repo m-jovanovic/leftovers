@@ -508,10 +508,25 @@ fn leaves_out_what_is_not_work() {
         process(10, 3, &["nvim", "src/main.rs"]),
         process(11, 10, &["rust-analyzer"]),
         process(12, 3, &["node", "/x/node_modules/typescript-language-server/lib/cli.mjs"]),
+        process(15, 1, &["/opt/google/chrome/chrome", "http://localhost:3000"]),
+        process(16, 1, &["/opt/google/chrome/chrome_crashpad_handler", "--monitor-self"]),
         process(13, 1, &["node", "server.js"]).cwd("/elsewhere"),
         process(14, 1, &["node", "server.js"]).with(|p| p.cwd = None),
     ]));
     assert!(rows.is_empty(), "{rows:#?}");
+}
+
+#[test]
+fn a_controlled_browser_is_one_row() {
+    let chromium = "/x/chrome-mac/Chromium.app/Contents/MacOS/Chromium";
+    let row = one(vec![
+        init(),
+        process(5, 1, &[chromium, "--headless", "--remote-debugging-port=0"]),
+        process(6, 5, &[chromium, "--type=renderer"]).cwd("/"),
+        process(7, 1, &["/x/chrome_crashpad_handler"]),
+    ]);
+    assert_eq!((row.pid, row.name.as_str(), row.child_count), (5, "Chromium", 1));
+    assert_eq!(row.status, Status::ProbablyDone);
 }
 
 #[test]
