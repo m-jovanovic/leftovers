@@ -16,6 +16,12 @@
   let settingsOpen = $state(false);
   let warningsOpen = $state(false);
 
+  // A new filter or search starts at the top, not somewhere in the middle.
+  $effect(() => {
+    void [store.filter, store.query];
+    list.scrollTop = 0;
+  });
+
   function moveFocus(event: KeyboardEvent): boolean {
     const rows = [...list.querySelectorAll<HTMLElement>("[data-row]")];
     if (rows.length === 0) return false;
