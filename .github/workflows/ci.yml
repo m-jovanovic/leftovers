@@ -3,9 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", LICENSE]
+    paths-ignore: ["**.md", LICENSE, "docs/**"]
   pull_request:
-    paths-ignore: ["**.md", LICENSE]
+    paths-ignore: ["**.md", LICENSE, "docs/**"]
   workflow_dispatch:
 
 concurrency:
@@ -30,7 +30,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,54 +40,19 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev
+          sudo apt-get install --yes --no-install-recommends libxcb1-dev libxkbcommon-x11-dev
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: |
-            .
-            app/src-tauri
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check formatting
         if: runner.os == 'Linux'
-        run: |
-          cargo fmt --check
-          cargo fmt --check --manifest-path app/src-tauri/Cargo.toml
-
-      - name: Test the scanner
-        run: cargo test --locked
-
-      # The app does not compile without its sidecar in place.
-      - name: Build the sidecar
-        run: node app/scripts/prepare-sidecar.mjs
-
-      - name: Test and build the app
-        run: cargo test --locked --manifest-path app/src-tauri/Cargo.toml
+        run: cargo fmt --all --check
 
       - name: Lint
         if: runner.os == 'Linux'
-        run: |
-          cargo clippy --locked --all-targets
-          cargo clippy --locked --all-targets --manifest-path app/src-tauri/Cargo.toml
+        run: cargo clippy --locked --workspace --all-targets
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: runner.os == 'Linux'
-        with:
-          package_json_file: app/package.json
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: runner.os == 'Linux'
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: app/pnpm-lock.yaml
-
-      - name: Check, test and build the window
-        if: runner.os == 'Linux'
-        working-directory: app
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm check
-          pnpm test
-          pnpm build
+      - name: Test
+        run: cargo test --locked --workspace

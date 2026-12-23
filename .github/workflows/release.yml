@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  bundle:
+  package:
     strategy:
       fail-fast: false
       matrix:
@@ -18,8 +18,8 @@ jobs:
             name: linux
           - os: macos-latest
             name: macos
-            args: --target universal-apple-darwin
-          - os: windows-latest
+          # The newest image that comes with NSIS, which makes the installer.
+          - os: windows-2022
             name: windows
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -32,42 +32,24 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils file
+          sudo apt-get install --yes --no-install-recommends libxcb1-dev libxkbcommon-x11-dev
 
       - name: Add both Mac targets
         if: runner.os == 'macOS'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: app/package.json
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: app/pnpm-lock.yaml
-
       - name: Build
-        working-directory: app
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm tauri build ${{ matrix.args }}
+        shell: bash
+        run: packaging/${{ matrix.name }}/package.sh
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: leftovers-${{ matrix.name }}
           if-no-files-found: error
-          path: |
-            app/src-tauri/target/**/bundle/deb/*.deb
-            app/src-tauri/target/**/bundle/rpm/*.rpm
-            app/src-tauri/target/**/bundle/appimage/*.AppImage
-            app/src-tauri/target/**/bundle/dmg/*.dmg
-            app/src-tauri/target/**/bundle/nsis/*.exe
+          path: target/installers/*
 
   draft:
-    needs: bundle
+    needs: package
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
