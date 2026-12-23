@@ -447,11 +447,39 @@ const HIDDEN: &str = "***";
 
 fn is_secret_name(name: &str) -> bool {
     let name = name.trim_start_matches('-').to_ascii_lowercase();
+    // `--no-auth`, `--ssl-keyfile k.pem`, `--max-tokens 4096`.
+    let harmless = name.starts_with("no-")
+        || ["file", "path", "dir", "tokenizer"].iter().any(|end| name.ends_with(end))
+        || name.contains("tokens") && ["max", "num"].iter().any(|part| name.contains(part));
+    if harmless {
+        return false;
+    }
     ["token", "secret", "passw", "passphrase", "credential", "authorization", "key"]
         .iter()
         .any(|part| name.contains(part))
-        || name.split(['-', '_', '.']).any(|part| matches!(part, "pass" | "auth" | "pat"))
+        || name
+            .split(['-', '_', '.'])
+            .any(|part| matches!(part, "pass" | "auth" | "pat" | "sig" | "jwt" | "bearer"))
         || name.ends_with("pwd") && name != "pwd"
+        || name.ends_with("cookie")
+}
+
+/// Whether `name=value` holds a secret. `PWD` is a folder in an environment
+/// and a password in a connection string.
+fn is_secret_pair(name: &str, value: &str) -> bool {
+    let folder = value.starts_with('/') || value.as_bytes().get(1) == Some(&b':');
+    is_secret_name(name) || name.eq_ignore_ascii_case("pwd") && !folder
+}
+
+/// Whether `name:value` is a header or JSON: `X-Api-Key: ...`, `"token":"..."`.
+/// `npm run token:refresh` is neither.
+fn is_secret_field(name: &str, value: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    is_secret_name(&name)
+        && (value.starts_with([' ', '"', '\''])
+            || ["authorization", "api-key", "auth-token", "cookie"]
+                .iter()
+                .any(|header| name.ends_with(header)))
 }
 
 /// Keys that are recognisable by how they start, wherever they appear.
@@ -465,30 +493,114 @@ fn is_known_secret(word: &str) -> bool {
             "gho_",
             "ghs_",
             "ghu_",
+            "ghr_",
             "github_pat_",
             "glpat-",
             "xoxb-",
             "xoxp-",
+            "xoxa-",
+            "xoxs-",
             "xapp-",
             "AKIA",
             "AIza",
             "npm_",
+            "pypi-",
+            "dckr_pat_",
+            "hf_",
+            "gsk_",
+            "whsec_",
+            "ya29.",
             "eyJ",
         ]
         .iter()
         .any(|start| word.starts_with(start))
 }
 
+/// Finds the values of short options that take a password in some programs
+/// and mean something harmless in others: `mysql -psecret`, `psql -p 5432`.
+#[derive(Default)]
+struct PasswordOptions {
+    /// The option, and whether its value may be attached or follow.
+    options: &'static [(&'static str, bool, bool)],
+    value_is_next: bool,
+}
+
+impl PasswordOptions {
+    /// Where the secret starts in this word, if there is one.
+    fn feed(&mut self, word: &str) -> Option<usize> {
+        if std::mem::take(&mut self.value_is_next) {
+            return Some(0);
+        }
+        if let Some(&(option, _, follows)) =
+            self.options.iter().find(|(option, ..)| word.starts_with(option))
+            && word.len() == option.len()
+        {
+            self.value_is_next = follows;
+            return None;
+        }
+        if let Some((option, ..)) =
+            self.options.iter().find(|(option, attached, _)| *attached && word.starts_with(option))
+        {
+            return Some(option.len());
+        }
+        match program(word).to_ascii_lowercase().as_str() {
+            // `-p app` asks for the password and opens the database `app`.
+            "mysql" | "mysqldump" | "mysqladmin" | "mysqlimport" | "mysqlsh" | "mariadb"
+            | "mariadb-dump" | "mariadb-admin" => self.options = &[("-p", true, false)],
+            "mongo" | "mongosh" | "mongodump" | "mongorestore" | "mongoexport" | "mongoimport"
+            | "login" => self.options = &[("-p", false, true)],
+            "sshpass" => self.options = &[("-p", true, true)],
+            "redis-cli" | "valkey-cli" => self.options = &[("-a", false, true)],
+            "sqlcmd" | "bcp" => self.options = &[("-P", true, true)],
+            "curl" => {
+                self.options =
+                    &[("-u", true, true), ("--user", false, true), ("--proxy-user", false, true)];
+            }
+            "&&" | "||" | "|" | ";" => self.options = &[],
+            _ if word.ends_with(';') => self.options = &[],
+            _ => {}
+        }
+        None
+    }
+}
+
 fn hide_in_args(args: &[String]) -> Vec<String> {
     let mut hide_next = false;
+    let mut passwords = PasswordOptions::default();
+    let mut previous = "";
     args.iter()
         .map(|arg| {
+            // Several words that a shell will take apart, or a rewritten title.
+            let flag = previous.trim_start_matches(['-', '/']).to_ascii_lowercase();
+            let is_text = args.len() == 1
+                || previous.len() > flag.len()
+                    && (flag.len() <= 4 && flag.ends_with('c') || flag == "command");
+            previous = arg;
+
             if std::mem::take(&mut hide_next) && !arg.starts_with('-') {
                 return HIDDEN.to_owned();
             }
+            if is_text {
+                return hide_secrets(arg);
+            }
+            if let Some(start) = passwords.feed(arg) {
+                return format!("{}{HIDDEN}", &arg[..start]);
+            }
             hide_next =
                 arg.starts_with('-') && !arg.contains(['=', ' ', ':']) && is_secret_name(arg);
-            hide_secrets(arg)
+            // All of `API_KEY=...` or `Authorization: ...`, whatever is in it.
+            let end = arg
+                .find(|c: char| !c.is_ascii_alphanumeric() && !"-_.".contains(c))
+                .unwrap_or(arg.len());
+            let (name, value) = (&arg[..end], arg.get(end + 1..).unwrap_or_default());
+            let secret = arg[end..].starts_with('=') && is_secret_name(name)
+                || arg[end..].starts_with(':') && is_secret_field(name, value);
+            if secret && !value.is_empty() {
+                let secret = value.trim_start();
+                let start = arg.len() - secret.len() + split_scheme(secret).0.len();
+                return format!("{}{HIDDEN}", &arg[..start]);
+            }
+            hide(arg, false)
         })
         .collect()
 }
@@ -496,6 +608,27 @@ fn hide_in_args(args: &[String]) -> Vec<String> {
 /// Hides secrets inside one piece of text, which may be a whole command, as
 /// in `sh -c "API_KEY=... vite"`.
 pub fn hide_secrets(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut passwords = PasswordOptions::default();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let space = rest.find(|c: char| !c.is_whitespace()).unwrap_or(rest.len());
+        out.push_str(&rest[..space]);
+        rest = &rest[space..];
+        let word = rest.split(char::is_whitespace).next().unwrap_or_default();
+        let shown = passwords.feed(word).unwrap_or(word.len());
+        out.push_str(&rest[..shown]);
+        rest = &rest[shown..];
+        if shown < word.len() {
+            rest = skip_value(rest, true, &mut out);
+        }
+    }
+    hide(&out, true)
+}
+
+/// `spaces_end_values`: this is a command, not one argument that may have
+/// spaces in it.
+fn hide(text: &str, spaces_end_values: bool) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     // The name in front of the current position, such as `API_KEY`.
@@ -512,21 +645,29 @@ pub fn hide_secrets(text: &str) -> String {
         } else if hide_word {
             hide_word = false;
             if c != '-' {
-                rest = skip_value(rest, &mut out);
+                rest = skip_value(rest, spaces_end_values, &mut out);
                 continue;
             }
             name.push(c);
-        } else if c == '=' && is_secret_name(&name) {
+        } else if c == '=' && is_secret_pair(&name, &rest[1..]) {
             name.clear();
             out.push(c);
-            rest = skip_value(&rest[1..], &mut out);
+            rest = skip_value(&rest[1..], spaces_end_values, &mut out);
             continue;
-        } else if c == ':' && is_secret_name(&name) && rest[1..].starts_with([' ', '"', '\'']) {
-            // A header or JSON: `X-Api-Key: ...`, `"token":"..."`.
+        } else if c == ':' && is_secret_field(&name, &rest[1..]) {
             name.clear();
             let value = rest[1..].trim_start();
             out.push_str(&rest[..rest.len() - value.len()]);
-            rest = skip_value(value, &mut out);
+            // An unquoted value can have several words, up to the quote that
+            // the whole header is in.
+            rest = match value.find(['"', '\'']) {
+                Some(end) if end > 0 => {
+                    out.push_str(split_scheme(value).0);
+                    out.push_str(HIDDEN);
+                    &value[end..]
+                }
+                _ => skip_value(value, spaces_end_values, &mut out),
+            };
             continue;
         } else if rest.starts_with("://") {
             out.push_str("://");
@@ -546,7 +687,7 @@ pub fn hide_secrets(text: &str) -> String {
                 .unwrap_or(rest.len());
             is_known_secret(&rest[..end])
         } {
-            rest = skip_value(rest, &mut out);
+            rest = skip_value(rest, spaces_end_values, &mut out);
             continue;
         } else if c.is_alphanumeric() || "-_.".contains(c) {
             name.push(c);
@@ -560,21 +701,26 @@ pub fn hide_secrets(text: &str) -> String {
     out
 }
 
+/// `Bearer abc` is a kind of secret, which may be shown, and the secret.
+fn split_scheme(value: &str) -> (&str, &str) {
+    let scheme = value.split_inclusive(' ').next().unwrap_or_default();
+    let known = ["bearer ", "basic ", "token "].contains(&scheme.to_ascii_lowercase().as_str());
+    value.split_at(if known { scheme.len() } else { 0 })
+}
+
 /// Replaces the value at the start of `text` and returns what follows it.
-fn skip_value<'a>(text: &'a str, out: &mut String) -> &'a str {
-    for scheme in ["Bearer ", "Basic ", "bearer ", "basic ", "token "] {
-        if let Some(value) = text.strip_prefix(scheme) {
-            out.push_str(scheme);
-            return skip_value(value, out);
-        }
-    }
+fn skip_value<'a>(text: &'a str, spaces_end_values: bool, out: &mut String) -> &'a str {
+    let (scheme, text) = split_scheme(text);
+    out.push_str(scheme);
     if let Some(quote) = text.chars().next().filter(|c| matches!(c, '"' | '\'')) {
         out.push(quote);
         out.push_str(HIDDEN);
         let inside = &text[1..];
         return inside.find(quote).map_or("", |end| &inside[end..]);
     }
-    let end = text.find(|c: char| c.is_whitespace() || "&;\"'".contains(c)).unwrap_or(text.len());
+    let end = text
+        .find(|c: char| spaces_end_values && c.is_whitespace() || "&;\"'".contains(c))
+        .unwrap_or(text.len());
     if end > 0 {
         out.push_str(HIDDEN);
     }
