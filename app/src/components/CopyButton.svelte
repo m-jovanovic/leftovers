@@ -6,6 +6,8 @@
   let result = $state<"copied" | "failed" | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
+  $effect(() => () => clearTimeout(timer));
+
   async function onclick() {
     result = (await copy()) ? "copied" : "failed";
     clearTimeout(timer);

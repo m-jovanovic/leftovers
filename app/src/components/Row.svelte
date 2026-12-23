@@ -61,7 +61,11 @@
     aria-expanded={open}
     aria-controls={open ? uid : undefined}
     aria-label={spoken}
-    onclick={() => store.toggle(item.id)}
+    onclick={(event) => {
+      // WebKit on macOS does not focus a clicked button, and the arrow keys start from the focus.
+      event.currentTarget.focus();
+      store.toggle(item.id);
+    }}
     {onfocus}
   >
     <StatusLabel status={item.status} at={item.at} now={store.listedAt} {written} />

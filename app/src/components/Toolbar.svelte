@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { plural } from "../lib/format";
   import { STATUS_LABEL, type Filter } from "../lib/items";
   import type { Store } from "../lib/store.svelte";
   import Icon from "./Icon.svelte";
@@ -27,6 +28,7 @@
     {/each}
   </div>
 
+  <span class="sr" role="status">{store.query ? `${plural(store.counts[store.filter], "item")} found` : ""}</span>
   <label class="search">
     <span class="sr">Search</span>
     <Icon name="search" />

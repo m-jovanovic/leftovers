@@ -45,12 +45,15 @@
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "r") {
       event.preventDefault();
       await store.scan();
-    } else if (event.ctrlKey || event.metaKey || event.altKey) {
-      return;
-    } else if (event.key === "/" && !typing) {
+    } else if (
+      (event.key === "/" && !typing && !event.ctrlKey && !event.metaKey) ||
+      ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "f")
+    ) {
       event.preventDefault();
       input?.focus();
       input?.select();
+    } else if (event.ctrlKey || event.metaKey || event.altKey) {
+      return;
     } else if (event.key === "Escape") {
       if (warningsOpen) warningsOpen = false;
       else if (store.query || store.filter !== "all") {
