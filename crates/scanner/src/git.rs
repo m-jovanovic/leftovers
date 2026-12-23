@@ -7,15 +7,16 @@
 use std::{
     collections::BTreeSet,
     ffi::OsStr,
-    io::Read,
     path::{Path, PathBuf},
-    process::{Command, ExitStatus, Stdio},
-    sync::{Condvar, Mutex, mpsc},
-    thread,
-    time::{Duration, Instant},
+    process::Command,
+    sync::{Condvar, Mutex},
+    time::Duration,
 };
 
-use crate::paths::normalize;
+use crate::{
+    command::{self, Output, find_program},
+    paths::normalize,
+};
 
 const TIME_LIMIT: Duration = Duration::from_secs(30);
 
@@ -349,13 +350,6 @@ impl Config {
     }
 }
 
-#[derive(Debug)]
-struct Output {
-    status: ExitStatus,
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
-}
-
 impl Output {
     fn success(self) -> Result<Self, String> {
         if self.status.success() { Ok(self) } else { Err(explain(&self.stderr)) }
@@ -393,7 +387,7 @@ fn run(dir: &Path, overrides: &[String], args: &[&str]) -> Result<Output, String
 }
 
 fn command(dir: &Path, overrides: &[String]) -> Command {
-    let mut command = Command::new("git");
+    let mut command = Command::new(find_program("git").unwrap_or("git".into()));
     for (name, _) in std::env::vars_os() {
         let upper = name.to_string_lossy().to_ascii_uppercase();
         if upper.starts_with("GIT_") && !KEPT_VARIABLES.contains(&upper.as_str()) {
@@ -424,60 +418,9 @@ fn command(dir: &Path, overrides: &[String]) -> Command {
     command
 }
 
-fn run_command(mut command: Command, limit: Duration) -> Result<Output, String> {
+fn run_command(command: Command, limit: Duration) -> Result<Output, String> {
     let _turn = Turn::wait();
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    let deadline = Instant::now() + limit;
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| match error.kind() {
-            std::io::ErrorKind::NotFound => "git is not installed".to_owned(),
-            _ => format!("git could not be started: {error}"),
-        })?;
-
-    // Both pipes are emptied while git runs, so it never waits for us. The
-    // threads are not joined: something git started may hold a pipe open.
-    let stdout = read_all(child.stdout.take());
-    let stderr = read_all(child.stderr.take());
-    let finished = (|| {
-        let left = || deadline.saturating_duration_since(Instant::now());
-        let stdout = stdout.recv_timeout(left()).ok()?;
-        let stderr = stderr.recv_timeout(left()).ok()?;
-        loop {
-            match child.try_wait() {
-                Ok(Some(status)) => return Some((status, stdout, stderr)),
-                Ok(None) if !left().is_zero() => thread::sleep(Duration::from_millis(1)),
-                _ => return None,
-            }
-        }
-    })();
-    match finished {
-        Some((status, Ok(stdout), Ok(stderr))) => Ok(Output { status, stdout, stderr }),
-        Some(_) => Err("git's answer could not be read".into()),
-        None => {
-            let _ = child.kill();
-            let _ = child.wait();
-            Err(format!("git took longer than {} seconds", limit.as_secs()))
-        }
-    }
-}
-
-fn read_all(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<std::io::Result<Vec<u8>>> {
-    let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let result = pipe.map_or(Ok(0), |mut pipe| pipe.read_to_end(&mut bytes));
-        let _ = sender.send(result.map(|_| bytes));
-    });
-    receiver
+    command::run(command, limit).map_err(|failure| failure.about("git"))
 }
 
 /// A place among the commands that may run at once.
@@ -517,28 +460,6 @@ fn path_from(bytes: &[u8]) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A shell command run through git, which brings its own shell on Windows.
-    fn shell(script: &str) -> Command {
-        let mut command = command(Path::new("."), &[]);
-        command.arg("-c").arg(format!("alias.leftovers-test=!{script}")).arg("leftovers-test");
-        command
-    }
-
-    #[test]
-    fn stops_waiting_at_the_time_limit() {
-        let started = Instant::now();
-        let error = run_command(shell("sleep 6"), Duration::from_millis(300)).unwrap_err();
-        assert!(error.contains("took longer"), "{error}");
-        assert!(started.elapsed() < Duration::from_secs(5));
-    }
-
-    #[test]
-    fn reads_large_output_on_both_pipes() {
-        let script = "head -c 2000000 /dev/zero >&2; head -c 2000000 /dev/zero; :";
-        let output = run_command(shell(script), Duration::from_secs(60)).unwrap();
-        assert_eq!((output.stdout.len(), output.stderr.len()), (2_000_000, 2_000_000));
-    }
 
     #[test]
     fn explains_failures_in_plain_words() {

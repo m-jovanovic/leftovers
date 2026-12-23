@@ -4,6 +4,7 @@
 
 pub mod agents;
 pub mod cleanup;
+pub mod command;
 pub mod discover;
 pub mod docker;
 pub mod git;
