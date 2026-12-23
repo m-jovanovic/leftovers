@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use leftovers::{
     discover::display_path,
-    model::{Agent, Port, Process, Report, Status, Worktree},
+    model::{Agent, Container, Docker, Process, Report, Status, Volume, Worktree},
 };
 
 const WIDTH: usize = 80;
@@ -12,6 +12,8 @@ const WIDTH: usize = 80;
 const STATUS: usize = 13;
 /// Leaves room for the status before it and the agent after it.
 const LABEL: usize = 46;
+/// The most of a label that ports and the like may take from the name.
+const SUFFIX: usize = 33;
 const INDENT: usize = 4;
 const GAP: usize = 2;
 
@@ -22,35 +24,33 @@ struct Row<'a> {
     reason: &'a str,
 }
 
+/// A project, or what belongs to none.
+struct Group<'a> {
+    name: String,
+    path: Option<String>,
+    lists: [(&'static str, Vec<Row<'a>>); 4],
+}
+
 /// `searched` are the folders to name when there is nothing to show.
 pub fn render(report: &Report, searched: &[PathBuf], color: bool) -> String {
     let paint = |code: &str, text: &str| {
         if color { format!("\x1b[{code}m{text}\x1b[0m") } else { text.to_string() }
     };
-    if report.projects.is_empty() {
+    let groups = groups(report);
+    if groups.is_empty() {
         return nothing_found(searched);
     }
-
-    let projects: Vec<(_, Vec<Row>, Vec<Row>)> = report
-        .projects
-        .iter()
-        .map(|project| {
-            (
-                project,
-                project.worktrees.iter().map(worktree_row).collect(),
-                project.processes.iter().map(process_row).collect(),
-            )
-        })
-        .collect();
-    let rows =
-        || projects.iter().flat_map(|(_, worktrees, processes)| worktrees.iter().chain(processes));
+    let rows = || groups.iter().flat_map(|group| &group.lists).flat_map(|(_, rows)| rows);
     let label_width = rows().map(|row| row.label.chars().count()).max().unwrap_or(0);
 
     let mut out = String::new();
-    for (project, worktrees, processes) in &projects {
-        let path = clean(&display_path(&project.path));
-        out += &format!("{}  {}\n", paint("1", &clean(&project.name)), paint("2", &path));
-        for (heading, rows) in [("Worktrees", worktrees), ("Processes", processes)] {
+    for group in &groups {
+        out += &paint("1", &group.name);
+        if let Some(path) = &group.path {
+            out += &format!("  {}", paint("2", path));
+        }
+        out.push('\n');
+        for (heading, rows) in &group.lists {
             if rows.is_empty() {
                 continue;
             }
@@ -77,20 +77,21 @@ pub fn render(report: &Report, searched: &[PathBuf], color: bool) -> String {
         out.push('\n');
     }
 
+    let listed = |list: usize| groups.iter().map(|group| group.lists[list].1.len()).sum();
+    let mut totals = vec![
+        count(report.projects.len(), "project", "projects"),
+        count(listed(0), "worktree", "worktrees"),
+        count(listed(1), "process", "processes"),
+    ];
+    // Many people do not use Docker.
+    if listed(2) + listed(3) > 0 {
+        totals.push(count(listed(2), "container", "containers"));
+        totals.push(count(listed(3), "volume", "volumes"));
+    }
     let with = |status| rows().filter(|row| row.status == status).count();
     let totals = format!(
-        "{}, {}, {}: {} in use, {} probably done, {} unknown",
-        count(projects.len(), "project", "projects"),
-        count(
-            projects.iter().map(|(_, worktrees, _)| worktrees.len()).sum(),
-            "worktree",
-            "worktrees"
-        ),
-        count(
-            projects.iter().map(|(_, _, processes)| processes.len()).sum(),
-            "process",
-            "processes"
-        ),
+        "{}: {} in use, {} probably done, {} unknown",
+        totals.join(", "),
         with(Status::InUse),
         with(Status::ProbablyDone),
         with(Status::Unknown),
@@ -100,12 +101,39 @@ pub fn render(report: &Report, searched: &[PathBuf], color: bool) -> String {
     out
 }
 
+fn groups(report: &Report) -> Vec<Group<'_>> {
+    let projects = report.projects.iter().map(|project| {
+        let path = clean(&display_path(&project.path));
+        let lists = lists(&project.worktrees, &project.processes, &project.docker);
+        Group { name: clean(&project.name), path: Some(path), lists }
+    });
+    let other = (!report.other.is_empty()).then(|| Group {
+        name: "Docker, no known project".into(),
+        path: None,
+        lists: lists(&[], &[], &report.other),
+    });
+    projects.chain(other).collect()
+}
+
+fn lists<'a>(
+    worktrees: &'a [Worktree],
+    processes: &'a [Process],
+    docker: &'a Docker,
+) -> [(&'static str, Vec<Row<'a>>); 4] {
+    [
+        ("Worktrees", worktrees.iter().map(worktree_row).collect()),
+        ("Processes", processes.iter().map(process_row).collect()),
+        ("Containers", docker.containers.iter().map(container_row).collect()),
+        ("Volumes", docker.volumes.iter().map(volume_row).collect()),
+    ]
+}
+
 fn nothing_found(searched: &[PathBuf]) -> String {
     let mut out = String::from("Nothing left behind that Leftovers can see.\n\nLooked in:\n");
     for folder in searched {
         out += &format!("  {}\n", clean(&display_path(folder)));
     }
-    out + "  the folders of running processes\n\n\
+    out + "  the folders of running processes and of containers\n\n\
            Use --root <PATH> to search a folder that is not listed.\n"
 }
 
@@ -119,12 +147,34 @@ fn worktree_row(worktree: &Worktree) -> Row<'_> {
 }
 
 fn process_row(process: &Process) -> Row<'_> {
-    let label = labelled(&process.name, &ports(&process.ports));
+    let label = labelled(&process.name, &ports(process.ports.iter().map(|port| port.port)));
     Row { status: process.status, label, agent: process.agent, reason: &process.reason }
 }
 
-fn ports(ports: &[Port]) -> String {
-    let mut numbers: Vec<u16> = ports.iter().map(|port| port.port).collect();
+fn container_row(container: &Container) -> Row<'_> {
+    let ports = ports(container.ports.iter().copied());
+    // Without its registry and digest.
+    let image = container.image.split('@').next().unwrap_or_default();
+    let image = clean(image.rsplit('/').next().unwrap_or_default());
+    let both = format!(" ({image}){ports}");
+    let show_image = !image.is_empty() && !image.starts_with("sha256:");
+    let suffix = if show_image && both.chars().count() <= SUFFIX { both } else { ports };
+    let label = labelled(&container.name, &suffix);
+    Row { status: container.status, label, agent: container.agent, reason: &container.reason }
+}
+
+fn volume_row(volume: &Volume) -> Row<'_> {
+    let random = volume.anonymous && volume.name.len() == 64 && volume.name.is_ascii();
+    let label = match random {
+        // As short as Docker shows its ids.
+        true => clean(&volume.name[..12]) + " (no name)",
+        false => truncate(&clean(&volume.name), LABEL),
+    };
+    Row { status: volume.status, label, agent: volume.agent, reason: &volume.reason }
+}
+
+fn ports(numbers: impl Iterator<Item = u16>) -> String {
+    let mut numbers: Vec<u16> = numbers.collect();
     numbers.sort_unstable();
     numbers.dedup();
     match numbers[..] {
@@ -137,7 +187,7 @@ fn ports(ports: &[Port]) -> String {
 
 /// Shortens the name rather than what follows it.
 fn labelled(name: &str, suffix: &str) -> String {
-    let suffix = truncate(suffix, LABEL / 2 + GAP * 5);
+    let suffix = truncate(suffix, SUFFIX);
     truncate(&clean(name), LABEL - suffix.chars().count()) + &suffix
 }
 
@@ -206,13 +256,13 @@ fn truncate(text: &str, width: usize) -> String {
 
 fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
-    for word in text.split_whitespace() {
+    for word in text.split_whitespace().map(|word| truncate(word, width)) {
         match lines.last_mut() {
             Some(line) if line.chars().count() + 1 + word.chars().count() <= width => {
                 line.push(' ');
-                line.push_str(word);
+                line.push_str(&word);
             }
-            _ => lines.push(word.to_string()),
+            _ => lines.push(word),
         }
     }
     lines
@@ -220,7 +270,7 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use leftovers::model::{Limits, Project};
+    use leftovers::model::{Limits, Port, Project};
 
     use super::*;
 
@@ -278,6 +328,39 @@ mod tests {
         }
     }
 
+    fn container(name: &str, image: &str, ports: &[u16], reason: &str) -> Container {
+        Container {
+            id: "ab".repeat(32),
+            name: name.into(),
+            image: image.into(),
+            status: Status::ProbablyDone,
+            reason: reason.into(),
+            agent: Agent::Unknown,
+            running: false,
+            created_at: None,
+            changed_at: None,
+            folder: None,
+            folder_missing: false,
+            worktree_path: None,
+            compose_project: None,
+            ports: ports.to_vec(),
+            volumes: Vec::new(),
+        }
+    }
+
+    fn volume(name: &str, anonymous: bool, reason: &str) -> Volume {
+        Volume {
+            name: name.into(),
+            status: Status::Unknown,
+            reason: reason.into(),
+            agent: Agent::Unknown,
+            created_at: None,
+            anonymous,
+            compose_project: None,
+            used_by: Vec::new(),
+        }
+    }
+
     fn sample() -> Report {
         let done = "Clean and pushed, idle 9 days";
         report(vec![Project {
@@ -313,6 +396,50 @@ app  {path}
         assert_eq!(render(&sample(), &[], false), expected);
     }
 
+    fn with_docker() -> Report {
+        let mut report = sample();
+        report.projects[0].worktrees.clear();
+        let done = "Stopped 5 days ago, Compose can recreate it";
+        let db = container("app-db-1", "docker.io/library/postgres:16@sha256:ab", &[5432], done);
+        report.projects[0].docker.containers.push(db);
+        report.other.volumes = vec![
+            volume(&"0f".repeat(32), true, "It has no name, and no container uses it"),
+            volume("data", false, "No container uses it, but it may hold data"),
+        ];
+        report
+    }
+
+    #[test]
+    fn docker_without_a_project_comes_last() {
+        let path = PathBuf::from("/code/app").display().to_string();
+        let expected = format!(
+            "\
+app  {path}
+  Processes
+    unknown        vite  port 5173
+                   Nothing is connected, running for 2 hours
+  Containers
+    probably done  app-db-1 (postgres:16)  port 5432
+                   Stopped 5 days ago, Compose can recreate it
+
+Docker, no known project
+  Volumes
+    unknown        0f0f0f0f0f0f (no name)
+                   It has no name, and no container uses it
+    unknown        data
+                   No container uses it, but it may hold data
+
+1 project, 0 worktrees, 1 process, 1 container, 2 volumes: 0 in use, 1 probably
+done, 3 unknown
+"
+        );
+        assert_eq!(render(&with_docker(), &[], false), expected);
+
+        let mut alone = with_docker();
+        alone.projects.clear();
+        assert!(render(&alone, &[], false).starts_with("Docker, no known project\n"));
+    }
+
     #[test]
     fn color_only_adds_escape_codes() {
         let mut plain = render(&sample(), &[], true);
@@ -336,6 +463,13 @@ app  {path}
         report.projects[0]
             .processes
             .push(process(&"server".repeat(20), &[65531, 65532, 65533, 65534]));
+        let used = format!("Used by {}, running", "c".repeat(200));
+        report.other.volumes.push(volume(&"v".repeat(200), false, &used));
+        let long = "x".repeat(99);
+        for (name, image) in [(&*long, "redis:7"), ("redis", &*long)] {
+            let ports = [65531, 65532, 65533, 65534];
+            report.other.containers.push(container(name, image, &ports, "Never started"));
+        }
         let text = render(&report, &[], false);
         assert!(text.lines().all(|line| line.chars().count() <= WIDTH), "{text}");
         assert!(text.contains("...  ports 65531, 65532 and 2 more"), "{text}");
@@ -352,6 +486,9 @@ app  {path}
         project.worktrees[1].name = "\x1b[5mx".into();
         project.worktrees[1].head = Some("\x1b[5m1".into());
         project.processes[0].name = "vi\x08te\x7f".into();
+        let odd = "\x1b[2Jx\u{202e}";
+        report.other.containers.push(container(odd, odd, &[], odd));
+        report.other.volumes = vec![volume(odd, true, odd), volume(&odd.repeat(8), true, odd)];
         let text = render(&report, &[], false);
         assert!(text.chars().all(|c| c == '\n' || !clean(&c.to_string()).is_empty()), "{text:?}");
         assert!(text.contains("fix[31m1mlogin"));

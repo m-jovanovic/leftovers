@@ -14,14 +14,15 @@ use leftovers::{
     paths, scan,
 };
 
-/// Shows the git worktrees, dev servers and open ports that coding agents
-/// leave behind.
+/// Shows the git worktrees, dev servers, open ports, Docker containers and
+/// volumes that coding agents leave behind.
 #[derive(Parser)]
 #[command(
     version,
-    after_help = "Leftovers only looks. It never deletes files, stops processes or uses the network.\n\
+    after_help = "This command only looks. It never deletes files, stops processes or changes Docker,\n\
+                  and it uses the network only with --github.\n\
                   The folders where agents keep worktrees and the folders of running processes\n\
-                  are always searched."
+                  and containers are always searched."
 )]
 struct Args {
     /// Folder to search for repositories; repeat for more than one
@@ -32,7 +33,8 @@ struct Args {
     #[arg(long)]
     json: bool,
 
-    /// Hours without changes before a clean, pushed worktree is probably done
+    /// Hours without changes before a clean, pushed worktree is probably done;
+    /// also for stopped Compose containers
     #[arg(long, value_name = "HOURS", default_value_t = Limits::default().worktree_idle_hours)]
     worktree_idle_hours: u32,
 
