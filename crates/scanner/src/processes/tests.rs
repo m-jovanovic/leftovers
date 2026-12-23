@@ -989,8 +989,11 @@ fn starts_and_finds_a_real_server() {
     // Windows does not let go of a folder that is in use.
     if cfg!(unix) {
         std::fs::remove_dir(&folder).unwrap();
-        let orphaned = find(&snapshot());
-        assert!(orphaned.cwd_missing);
-        assert_eq!(orphaned.cwd, Some(expected_cwd));
+        let left = find(&snapshot());
+        // macOS may refuse to name a deleted folder; then nothing is claimed.
+        if !cfg!(target_os = "macos") || left.cwd.is_some() {
+            assert!(left.cwd_missing);
+            assert_eq!(left.cwd, Some(expected_cwd));
+        }
     }
 }
