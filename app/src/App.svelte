@@ -127,6 +127,8 @@
   }
 
   main {
+    /* Holds the screen reader texts inside, or they would stretch the page. */
+    position: relative;
     flex: 1;
     min-height: 0;
     overflow-y: auto;
