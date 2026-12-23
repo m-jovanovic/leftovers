@@ -508,6 +508,18 @@ fn a_grafted_history_does_not_count_as_pushed() {
 }
 
 #[test]
+fn a_worktree_around_the_repository_is_noticed() {
+    let sandbox = Sandbox::new();
+    let around = sandbox.worktree("around");
+    let moved = around.join("ignored");
+    fs::rename(&sandbox.app, &moved).unwrap();
+    git(&moved, &["worktree", "repair", around.to_str().unwrap()]);
+    age(&around, 9);
+    let found = scan(&moved, &Snapshot::default()).worktrees;
+    assert_is(&found[0], Status::Unknown, "The repository itself is inside it");
+}
+
+#[test]
 fn no_commits_is_unknown() {
     let sandbox = Sandbox::new();
     let path = sandbox.worktree("unborn");

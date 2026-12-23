@@ -84,6 +84,7 @@ pub fn scan_repo(dir: &Path, snapshot: &Snapshot, ctx: &Context) -> Result<Repo,
         facts.holds_worktree = paths
             .iter()
             .any(|other| *other != entry.path && contains(&entry.path, other) && other.exists());
+        facts.holds_repository = contains(&entry.path, &common_dir);
         describe(entry, &path, facts, ctx)
     });
     Ok(Repo { common_dir, path, worktrees, warnings })
@@ -141,6 +142,7 @@ struct Facts {
     unwatched: u32,
     submodules: bool,
     holds_worktree: bool,
+    holds_repository: bool,
     /// The first thing that could not be read.
     problem: Option<String>,
 }
@@ -404,6 +406,9 @@ fn decide(facts: &Facts, ctx: &Context) -> (Status, String) {
     }
     if facts.submodules {
         return unknown("Has submodules, which are not checked".into());
+    }
+    if facts.holds_repository {
+        return unknown("The repository itself is inside it".into());
     }
     if facts.holds_worktree {
         return unknown("Another worktree is inside it".into());
