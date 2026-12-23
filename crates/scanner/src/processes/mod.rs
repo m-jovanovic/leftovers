@@ -62,7 +62,7 @@ pub struct RawProcess {
 }
 
 /// A project's checkouts, for deciding which project a process belongs to.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Place {
     pub project: PathBuf,
     pub worktrees: Vec<PathBuf>,
@@ -138,6 +138,13 @@ pub fn rows(snapshot: &Snapshot, places: &[Place], ctx: &Context) -> Vec<Vec<Pro
         });
     }
     rows
+}
+
+/// Whether a person or an agent works through this program: an agent, an
+/// editor or a shell to type in. Never something to stop from here.
+pub(crate) fn is_worked_in(process: &RawProcess) -> bool {
+    use kind::Kind;
+    matches!(kind::classify(process), Kind::Agent(_) | Kind::Editor(_) | Kind::Shell(_))
 }
 
 /// One row per port, also when several processes in the group share it.

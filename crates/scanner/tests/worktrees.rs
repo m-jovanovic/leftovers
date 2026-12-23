@@ -11,10 +11,11 @@ use std::{
 
 use leftovers::{
     Context,
-    model::{Limits, Status, Worktree},
+    github::Merged,
+    model::{Limits, PullRequest, Status, Worktree},
     paths::normalize,
     processes::{RawProcess, Snapshot},
-    worktrees::{Repo, common_dir, scan_repo},
+    worktrees::{Repo, common_dir, scan_repo, scan_with},
 };
 use tempfile::TempDir;
 
@@ -72,8 +73,12 @@ impl Sandbox {
 }
 
 fn scan(dir: &Path, snapshot: &Snapshot) -> Repo {
+    scan_repo(dir, snapshot, &context()).unwrap()
+}
+
+fn context() -> Context {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;
-    scan_repo(dir, snapshot, &Context { now, limits: Limits::default(), github: false }).unwrap()
+    Context { now, limits: Limits::default(), github: false }
 }
 
 fn try_git(dir: &Path, args: &[&str]) -> (bool, String) {
@@ -360,6 +365,28 @@ fn a_missing_folder_is_unknown() {
     assert_is(&found, Status::Unknown, "Folder is gone, but git still lists it");
     assert!(found.folder_missing);
     assert_eq!((found.changed_files, found.last_activity_at), (None, None));
+}
+
+#[test]
+fn a_missing_folder_can_leave_commits_behind() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("gone");
+    commit(&path, "x\n");
+    let left = git(&path, &["rev-parse", "HEAD"]);
+    fs::remove_dir_all(&path).unwrap();
+    let reason = "Folder is gone, with 1 commit on no branch";
+    assert_is(&sandbox.only(), Status::Unknown, reason);
+    git(&sandbox.app, &["branch", "kept", &left]);
+    assert_is(&sandbox.only(), Status::Unknown, "Folder is gone, but git still lists it");
+
+    // Also when it had moved on from them.
+    git(&sandbox.app, &["worktree", "prune"]);
+    git(&sandbox.app, &["branch", "-q", "-D", "kept"]);
+    let path = sandbox.worktree("gone");
+    git(&path, &["checkout", "-q", &left]);
+    git(&path, &["checkout", "-q", "origin/main"]);
+    fs::remove_dir_all(&path).unwrap();
+    assert_is(&sandbox.only(), Status::Unknown, reason);
 }
 
 #[test]
@@ -707,4 +734,186 @@ fn scanning_changes_nothing() {
     state(&sandbox.root, &mut after);
     assert!(before == after);
     assert!(before.contains_key(&git_dir(&path).join("index")));
+}
+
+/// Pull request 12, merged two days ago.
+fn pull_request(branch: &str, head: &str, base: &str) -> Merged {
+    let pull_request = PullRequest {
+        number: 12,
+        title: "Change".into(),
+        url: "https://github.com/me/app/pull/12".into(),
+        merged_at: context().now - 2 * DAY as i64 * 1000,
+    };
+    Merged {
+        pull_request,
+        branch: branch.into(),
+        head: head.into(),
+        base_branch: "main".into(),
+        base: base.into(),
+    }
+}
+
+impl Sandbox {
+    fn only_with(&self, merged: &[Merged]) -> Worktree {
+        self.only_among(&Snapshot::default(), merged)
+    }
+
+    fn only_among(&self, snapshot: &Snapshot, merged: &[Merged]) -> Worktree {
+        let mut found = scan_with(&self.app, snapshot, &context(), merged).unwrap().worktrees;
+        assert_eq!(found.len(), 1, "{found:#?}");
+        found.remove(0)
+    }
+}
+
+const MERGED: &str = "Pull request #12 was merged 2 days ago";
+
+#[test]
+fn a_merged_pull_request_with_every_commit_is_probably_done() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("merged");
+    let base = git(&path, &["rev-parse", "HEAD"]);
+    git(&path, &["checkout", "-q", "-b", "fix"]);
+    commit(&path, "x\n");
+    let first = git(&path, &["rev-parse", "HEAD"]);
+    commit(&path, "y\n");
+    let last = git(&path, &["rev-parse", "HEAD"]);
+    let merged = [pull_request("fix", &last, &base)];
+
+    // It changed just now and its remote branch is gone, as after a squash.
+    let found = sandbox.only_with(&merged);
+    assert_is(&found, Status::ProbablyDone, MERGED);
+    assert_eq!(found.merged_pr.unwrap().number, 12);
+    assert_eq!(found.unpushed_commits, Some(2));
+
+    // Found by commit, whatever the branch is called or without one.
+    git(&path, &["branch", "-m", "other"]);
+    assert_is(&sandbox.only_with(&merged), Status::ProbablyDone, MERGED);
+    git(&path, &["checkout", "-q", "--detach"]);
+    assert_is(&sandbox.only_with(&merged), Status::ProbablyDone, MERGED);
+
+    // Somebody pushed more to it from elsewhere.
+    git(&path, &["checkout", "-q", "-B", "behind", &first]);
+    assert_is(&sandbox.only_with(&merged), Status::ProbablyDone, MERGED);
+
+    // One commit that is not in it.
+    commit(&path, "z\n");
+    let found = sandbox.only_with(&merged);
+    assert_is(&found, Status::InUse, "Changed just now");
+    assert_eq!(found.merged_pr, None);
+    // The name alone says nothing.
+    git(&path, &["branch", "-q", "-D", "other"]);
+    git(&path, &["branch", "-m", "fix"]);
+    assert_eq!(sandbox.only_with(&merged).merged_pr, None);
+}
+
+#[test]
+fn a_pull_request_that_is_not_here_matches_only_by_its_last_commit() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("merged");
+    let start = git(&path, &["rev-parse", "HEAD"]);
+    commit(&path, "x\n");
+    let head = git(&path, &["rev-parse", "HEAD"]);
+    let nowhere = "1234567890".repeat(4);
+    assert_eq!(sandbox.only_with(&[pull_request("fix", &nowhere, &start)]).merged_pr, None);
+    let merged = [pull_request("fix", &nowhere, &nowhere), pull_request("fix", &head, &nowhere)];
+    assert_is(&sandbox.only_with(&merged), Status::ProbablyDone, MERGED);
+
+    // Without the base, an older commit proves nothing.
+    commit(&path, "y\n");
+    let head = git(&path, &["rev-parse", "HEAD"]);
+    git(&path, &["checkout", "-q", "HEAD^"]);
+    assert_eq!(sandbox.only_with(&[pull_request("fix", &head, &nowhere)]).merged_pr, None);
+    assert!(sandbox.only_with(&[pull_request("fix", &head, &start)]).merged_pr.is_some());
+}
+
+#[test]
+fn a_fresh_worktree_is_not_merged() {
+    let sandbox = Sandbox::new();
+    let start = git(&sandbox.app, &["rev-parse", "HEAD"]);
+    // The pull request also took in a newer commit of the main branch, which
+    // GitHub's idea of the base can lag behind.
+    commit(&sandbox.app, "newer\n");
+    push(&sandbox.app);
+    let newer = git(&sandbox.app, &["rev-parse", "HEAD"]);
+    git(&sandbox.app, &["checkout", "-q", "-b", "fix", &start]);
+    fs::write(sandbox.app.join("b.txt"), "fix\n").unwrap();
+    git(&sandbox.app, &["commit", "-q", "-a", "-m", "Fix"]);
+    git(&sandbox.app, &["merge", "-q", "--no-edit", &newer]);
+    let head = git(&sandbox.app, &["rev-parse", "HEAD"]);
+    let merged = [pull_request("fix", &head, &start)];
+    git(&sandbox.app, &["checkout", "-q", "main"]);
+    git(&sandbox.app, &["merge", "-q", "--no-ff", "--no-edit", "fix"]);
+    push(&sandbox.app);
+
+    let path = sandbox.worktree("fresh");
+    for commit in [&start, &newer, &"origin/main".to_owned()] {
+        git(&path, &["checkout", "-q", commit]);
+        let found = sandbox.only_with(&merged);
+        assert_is(&found, Status::InUse, "Changed just now");
+        assert_eq!(found.merged_pr, None);
+    }
+    // Its own commits are also on the main branch now, but on the side.
+    git(&path, &["checkout", "-q", &head]);
+    assert_is(&sandbox.only_with(&merged), Status::ProbablyDone, MERGED);
+    git(&path, &["checkout", "-q", &format!("{head}^")]);
+    assert_is(&sandbox.only_with(&merged), Status::ProbablyDone, MERGED);
+
+    // Pushed straight to the main branch, the commit is an ordinary one.
+    git(&path, &["update-ref", "refs/remotes/origin/main", &head]);
+    git(&path, &["checkout", "-q", &head]);
+    assert_eq!(sandbox.only_with(&merged).merged_pr, None);
+    git(&path, &["checkout", "-q", "--ignore-other-worktrees", "fix"]);
+    assert_is(&sandbox.only_with(&merged), Status::ProbablyDone, MERGED);
+}
+
+#[test]
+fn a_merged_pull_request_does_not_cover_other_work() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("merged");
+    let base = git(&path, &["rev-parse", "HEAD"]);
+    commit(&path, "left\n");
+    git(&path, &["checkout", "-q", "-b", "fix", &base]);
+    commit(&path, "x\n");
+    let merged = [pull_request("fix", &git(&path, &["rev-parse", "HEAD"]), &base)];
+    age(&path, 9);
+    let left = "1 commit left on no branch, idle 9 days";
+    assert_is(&sandbox.only_with(&merged), Status::Unknown, left);
+
+    fs::write(path.join("new"), "").unwrap();
+    let both = format!("{MERGED}, but it has 1 uncommitted file");
+    assert_is(&sandbox.only_with(&merged), Status::Unknown, &both);
+}
+
+#[test]
+fn only_what_somebody_has_open_keeps_a_merged_worktree() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("merged");
+    let base = git(&path, &["rev-parse", "HEAD"]);
+    commit(&path, "x\n");
+    let merged = [pull_request("fix", &git(&path, &["rev-parse", "HEAD"]), &base)];
+    let run = |pid: u32, parent: u32, name: &str| RawProcess {
+        pid,
+        parent_pid: Some(parent),
+        name: name.into(),
+        args: vec![name.into(), "server.js".into()],
+        cwd: Some(path.clone()),
+        started_at: Some(context().now - 3_600_000),
+        ..RawProcess::default()
+    };
+    let expect = |processes: Vec<RawProcess>, status: Status, reason: &str| {
+        let snapshot = Snapshot { processes, ..Snapshot::default() };
+        assert_is(&sandbox.only_among(&snapshot, &merged), status, reason);
+    };
+    // Its parent has exited, so the first process took it in.
+    expect(vec![run(70, 1, "node")], Status::ProbablyDone, MERGED);
+    let shell = || RawProcess { args: vec!["zsh".into()], ..run(60, 1, "zsh") };
+    let terminal = RawProcess { cwd: None, ..run(50, 1, "ghostty") };
+    let in_terminal = RawProcess { parent_pid: Some(50), ..shell() };
+    let open = vec![terminal, in_terminal, run(70, 60, "node")];
+    expect(open, Status::InUse, "node is open in it");
+    expect(vec![shell(), run(70, 60, "node")], Status::InUse, "zsh is open in it");
+    expect(vec![shell(), run(70, 1, "node")], Status::InUse, "zsh is open in it");
+    expect(vec![run(60, 1, "vim"), run(70, 1, "node")], Status::InUse, "vim is open in it");
+    let agent = run(80, 70, "claude");
+    expect(vec![run(70, 1, "node"), agent], Status::InUse, "Claude Code is open in it");
 }

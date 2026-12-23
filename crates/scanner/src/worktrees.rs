@@ -10,10 +10,11 @@ use std::{
 use crate::{
     Context, agents,
     git::{self, Entry, Git},
+    github::{self, Merged},
     in_parallel,
-    model::{Status, Worktree},
+    model::{PullRequest, Status, Worktree},
     paths::{contains, normalize},
-    processes::{RawProcess, Snapshot},
+    processes::{self, Place, RawProcess, Snapshot},
 };
 
 const MINUTE: i64 = 60_000;
@@ -25,6 +26,9 @@ const RECENT: i64 = DAY;
 
 /// How far ahead of our clock a file time may be and still mean "just now".
 const CLOCK_SLACK: i64 = 5 * MINUTE;
+
+const ONLY_TOO_RECENT: &str = "Clean and pushed, but idle only";
+const ONLY_LISTED: &str = "Folder is gone, but git still lists it";
 
 /// How many changed files to read the time of.
 const MAX_TIMES: usize = 5_000;
@@ -46,48 +50,182 @@ pub fn common_dir(dir: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn scan_repo(dir: &Path, snapshot: &Snapshot, ctx: &Context) -> Result<Repo, String> {
-    let common_dir = git::common_dir(dir)?;
-    let mut entries = git::worktree_list(dir)?;
-    for entry in &mut entries {
-        entry.path = normalize(&entry.path);
+    let listing = Listing::read(dir)?;
+    // Without linked worktrees there is nothing to ask about.
+    let (merged, warning) = match ctx.github && !listing.entries.is_empty() {
+        true => match github::merged(dir) {
+            Ok(merged) => (merged, None),
+            Err(warning) => (Vec::new(), Some(warning)),
+        },
+        false => (Vec::new(), None),
+    };
+    let mut repo = listing.describe(dir, snapshot, ctx, &merged);
+    repo.warnings.extend(warning);
+    Ok(repo)
+}
+
+/// Like `scan_repo`, with the merged pull requests already known.
+pub fn scan_with(
+    dir: &Path,
+    snapshot: &Snapshot,
+    ctx: &Context,
+    merged: &[Merged],
+) -> Result<Repo, String> {
+    Ok(Listing::read(dir)?.describe(dir, snapshot, ctx, merged))
+}
+
+/// A repository and its linked worktrees, as git lists them.
+struct Listing {
+    common_dir: PathBuf,
+    path: PathBuf,
+    /// Without the main checkout.
+    entries: Vec<Entry>,
+}
+
+impl Listing {
+    fn read(dir: &Path) -> Result<Self, String> {
+        let common_dir = git::common_dir(dir)?;
+        let mut entries = git::worktree_list(dir)?;
+        for entry in &mut entries {
+            entry.path = normalize(&entry.path);
+        }
+        let main = entries.remove(0);
+        let path = project_path(dir, &main, &common_dir);
+
+        let mut seen = HashSet::from([path.clone()]);
+        entries.retain(|entry| seen.insert(entry.path.clone()));
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(Self { common_dir, path, entries })
     }
-    let main = entries.remove(0);
-    let path = project_path(dir, &main, &common_dir);
 
-    let mut seen = HashSet::from([path.clone()]);
-    entries.retain(|entry| seen.insert(entry.path.clone()));
-    entries.sort_by(|a, b| a.path.cmp(&b.path));
-
-    let mut warnings = Vec::new();
-    let has_remote_branches = !entries.is_empty()
-        && Git::open(dir).and_then(|git| git.has_remote_branches()).unwrap_or_else(|error| {
-            warnings
-                .push(format!("Could not read the remote branches of {}: {error}", path.display()));
-            false
+    fn describe(self, dir: &Path, snapshot: &Snapshot, ctx: &Context, merged: &[Merged]) -> Repo {
+        let mut warnings = Vec::new();
+        let has_remote_branches = !self.entries.is_empty()
+            && Git::open(dir).and_then(|git| git.has_remote_branches()).unwrap_or_else(|error| {
+                warnings.push(format!(
+                    "Could not read the remote branches of {}: {error}",
+                    self.path.display()
+                ));
+                false
+            });
+        let inside = self.inside(snapshot);
+        // Only a merged pull request makes a difference between them.
+        let abandoned = match merged {
+            [] => HashSet::new(),
+            _ => self.abandoned(snapshot, ctx),
+        };
+        let work: Vec<_> = self.entries.iter().zip(&inside).collect();
+        let worktrees = in_parallel(&work, |(entry, inside)| {
+            let facts = self.facts(entry, inside, &abandoned, has_remote_branches, |git| {
+                // Without an answer, the other rules still hold.
+                merged_into(git, entry, merged).ok().flatten()
+            });
+            describe(entry, &self.path, facts, ctx)
         });
+        Repo { common_dir: self.common_dir, path: self.path, worktrees, warnings }
+    }
 
-    let paths: Vec<&Path> = entries.iter().map(|entry| entry.path.as_path()).collect();
-    let mut inside: Vec<Vec<&RawProcess>> = vec![Vec::new(); entries.len()];
-    for process in &snapshot.processes {
-        if process.pid != std::process::id()
-            && let Some(cwd) = &process.cwd
-            && let Some(index) = innermost(&paths, cwd)
-        {
-            inside[index].push(process);
+    fn facts(
+        &self,
+        entry: &Entry,
+        inside: &[&RawProcess],
+        abandoned: &HashSet<u32>,
+        has_remote_branches: bool,
+        merged: impl Fn(&Git) -> Option<PullRequest>,
+    ) -> Facts {
+        let mut facts = look_at(entry, &self.common_dir, has_remote_branches, merged);
+        facts.open_in = most_telling(inside);
+        let held: Vec<&RawProcess> =
+            inside.iter().copied().filter(|process| !abandoned.contains(&process.pid)).collect();
+        facts.held_by = most_telling(&held);
+        facts.holds_worktree = self.entries.iter().any(|other| {
+            other.path != entry.path && contains(&entry.path, &other.path) && other.path.exists()
+        });
+        facts.holds_repository = contains(&entry.path, &self.common_dir);
+        facts
+    }
+
+    /// The processes in each worktree, in the order of `entries`.
+    fn inside<'a>(&self, snapshot: &'a Snapshot) -> Vec<Vec<&'a RawProcess>> {
+        let paths: Vec<&Path> = self.entries.iter().map(|entry| entry.path.as_path()).collect();
+        let mut inside: Vec<Vec<&RawProcess>> = vec![Vec::new(); paths.len()];
+        for process in &snapshot.processes {
+            if process.pid != std::process::id()
+                && let Some(cwd) = &process.cwd
+                && let Some(index) = innermost(&paths, cwd)
+            {
+                inside[index].push(process);
+            }
+        }
+        inside
+    }
+
+    /// Processes that nobody holds open any more. Agents, editors, shells and
+    /// other things that are in no row are never among them.
+    fn abandoned(&self, snapshot: &Snapshot, ctx: &Context) -> HashSet<u32> {
+        let worked_in: HashSet<u32> = snapshot
+            .processes
+            .iter()
+            .filter(|process| processes::is_worked_in(process))
+            .map(|process| process.pid)
+            .collect();
+        let worktrees = self.entries.iter().map(|entry| entry.path.clone()).collect();
+        let place = Place { project: self.path.clone(), worktrees };
+        processes::rows(snapshot, &[place], ctx)
+            .into_iter()
+            .flatten()
+            .filter(|row| row.status != Status::InUse)
+            .flat_map(|row| {
+                let children = row.children.into_iter().map(|child| child.pid);
+                children.chain([row.pid]).collect::<Vec<_>>()
+            })
+            .filter(|pid| !worked_in.contains(pid))
+            .collect()
+    }
+}
+
+/// The merged pull request that holds HEAD. An old commit of the branch it was
+/// merged into is in it as well, but a worktree there has no work of its own.
+fn merged_into(git: &Git, entry: &Entry, merged: &[Merged]) -> Result<Option<PullRequest>, String> {
+    let Some(head) = entry.head.as_deref() else { return Ok(None) };
+    let same_branch = |pr: &Merged| Some(&pr.branch) == entry.branch.as_ref();
+    let found = |pr: &Merged| Ok(Some(pr.pull_request.clone()));
+
+    if let Some(pr) = merged.iter().find(|pr| pr.head == head && same_branch(pr)) {
+        return found(pr);
+    }
+    // Whether HEAD was simply what the base branch once pointed to.
+    let is_ordinary = |pr: &Merged| {
+        let names = ["origin", "upstream"].map(|remote| {
+            let refs = format!("refs/remotes/{remote}");
+            [format!("{refs}/HEAD"), format!("{refs}/{}", pr.base_branch)]
+        });
+        let names = names.concat();
+        git.was_tip_of(head, &names.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    for pr in merged.iter().filter(|pr| pr.head == head) {
+        // Pushed straight to the base branch, both look the same.
+        if is_ordinary(pr)? != Some(true) {
+            return found(pr);
         }
     }
 
-    let work: Vec<_> = entries.iter().zip(&inside).collect();
-    let worktrees = in_parallel(&work, |(entry, processes)| {
-        let mut facts = look_at(entry, &common_dir, has_remote_branches);
-        facts.open_in = most_telling(processes);
-        facts.holds_worktree = paths
-            .iter()
-            .any(|other| *other != entry.path && contains(&entry.path, other) && other.exists());
-        facts.holds_repository = contains(&entry.path, &common_dir);
-        describe(entry, &path, facts, ctx)
-    });
-    Ok(Repo { common_dir, path, worktrees, warnings })
+    let heads: Vec<&str> = merged.iter().map(|pr| pr.head.as_str()).collect();
+    if heads.is_empty() || !git.is_in_any(head, &heads)? {
+        return Ok(None);
+    }
+    let mut candidates: Vec<&Merged> = merged.iter().collect();
+    candidates.sort_by_key(|pr| !same_branch(pr));
+    for pr in candidates {
+        // Errors mean that a commit is missing here, so nothing is proved.
+        if git.is_in(head, &pr.head) == Ok(true)
+            && git.is_in(head, &pr.base) == Ok(false)
+            && is_ordinary(pr)? == Some(false)
+        {
+            return found(pr);
+        }
+    }
+    Ok(None)
 }
 
 /// Git names the main checkout after the repository's folder, which is not
@@ -124,6 +262,10 @@ fn innermost(paths: &[&Path], cwd: &Path) -> Option<usize> {
 struct Facts {
     /// The program that is running inside.
     open_in: Option<String>,
+    /// The same, without programs that nobody holds open any more.
+    held_by: Option<String>,
+    /// Holds the HEAD commit.
+    merged: Option<PullRequest>,
     /// Newest sign of activity. `None` when that cannot be told.
     last_activity: Option<i64>,
     folder_missing: bool,
@@ -148,6 +290,25 @@ struct Facts {
 }
 
 impl Facts {
+    fn uncommitted(&self) -> u32 {
+        self.changed.unwrap_or(0) + self.untracked.unwrap_or(0)
+    }
+
+    /// Whether everything here is known to be kept elsewhere, given that the
+    /// commits are.
+    fn nothing_to_lose(&self) -> bool {
+        [self.changed, self.untracked, self.left] == [Some(0); 3]
+            && self.unfinished.is_none()
+            && self.unwatched == 0
+            && self.problem.is_none()
+            && !(self.locked
+                || self.submodules
+                || self.no_commits
+                || self.holds_worktree
+                || self.holds_repository
+                || self.folder_missing)
+    }
+
     fn note<T>(&mut self, what: &str, result: Result<T, String>) -> Option<T> {
         result
             .map_err(|error| {
@@ -157,7 +318,12 @@ impl Facts {
     }
 }
 
-fn look_at(entry: &Entry, common_dir: &Path, has_remote_branches: bool) -> Facts {
+fn look_at(
+    entry: &Entry,
+    common_dir: &Path,
+    has_remote_branches: bool,
+    merged: impl Fn(&Git) -> Option<PullRequest>,
+) -> Facts {
     let mut facts = Facts {
         locked: entry.locked,
         lock_reason: entry.lock_reason.clone(),
@@ -173,6 +339,7 @@ fn look_at(entry: &Entry, common_dir: &Path, has_remote_branches: bool) -> Facts
         }
         _ => {
             facts.folder_missing = true;
+            look_at_record(&mut facts, entry, common_dir);
             return facts;
         }
     };
@@ -187,9 +354,10 @@ fn look_at(entry: &Entry, common_dir: &Path, has_remote_branches: bool) -> Facts
     facts.no_remote |= !git.has_remote();
     if !facts.no_remote && !facts.no_commits {
         facts.unpushed = facts.note("which commits are pushed", git.unpushed_commits());
-        if facts.unpushed == Some(0) {
-            facts.left = facts.note("which commits it had before", git.left_commits());
-        }
+    }
+    facts.merged = merged(&git);
+    if facts.unpushed == Some(0) || facts.merged.is_some() {
+        facts.left = facts.note("which commits it had before", git.left_commits());
     }
 
     let changes = facts.note("its changes", git.changes());
@@ -212,6 +380,35 @@ fn look_at(entry: &Entry, common_dir: &Path, has_remote_branches: bool) -> Facts
     let activity = last_activity(&folder, &entry.path, &git_dir, &git, &files);
     facts.last_activity = facts.note("when it last changed", activity);
     facts
+}
+
+/// What the repository still holds of a worktree whose folder is gone.
+fn look_at_record(facts: &mut Facts, entry: &Entry, common_dir: &Path) {
+    let Some(git_dir) = facts.note("what is left of it", record_of(&entry.path, common_dir)) else {
+        return;
+    };
+    facts.locked |= git_dir.join("locked").exists();
+    facts.unfinished = unfinished(&git_dir);
+    let id = git_dir.file_name().unwrap_or_default().to_string_lossy();
+    if let Some(head) = &entry.head {
+        let left = Git::open(common_dir).and_then(|git| git.stranded_commits(&id, head));
+        facts.left = facts.note("which commits it had", left);
+    }
+}
+
+/// Where the repository keeps its side of the worktree at `path`.
+fn record_of(path: &Path, common_dir: &Path) -> Result<PathBuf, String> {
+    let records = fs::read_dir(common_dir.join("worktrees")).map_err(|error| error.to_string())?;
+    let mut found = records.flatten().map(|record| record.path()).filter(|record| {
+        // It names the `.git` file in the worktree.
+        git::path_in(&record.join("gitdir")).is_ok_and(|link| {
+            record.join(link).parent().is_some_and(|folder| normalize(folder) == path)
+        })
+    });
+    match (found.next(), found.next()) {
+        (Some(record), None) => Ok(record),
+        _ => Err("the repository has no single record of it".into()),
+    }
 }
 
 /// The git directory of the worktree at `path`, after making sure that it is
@@ -331,7 +528,7 @@ fn describe(entry: &Entry, project: &Path, facts: Facts, ctx: &Context) -> Workt
         locked: facts.locked,
         lock_reason: facts.lock_reason,
         folder_missing: facts.folder_missing,
-        merged_pr: None,
+        merged_pr: facts.merged,
     }
 }
 
@@ -350,6 +547,20 @@ fn name(path: &Path, project: &Path) -> String {
 
 /// The status rules. The first match wins, and any doubt is `Unknown`.
 fn decide(facts: &Facts, ctx: &Context) -> (Status, String) {
+    if let Some(merged) = &facts.merged {
+        if let Some(program) = &facts.held_by {
+            return (Status::InUse, format!("{program} is open in it"));
+        }
+        let since = ago(ctx.now - merged.merged_at);
+        let fact = format!("Pull request #{} was merged {since}", merged.number);
+        if facts.uncommitted() > 0 {
+            let files = count(facts.uncommitted().into(), "uncommitted file");
+            return (Status::Unknown, format!("{fact}, but it has {files}"));
+        }
+        if facts.nothing_to_lose() {
+            return (Status::ProbablyDone, fact);
+        }
+    }
     if let Some(program) = &facts.open_in {
         return (Status::InUse, format!("{program} is open in it"));
     }
@@ -368,16 +579,24 @@ fn decide(facts: &Facts, ctx: &Context) -> (Status, String) {
     let unknown = |reason: String| (Status::Unknown, reason);
 
     if facts.folder_missing {
-        return unknown("Folder is gone, but git still lists it".into());
+        return unknown(match (facts.unfinished, facts.left, facts.no_commits) {
+            (Some(operation), ..) => format!("Folder is gone, with an unfinished {operation}"),
+            (_, Some(commits @ 1..), _) => {
+                format!("Folder is gone, with {} on no branch", count(commits.into(), "commit"))
+            }
+            (_, Some(0), _) | (_, None, true) => ONLY_LISTED.into(),
+            _ => facts.problem.clone().unwrap_or("Folder is gone".into()),
+        });
     }
-    let uncommitted = facts.changed.unwrap_or(0) + facts.untracked.unwrap_or(0);
-    if uncommitted > 0 {
-        return unknown(with_idle(count(uncommitted.into(), "uncommitted file")));
+    if facts.uncommitted() > 0 {
+        return unknown(with_idle(count(facts.uncommitted().into(), "uncommitted file")));
     }
     if let Some(operation) = facts.unfinished {
         return unknown(with_idle(format!("Unfinished {operation}")));
     }
-    if let Some(commits @ 1..) = facts.unpushed {
+    if facts.merged.is_none()
+        && let Some(commits @ 1..) = facts.unpushed
+    {
         return unknown(with_idle(format!("{} not pushed", count(commits.into(), "commit"))));
     }
     if let Some(commits @ 1..) = facts.left {
@@ -400,7 +619,7 @@ fn decide(facts: &Facts, ctx: &Context) -> (Status, String) {
     if facts.no_commits {
         return unknown(with_idle("No commits yet".into()));
     }
-    if facts.no_remote {
+    if facts.no_remote && facts.merged.is_none() {
         return unknown(with_idle("No remote to compare with".into()));
     }
     if facts.unwatched > 0 {
@@ -424,7 +643,7 @@ fn decide(facts: &Facts, ctx: &Context) -> (Status, String) {
     };
     let days = count(idle / DAY, "day");
     if idle < i64::from(ctx.limits.worktree_idle_hours) * HOUR {
-        return unknown(format!("Clean and pushed, but idle only {days}"));
+        return unknown(format!("{ONLY_TOO_RECENT} {days}"));
     }
     // Proof, not absence of bad news.
     if [facts.changed, facts.untracked, facts.unpushed, facts.left] != [Some(0); 4] {
@@ -438,33 +657,37 @@ fn count(number: i64, thing: &str) -> String {
 }
 
 fn ago(idle: i64) -> String {
+    const TWO_DAYS: i64 = 2 * DAY;
     match idle {
         ..MINUTE => "just now".into(),
         MINUTE..HOUR => format!("{} ago", count(idle / MINUTE, "minute")),
-        _ => format!("{} ago", count(idle / HOUR, "hour")),
+        HOUR..TWO_DAYS => format!("{} ago", count(idle / HOUR, "hour")),
+        _ => format!("{} ago", count(idle / DAY, "day")),
     }
 }
 
-/// Names the process that says most about who is working there: an agent,
-/// then something that serves a port, then any program, then a shell.
+/// Names the process that says most about who is working there.
 fn most_telling(processes: &[&RawProcess]) -> Option<String> {
-    const SHELLS: [&str; 11] =
-        ["sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "cmd", "powershell", "pwsh", "conhost"];
     processes
         .iter()
-        .map(|process| {
-            let name = program(&process.name);
-            let (rank, name) = match agent_name(process) {
-                Some(agent) => (0, agent.to_owned()),
-                None if !process.ports.is_empty() => (1, name),
-                None if SHELLS.contains(&name.to_ascii_lowercase().as_str()) => (3, name),
-                None => (2, name),
-            };
-            let name = if name.is_empty() { format!("Process {}", process.pid) } else { name };
-            (rank, process.pid, name)
-        })
-        .min()
-        .map(|(_, _, name)| name)
+        .map(|process| (called(process), process.pid))
+        .min_by(|((a, _), a_pid), ((b, _), b_pid)| (a, a_pid).cmp(&(b, b_pid)))
+        .map(|((_, name), _)| name)
+}
+
+/// What to call a process, and how much it tells: an agent, then something
+/// that serves a port, then any program, then a shell.
+fn called(process: &RawProcess) -> (u8, String) {
+    const SHELLS: [&str; 11] =
+        ["sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "cmd", "powershell", "pwsh", "conhost"];
+    let name = program(&process.name);
+    let (rank, name) = match agent_name(process) {
+        Some(agent) => (0, agent.to_owned()),
+        None if !process.ports.is_empty() => (1, name),
+        None if SHELLS.contains(&name.to_ascii_lowercase().as_str()) => (3, name),
+        None => (2, name),
+    };
+    (rank, if name.is_empty() { format!("Process {}", process.pid) } else { name })
 }
 
 /// "node" for "C:\\bin\\node.exe", "zsh" for the login shell "-zsh".
@@ -585,6 +808,50 @@ mod tests {
         is_unknown(Facts { unwatched: 1, ..old() }, "Git is set to ignore changes in 1 file");
         is_unknown(clean(-HOUR), "Its last change is dated in the future");
         is_unknown(Facts { last_activity: None, ..old() }, "Could not be checked completely");
+    }
+
+    fn merged(idle: i64) -> Facts {
+        let pull_request = PullRequest {
+            number: 12,
+            title: "Fix login".into(),
+            url: "https://github.com/me/app/pull/12".into(),
+            merged_at: NOW - 2 * DAY,
+        };
+        // Its remote branch is gone.
+        Facts { merged: Some(pull_request), unpushed: Some(3), ..clean(idle) }
+    }
+
+    #[test]
+    fn a_merged_pull_request_is_enough() {
+        let done = (Status::ProbablyDone, "Pull request #12 was merged 2 days ago".into());
+        assert_eq!(judge(merged(0)), done);
+        assert_eq!(judge(Facts { last_activity: None, ..merged(0) }), done);
+        assert_eq!(judge(Facts { no_remote: true, unpushed: None, ..merged(0) }), done);
+        let server = || Some("node".to_owned());
+        assert_eq!(judge(Facts { open_in: server(), ..merged(0) }), done);
+        assert_eq!(
+            judge(Facts { open_in: server(), held_by: server(), ..merged(0) }),
+            (Status::InUse, "node is open in it".into())
+        );
+    }
+
+    #[test]
+    fn a_merged_pull_request_does_not_hide_what_would_be_lost() {
+        let old = || merged(5 * DAY);
+        is_unknown(
+            Facts { untracked: Some(2), ..merged(0) },
+            "Pull request #12 was merged 2 days ago, but it has 2 uncommitted files",
+        );
+        is_unknown(Facts { left: Some(1), ..old() }, "1 commit left on no branch, idle 5 days");
+        is_unknown(Facts { left: None, ..old() }, "Could not be checked completely");
+        is_unknown(Facts { changed: None, ..old() }, "Could not be checked completely");
+        is_unknown(Facts { locked: true, ..old() }, "Locked");
+        is_unknown(Facts { unfinished: Some("merge"), ..old() }, "Unfinished merge, idle 5 days");
+        is_unknown(Facts { submodules: true, ..old() }, "Has submodules, which are not checked");
+        is_unknown(Facts { holds_worktree: true, ..old() }, "Another worktree is inside it");
+        is_unknown(Facts { holds_repository: true, ..old() }, "The repository itself is inside it");
+        is_unknown(Facts { unwatched: 1, ..old() }, "Git is set to ignore changes in 1 file");
+        is_unknown(Facts { problem: Some("Could not x".into()), ..old() }, "Could not x");
     }
 
     fn process(name: &str, args: &[&str]) -> RawProcess {
