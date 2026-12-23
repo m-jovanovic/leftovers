@@ -22,6 +22,12 @@
     list.scrollTop = 0;
   });
 
+  function closeSettings() {
+    settingsOpen = false;
+    // It was shown in the panel.
+    store.settingsError = null;
+  }
+
   function moveFocus(event: KeyboardEvent): boolean {
     const rows = [...list.querySelectorAll<HTMLElement>("[data-row]")];
     if (rows.length === 0) return false;
@@ -75,7 +81,14 @@
   {/if}
 
   <main bind:this={list} aria-busy={store.scanning} tabindex="-1">
-    {#if store.scanError}
+    {#if store.settingsError && !settingsOpen}
+      <div class="problem" role="alert">
+        <p class="select">{store.settingsError}</p>
+        <button class="button" onclick={() => (store.settingsError = null)}>Dismiss</button>
+      </div>
+    {/if}
+    <!-- Without a list, the heading says it. -->
+    {#if store.scanError && (store.groups || store.settings?.roots.length === 0)}
       <div class="problem" role="alert">
         <p>
           {#if store.groups}<b>The last scan did not finish, so this list may be out of date.</b>{/if}
@@ -125,7 +138,7 @@
 </div>
 
 {#if settingsOpen}
-  <Settings {store} onclose={() => (settingsOpen = false)} />
+  <Settings {store} onclose={closeSettings} />
 {/if}
 
 <style>
@@ -158,6 +171,19 @@
     padding: 12px var(--gutter);
     background: var(--alarm-ground);
     color: var(--alarm);
+  }
+
+  .problem + .problem {
+    border-top: 1px solid var(--shelf);
+  }
+
+  .problem p {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .problem .button {
+    flex: none;
   }
 
   .problem b {

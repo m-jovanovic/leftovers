@@ -6,6 +6,7 @@
   let { store, onclose }: { store: Store; onclose: () => void } = $props();
 
   let dialog: HTMLDialogElement;
+  let add = $state<HTMLButtonElement>();
   $effect(() => dialog.showModal());
 
   const settings = $derived(store.settings);
@@ -53,10 +54,12 @@
     </div>
 
     {#if store.settingsError}
-      <p class="error" role="alert">{store.settingsError}</p>
+      <p class="error select" role="alert">{store.settingsError}</p>
     {/if}
 
-    {#if settings}
+    {#if !settings}
+      <button class="button retry" onclick={() => store.loadSettings()}>Try again</button>
+    {:else}
       <section aria-labelledby="folders-title">
         <h3 id="folders-title">Folders to look in</h3>
         {#if settings.roots.length > 0}
@@ -67,7 +70,11 @@
                 <button
                   class="quiet"
                   aria-label="Stop looking in {root}"
-                  onclick={() => store.save({ roots: settings.roots.filter((r) => r !== root) })}
+                  onclick={() => {
+                    // The button goes away with its row, so the focus moves on first.
+                    add?.focus();
+                    void store.save({ roots: settings.roots.filter((r) => r !== root) });
+                  }}
                   >Stop looking here</button
                 >
               </li>
@@ -76,7 +83,7 @@
         {:else}
           <p class="hint">None yet, so only running processes are listed.</p>
         {/if}
-        <button class="button" onclick={() => store.addFolder()}>Add a folder</button>
+        <button bind:this={add} class="button" onclick={() => store.addFolder()}>Add a folder</button>
       </section>
 
       <section>
@@ -235,7 +242,12 @@
     color: var(--ink-soft);
   }
 
+  .retry {
+    align-self: flex-start;
+  }
+
   .error {
+    overflow-wrap: anywhere;
     padding: 8px 10px;
     border-radius: 3px;
     background: var(--alarm-ground);

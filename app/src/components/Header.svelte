@@ -29,7 +29,8 @@
       <p>No linked worktrees or running dev servers in {joinWords((store.settings?.roots ?? []).map(shortPath)) || "the folders Leftovers looks in"}.</p>
     {:else if store.scanError}
       <h1>The scan did not finish</h1>
-      <p>Nothing on this computer was changed.</p>
+      <p class="select">{store.scanError}</p>
+      <button class="button strong" onclick={() => store.scan()} disabled={store.scanning}>Try again</button>
     {:else}
       <h1>Looking through your projects</h1>
       <p>This takes a few seconds the first time.</p>
@@ -102,6 +103,7 @@
   }
 
   p {
+    overflow-wrap: anywhere;
     margin-top: 5px;
     color: var(--ink-soft);
     text-wrap: pretty;

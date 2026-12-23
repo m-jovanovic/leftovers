@@ -37,20 +37,30 @@ export class Store {
   counts = $derived(countByStatus(this.found));
   visible = $derived(filterByStatus(this.found, this.filter));
 
+  /** The settings as they were last read or written. */
+  #saved: Settings | null = null;
   #queued: "keep" | "sort" | null = null;
 
   constructor(private backend: Backend) {}
 
   async start(): Promise<void> {
     setInterval(() => (this.now = Date.now()), 20_000);
-    try {
-      this.settings = await this.backend.getSettings();
-    } catch (error) {
-      this.settingsError = message(error);
-    }
+    await this.loadSettings();
     // Opening the window afresh is the moment to sort again.
     void this.backend.onRefresh(() => void this.scan("sort"));
     await this.scan("sort");
+  }
+
+  async loadSettings(): Promise<void> {
+    this.settingsError = null;
+    // The shell reports a damaged file once and puts it aside, so ask again.
+    for (let attempt = 0; attempt < 2 && !this.settings; attempt += 1) {
+      try {
+        this.settings = this.#saved = await this.backend.getSettings();
+      } catch (error) {
+        this.settingsError ??= message(error);
+      }
+    }
   }
 
   /** "keep" leaves every row where it is; "sort" puts probably done first again. */
@@ -81,13 +91,14 @@ export class Store {
 
   async save(change: Partial<Settings>): Promise<void> {
     if (!this.settings) return;
-    const previous = this.settings;
-    this.settings = { ...previous, ...change };
+    const next = { ...this.settings, ...change };
+    this.settings = next;
     try {
-      await this.backend.saveSettings(this.settings);
+      await this.backend.saveSettings(next);
+      this.#saved = next;
       this.settingsError = null;
     } catch (error) {
-      this.settings = previous;
+      this.settings = this.#saved;
       this.settingsError = message(error);
       return;
     }
@@ -95,9 +106,11 @@ export class Store {
   }
 
   async addFolder(): Promise<void> {
+    if (!this.settings) await this.loadSettings();
+    if (!this.settings) return;
     try {
       const folder = await this.backend.pickFolder();
-      const roots = this.settings?.roots ?? [];
+      const { roots } = this.settings;
       if (folder && !roots.includes(folder)) await this.save({ roots: [...roots, folder] });
     } catch (error) {
       this.settingsError = message(error);
