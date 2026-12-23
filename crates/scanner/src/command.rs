@@ -10,6 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// For commands that must not be stopped halfway. In practice, forever.
+pub(crate) const NO_LIMIT: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
 #[derive(Debug)]
 pub(crate) struct Output {
     pub status: ExitStatus,

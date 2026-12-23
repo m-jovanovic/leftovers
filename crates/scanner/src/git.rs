@@ -31,6 +31,13 @@ const KEPT_VARIABLES: [&str; 4] =
 /// Git for Windows understands this name too.
 const NULL_DEVICE: &str = "/dev/null";
 
+/// Switches off what a repository can make git run or write while reading.
+const SETTINGS: [(&str, &str); 3] = [
+    ("core.fsmonitor", "false"),
+    ("core.hooksPath", NULL_DEVICE),
+    ("core.untrackedCache", "false"),
+];
+
 /// A folder in a repository, safe to run commands in that read files.
 #[derive(Debug)]
 pub struct Git {
@@ -199,26 +206,125 @@ impl Git {
     }
 
     /// Commits that were checked out here without a branch before moving on to
-    /// something else, and that no branch or tag has. Only the history of this
-    /// worktree still leads to them.
+    /// something else, and that neither HEAD nor any branch or tag has. Only
+    /// the history of this worktree still leads to them.
     pub fn left_commits(&self) -> Result<u32, String> {
+        self.commits_only_in("HEAD", &[])
+    }
+
+    /// The same for a worktree whose folder is gone, asked from the repository.
+    /// `id` is the name of its folder in there, `head` the commit it was at.
+    pub fn stranded_commits(&self, id: &str, head: &str) -> Result<u32, String> {
+        self.commits_only_in(&format!("worktrees/{id}/HEAD"), &[head])
+    }
+
+    fn commits_only_in(&self, history: &str, more: &[&str]) -> Result<u32, String> {
         // Checking signatures would run a program that the repository can name.
-        let show = ["log", "--walk-reflogs", "--no-show-signature", "--format=%gs", "HEAD", "--"];
+        let show = ["log", "--walk-reflogs", "--no-show-signature", "--format=%gs", history, "--"];
         let history = self.run(&show)?.stdout;
         let history = String::from_utf8_lossy(&history);
         let left: BTreeSet<&str> = history
             .lines()
             .filter_map(|line| line.strip_prefix("checkout: moving from ")?.split(' ').next())
-            .filter(|from| from.len() >= 40 && from.bytes().all(|c| c.is_ascii_hexdigit()))
+            .filter(|from| is_commit_id(from))
+            .chain(more.iter().copied())
             .collect();
         let left: Vec<&str> = left.into_iter().collect();
         let mut commits = 0;
         // Windows limits the length of a command.
         for some in left.chunks(400) {
-            let others = ["--not", "--branches", "--tags", "--remotes"];
+            let others = ["--not", "HEAD", "--branches", "--tags", "--remotes"];
             commits += self.count_commits(&[&["--ignore-missing"], some, &others].concat())?;
         }
         Ok(commits)
+    }
+
+    /// Where a remote is, as git would use it. `None` without such a remote.
+    pub fn remote_url(&self, remote: &str) -> Option<String> {
+        let output = self.run(&["remote", "get-url", remote]).ok()?;
+        Some(String::from_utf8_lossy(&output.stdout).lines().next()?.trim().to_owned())
+    }
+
+    /// Whether at least one of `commits` has `commit` in its history. Commits
+    /// that are not in this repository do not count.
+    pub fn is_in_any(&self, commit: &str, commits: &[&str]) -> Result<bool, String> {
+        for some in commits.chunks(400) {
+            let which = [&["--max-count=1", "--ignore-missing", commit, "--not"], some].concat();
+            if self.count_commits(&which)? == 0 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether `commit` is `other` or in its history. An error when either is
+    /// not in this repository.
+    pub fn is_in(&self, commit: &str, other: &str) -> Result<bool, String> {
+        let args = ["merge-base", "--is-ancestor", commit, other];
+        let output = run(&self.dir, &self.overrides, &args)?;
+        match output.status.code() {
+            Some(1) => Ok(false),
+            _ => output.success().map(|_| true),
+        }
+    }
+
+    /// Whether `commit` was the newest commit of one of these remote branches
+    /// at some time: it is on the line of first parents, not on a side branch
+    /// that was merged. `None` when none of the branches is known here.
+    pub fn was_tip_of(&self, commit: &str, branches: &[&str]) -> Result<Option<bool>, String> {
+        let tips = [&["for-each-ref", "--format=%(objectname)"], branches].concat();
+        let tips = String::from_utf8_lossy(&self.run(&tips)?.stdout).into_owned();
+        let tips: Vec<&str> = tips.lines().collect();
+        if tips.is_empty() {
+            return Ok(None);
+        }
+        let parents = format!("{commit}^@");
+        let line = [&["rev-list", "--first-parent"], &tips[..], &["--not", &parents, "--"]];
+        let line = self.run(&line.concat())?.stdout;
+        Ok(Some(line.split(|byte| *byte == b'\n').any(|id| id == commit.as_bytes())))
+    }
+
+    /// The commit a local branch is at.
+    pub fn branch_head(&self, branch: &str) -> Result<String, String> {
+        let name = format!("refs/heads/{branch}");
+        let output = self.run(&["rev-parse", "--verify", "--quiet", &name])?;
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    }
+
+    /// Runs git to change something, for `cleanup.rs` only. As well protected
+    /// as reading, but through the environment, so that `args` stay exactly
+    /// what the person was shown. Has no time limit: stopping git while it
+    /// deletes files would leave half of them.
+    pub fn change(&self, args: &[String]) -> Result<(), String> {
+        let check = self.changing(&["config", "--get", "core.hooksPath"]);
+        let applied = command::run(check, TIME_LIMIT).map_err(|failure| failure.about("git"))?;
+        if applied.stdout.trim_ascii() != NULL_DEVICE.as_bytes() {
+            return Err("git 2.31 or newer is needed".into());
+        }
+        command::run(self.changing(args), command::NO_LIMIT)
+            .map_err(|failure| failure.about("git"))?
+            .success()
+            .map(|_| ())
+    }
+
+    fn changing(&self, args: &[impl AsRef<OsStr>]) -> Command {
+        let mut settings: Vec<(&str, &str)> = SETTINGS.to_vec();
+        // Whatever the person prefers to see, new files must stop a removal.
+        settings.push(("status.showUntrackedFiles", "all"));
+        if cfg!(windows) {
+            // Dependencies are often nested too deep to be deleted otherwise.
+            settings.push(("core.longpaths", "true"));
+        }
+        settings.extend(self.overrides.iter().filter_map(|pair| pair.split_once('=')));
+
+        let mut command = isolated();
+        command.env("GIT_CONFIG_COUNT", settings.len().to_string());
+        for (index, (key, value)) in settings.into_iter().enumerate() {
+            command.env(format!("GIT_CONFIG_KEY_{index}"), key);
+            command.env(format!("GIT_CONFIG_VALUE_{index}"), value);
+        }
+        command.args(args);
+        command
     }
 
     fn count_commits(&self, which: &[&str]) -> Result<u32, String> {
@@ -387,6 +493,21 @@ fn run(dir: &Path, overrides: &[String], args: &[&str]) -> Result<Output, String
 }
 
 fn command(dir: &Path, overrides: &[String]) -> Command {
+    let mut command = isolated();
+    // Not the working directory of the child: a relative entry in PATH must
+    // not lead to a "git" inside the repository.
+    command.arg("-C").arg(dir);
+    for (key, value) in SETTINGS {
+        command.arg("-c").arg(format!("{key}={value}"));
+    }
+    for pair in overrides {
+        command.args([OsStr::new("-c"), OsStr::new(pair)]);
+    }
+    command
+}
+
+/// Git without anything from the environment that could redirect it.
+fn isolated() -> Command {
     let mut command = Command::new(find_program("git").unwrap_or("git".into()));
     for (name, _) in std::env::vars_os() {
         let upper = name.to_string_lossy().to_ascii_uppercase();
@@ -404,18 +525,14 @@ fn command(dir: &Path, overrides: &[String]) -> Command {
         // Count the commits as they are.
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("GIT_GRAFT_FILE", NULL_DEVICE)
-        .env("LC_ALL", "C")
-        // Not the working directory of the child: a relative entry in PATH
-        // must not lead to a "git" inside the repository.
-        .arg("-C")
-        .arg(dir)
-        .args(["-c", "core.fsmonitor=false"])
-        .args(["-c", &format!("core.hooksPath={NULL_DEVICE}")])
-        .args(["-c", "core.untrackedCache=false"]);
-    for pair in overrides {
-        command.args([OsStr::new("-c"), OsStr::new(pair)]);
-    }
+        .env("LC_ALL", "C");
     command
+}
+
+/// Whether this is a full commit id, and so nothing that git could take for an
+/// option or a name.
+pub fn is_commit_id(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
 fn run_command(command: Command, limit: Duration) -> Result<Output, String> {
@@ -442,6 +559,13 @@ impl Drop for Turn {
         *RUNNING.lock().unwrap() -= 1;
         FREED.notify_one();
     }
+}
+
+/// Reads one of git's files that hold nothing but a path.
+pub(crate) fn path_in(file: &Path) -> Result<PathBuf, String> {
+    let text = std::fs::read(file).map_err(|error| error.to_string())?;
+    let text = text.strip_suffix(b"\n").unwrap_or(&text);
+    path_from(text.strip_suffix(b"\r").unwrap_or(text))
 }
 
 #[cfg(unix)]

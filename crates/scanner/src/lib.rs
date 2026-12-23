@@ -97,6 +97,9 @@ pub fn scan(options: &Options) -> Report {
     let rows = processes::rows(&snapshot, &places, &ctx);
     let docker = docker::assign(containers, &places, &ctx);
     warnings.extend(docker.warnings);
+    // One cause, such as a missing `gh`, can show up in every repository.
+    let mut said = HashSet::new();
+    warnings.retain(|warning| said.insert(warning.clone()));
 
     let projects = repos
         .into_iter()
@@ -131,7 +134,7 @@ pub fn scan(options: &Options) -> Report {
     }
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as i64)
 }
 
