@@ -128,7 +128,7 @@
     {/if}
     <div class="line">
       <span>Leftovers only looks. It changes nothing.</span>
-      {#if store.warnings.length > 0}
+      {#if store.warnings.length > 0 && store.groups?.length}
         <button
           aria-expanded={warningsOpen}
           aria-controls="warnings"

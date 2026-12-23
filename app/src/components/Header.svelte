@@ -29,7 +29,7 @@
         <h1>Nothing left behind</h1>
         <p>No linked worktrees and no running dev servers.</p>
       {:else}
-        <h1>Nothing found so far</h1>
+        <h1>Nothing found</h1>
         <p>Not everything could be read, so there may be more.</p>
       {/if}
     {:else if store.scanError}
