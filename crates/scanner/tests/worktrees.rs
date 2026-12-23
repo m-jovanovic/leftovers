@@ -1,0 +1,632 @@
+//! Scans real repositories, made for each test in a temporary folder.
+
+use std::{
+    collections::BTreeMap,
+    fs::{self, File, FileTimes},
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Once,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use leftovers::{
+    Context,
+    model::{Limits, Status, Worktree},
+    paths::normalize,
+    processes::{RawProcess, Snapshot},
+    worktrees::{Repo, common_dir, scan_repo},
+};
+use tempfile::TempDir;
+
+const DAY: u64 = 24 * 60 * 60;
+
+struct Sandbox {
+    _dir: TempDir,
+    root: PathBuf,
+    app: PathBuf,
+}
+
+impl Sandbox {
+    /// A repository "app" with one commit, which is on a remote branch.
+    fn new() -> Self {
+        static ISOLATE: Once = Once::new();
+        ISOLATE.call_once(|| {
+            // SAFETY: every test comes through here before it does anything
+            // else, and the environment is only read through std.
+            unsafe {
+                std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
+                std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let root = normalize(dir.path());
+        let app = root.join("app");
+        fs::create_dir(&app).unwrap();
+        git(&app, &["init", "-q", "-b", "main"]);
+        fs::write(app.join("a.txt"), "one\n").unwrap();
+        fs::write(app.join("b.txt"), "two\n").unwrap();
+        fs::write(app.join(".gitignore"), "ignored\n.claude\n").unwrap();
+        git(&app, &["add", "."]);
+        git(&app, &["commit", "-q", "-m", "First"]);
+        git(&app, &["remote", "add", "origin", "https://example.invalid/app.git"]);
+        push(&app);
+        Self { _dir: dir, root, app }
+    }
+
+    fn worktree(&self, name: &str) -> PathBuf {
+        let path = self.root.join(name);
+        git(&self.app, &["worktree", "add", "-q", "--detach", path.to_str().unwrap()]);
+        path
+    }
+
+    fn scan(&self) -> Repo {
+        scan(&self.app, &Snapshot::default())
+    }
+
+    /// Scans the only worktree there is.
+    fn only(&self) -> Worktree {
+        let mut found = self.scan().worktrees;
+        assert_eq!(found.len(), 1, "{found:#?}");
+        found.remove(0)
+    }
+}
+
+fn scan(dir: &Path, snapshot: &Snapshot) -> Repo {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;
+    scan_repo(dir, snapshot, &Context { now, limits: Limits::default() }).unwrap()
+}
+
+fn try_git(dir: &Path, args: &[&str]) -> (bool, String) {
+    let output = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "core.autocrlf=false", "-c", "commit.gpgsign=false"])
+        .args(["-c", "protocol.file.allow=always"])
+        .args(args)
+        .envs([("GIT_AUTHOR_NAME", "Test"), ("GIT_AUTHOR_EMAIL", "test@example.invalid")])
+        .envs([("GIT_COMMITTER_NAME", "Test"), ("GIT_COMMITTER_EMAIL", "test@example.invalid")])
+        .env("GIT_EDITOR", "true")
+        .output()
+        .unwrap();
+    let text = [output.stdout, output.stderr].concat();
+    (output.status.success(), String::from_utf8_lossy(&text).trim().to_owned())
+}
+
+#[track_caller]
+fn git(dir: &Path, args: &[&str]) -> String {
+    let (worked, text) = try_git(dir, args);
+    assert!(worked, "git {args:?}: {text}");
+    text
+}
+
+/// Pretends that HEAD was pushed.
+fn push(dir: &Path) {
+    git(dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+}
+
+fn commit(dir: &Path, text: &str) {
+    fs::write(dir.join("a.txt"), text).unwrap();
+    git(dir, &["commit", "-q", "-a", "-m", "Change"]);
+}
+
+fn git_dir(worktree: &Path) -> PathBuf {
+    PathBuf::from(git(worktree, &["rev-parse", "--absolute-git-dir"]))
+}
+
+/// Opens a file or folder just far enough to change its times.
+fn open(path: &Path) -> File {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        File::options()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+            .unwrap()
+    }
+    #[cfg(not(windows))]
+    File::open(path).unwrap()
+}
+
+fn set_time(path: &Path, time: SystemTime) {
+    open(path).set_times(FileTimes::new().set_modified(time)).unwrap();
+}
+
+fn days_ago(days: u64) -> SystemTime {
+    SystemTime::now() - Duration::from_secs(days * DAY + 60)
+}
+
+/// Makes everything about a worktree this many days old.
+fn age(worktree: &Path, days: u64) {
+    fn all(dir: &Path, time: SystemTime) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_dir() {
+                all(&entry.path(), time);
+            } else if entry.file_type().unwrap().is_file() {
+                set_time(&entry.path(), time);
+            }
+        }
+        set_time(dir, time);
+    }
+    let git_dir = git_dir(worktree);
+    all(worktree, days_ago(days));
+    all(&git_dir, days_ago(days));
+}
+
+#[track_caller]
+fn assert_is(found: &Worktree, status: Status, reason: &str) {
+    assert_eq!((found.status, found.reason.as_str()), (status, reason), "{found:#?}");
+}
+
+#[test]
+fn clean_pushed_and_idle_is_probably_done() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("done");
+    age(&path, 9);
+    let repo = sandbox.scan();
+    assert_eq!(repo.path, sandbox.app);
+    assert_eq!(repo.common_dir, sandbox.app.join(".git"));
+    assert!(repo.warnings.is_empty());
+
+    let found = sandbox.only();
+    assert_is(&found, Status::ProbablyDone, "Clean and pushed, idle 9 days");
+    assert_eq!((found.path, found.name.as_str()), (path.clone(), "done"));
+    assert_eq!(found.branch, None);
+    assert!(git(&path, &["rev-parse", "HEAD"]).starts_with(&found.head.unwrap()));
+    assert_eq!((found.changed_files, found.untracked_files), (Some(0), Some(0)));
+    assert_eq!(found.unpushed_commits, Some(0));
+
+    age(&path, 2);
+    assert_is(&sandbox.only(), Status::Unknown, "Clean and pushed, but idle only 2 days");
+}
+
+#[test]
+fn recent_activity_is_in_use() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("recent");
+    let hours_ago = |hours: u64| SystemTime::now() - Duration::from_secs(hours * 3600 + 60);
+    let git_dir = git_dir(&path);
+    for sign in [path.clone(), git_dir.join("HEAD"), git_dir.join("logs").join("HEAD")] {
+        age(&path, 9);
+        set_time(&sign, hours_ago(3));
+        assert_is(&sandbox.only(), Status::InUse, "Changed 3 hours ago");
+    }
+
+    // The index changes when anyone merely looks.
+    age(&path, 9);
+    set_time(&git_dir.join("index"), hours_ago(3));
+    assert_eq!(sandbox.only().status, Status::ProbablyDone);
+
+    age(&path, 9);
+    fs::write(path.join("a.txt"), "changed\n").unwrap();
+    set_time(&path.join("a.txt"), hours_ago(1));
+    assert_is(&sandbox.only(), Status::InUse, "Changed 1 hour ago");
+}
+
+#[test]
+fn a_time_in_the_future_is_unknown() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("skewed");
+    age(&path, 9);
+    set_time(&path, SystemTime::now() + Duration::from_secs(DAY));
+    let found = sandbox.only();
+    assert_is(&found, Status::Unknown, "Its last change is dated in the future");
+    assert_eq!(found.last_activity_at, None);
+}
+
+#[test]
+fn a_process_belongs_to_the_innermost_worktree() {
+    let sandbox = Sandbox::new();
+    let outer = sandbox.worktree("outer");
+    let nested = sandbox.app.join(".claude").join("worktrees").join("nested");
+    git(&sandbox.app, &["worktree", "add", "-q", nested.to_str().unwrap()]);
+    let inner = outer.join("inner");
+    git(&sandbox.app, &["worktree", "add", "-q", inner.to_str().unwrap()]);
+    for path in [&inner, &nested, &outer] {
+        age(path, 9);
+    }
+    let run = |name: &str, cwd: &Path| RawProcess {
+        name: name.into(),
+        cwd: Some(cwd.to_path_buf()),
+        ..RawProcess::default()
+    };
+    let find = |snapshot: &Snapshot, path: &Path| {
+        let found = scan(&sandbox.app, snapshot).worktrees;
+        found.into_iter().find(|worktree| worktree.path == path).unwrap()
+    };
+
+    let processes = vec![run("zsh", &inner), run("vim", &sandbox.app)];
+    let snapshot = Snapshot { processes, ..Snapshot::default() };
+    assert_is(&find(&snapshot, &inner), Status::InUse, "zsh is open in it");
+    assert_eq!(find(&snapshot, &nested).status, Status::ProbablyDone);
+    // "inner" is an untracked repository in there.
+    assert_is(&find(&snapshot, &outer), Status::Unknown, "1 uncommitted file, idle 9 days");
+
+    let snapshot = Snapshot { processes: vec![run("claude", &nested)], ..Snapshot::default() };
+    assert_is(&find(&snapshot, &nested), Status::InUse, "Claude Code is open in it");
+    assert_eq!(find(&snapshot, &nested).branch.as_deref(), Some("nested"));
+}
+
+#[test]
+fn an_ignored_worktree_inside_another_is_noticed() {
+    let sandbox = Sandbox::new();
+    let outer = sandbox.worktree("outer");
+    let inner = outer.join("ignored");
+    git(&outer, &["worktree", "add", "-q", inner.to_str().unwrap()]);
+    age(&inner, 9);
+    age(&outer, 9);
+    let found = sandbox.scan().worktrees;
+    assert_is(&found[0], Status::Unknown, "Another worktree is inside it");
+    assert_is(&found[1], Status::ProbablyDone, "Clean and pushed, idle 9 days");
+}
+
+#[test]
+fn uncommitted_files_are_unknown() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("dirty");
+    fs::write(path.join("a.txt"), "changed\n").unwrap();
+    git(&path, &["mv", "b.txt", "c.txt"]);
+    fs::create_dir(path.join("new")).unwrap();
+    fs::write(path.join("new").join("1"), "").unwrap();
+    fs::write(path.join("new").join("2"), "").unwrap();
+    fs::write(path.join("ignored"), "").unwrap();
+    age(&path, 9);
+    let expect = |found: Worktree| {
+        assert_eq!((found.changed_files, found.untracked_files), (Some(2), Some(2)));
+        assert_is(&found, Status::Unknown, "4 uncommitted files, idle 9 days");
+    };
+    expect(sandbox.only());
+
+    // Settings that hide files from a plain "git status".
+    git(&path, &["config", "status.showUntrackedFiles", "no"]);
+    git(&path, &["config", "status.renames", "copies"]);
+    git(&path, &["config", "status.relativePaths", "false"]);
+    git(&path, &["config", "status.branch", "true"]);
+    expect(sandbox.only());
+}
+
+#[test]
+fn a_deleted_file_counts_as_a_change() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("deleted");
+    fs::remove_file(path.join("a.txt")).unwrap();
+    age(&path, 1);
+    assert_is(&sandbox.only(), Status::Unknown, "1 uncommitted file, idle 1 day");
+}
+
+#[test]
+fn unpushed_commits_are_unknown() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("ahead");
+    commit(&path, "x\n");
+    age(&path, 5);
+    assert_is(&sandbox.only(), Status::Unknown, "1 commit not pushed, idle 5 days");
+    commit(&path, "y\n");
+    age(&path, 5);
+    let found = sandbox.only();
+    assert_is(&found, Status::Unknown, "2 commits not pushed, idle 5 days");
+    assert_eq!(found.unpushed_commits, Some(2));
+
+    // Replacing a commit in this clone does not push it.
+    git(&path, &["replace", "HEAD", "origin/main"]);
+    assert_eq!(sandbox.only().unpushed_commits, Some(2));
+}
+
+#[test]
+fn no_remote_is_unknown() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("local");
+    age(&path, 12);
+    // Branches that are left of a remote prove nothing.
+    git(&path, &["config", "--unset", "remote.origin.url"]);
+    let found = sandbox.only();
+    assert_is(&found, Status::Unknown, "No remote to compare with, idle 12 days");
+    assert_eq!(found.unpushed_commits, None);
+
+    git(&path, &["config", "remote.origin.url", "https://example.invalid/app.git"]);
+    git(&path, &["update-ref", "-d", "refs/remotes/origin/main"]);
+    assert_is(&sandbox.only(), Status::Unknown, "No remote to compare with, idle 12 days");
+}
+
+#[test]
+fn locked_is_unknown() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("locked");
+    git(&path, &["worktree", "lock", "--reason", "on a stick", path.to_str().unwrap()]);
+    age(&path, 9);
+    let found = sandbox.only();
+    assert_is(&found, Status::Unknown, "Locked: on a stick");
+    assert!(found.locked);
+    assert_eq!(found.lock_reason.as_deref(), Some("on a stick"));
+}
+
+#[test]
+fn a_missing_folder_is_unknown() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("gone");
+    fs::remove_dir_all(&path).unwrap();
+    let found = sandbox.only();
+    assert_is(&found, Status::Unknown, "Folder is gone, but git still lists it");
+    assert!(found.folder_missing);
+    assert_eq!((found.changed_files, found.last_activity_at), (None, None));
+}
+
+#[test]
+fn a_folder_that_lost_its_link_is_not_mistaken_for_the_checkout_around_it() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.app.join(".claude").join("unlinked");
+    git(&sandbox.app, &["worktree", "add", "-q", path.to_str().unwrap()]);
+    age(&path, 9);
+    fs::remove_file(path.join(".git")).unwrap();
+    set_time(&path, days_ago(9));
+    let found = sandbox.only();
+    assert_eq!(found.status, Status::Unknown);
+    assert!(found.reason.contains("no longer linked"), "{}", found.reason);
+    assert_eq!(found.changed_files, None);
+}
+
+#[test]
+fn unreadable_repositories_are_unknown() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("broken");
+    let index = git_dir(&path).join("index");
+    fs::write(&index, "not an index").unwrap();
+    age(&path, 9);
+    let found = sandbox.only();
+    assert_eq!(found.status, Status::Unknown);
+    assert!(found.reason.starts_with("Could not read its changes"), "{}", found.reason);
+    assert_eq!((found.changed_files, found.unpushed_commits), (None, Some(0)));
+}
+
+#[test]
+fn hidden_changes_are_unknown() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("hidden");
+    for (set, unset) in
+        [("--assume-unchanged", "--no-assume-unchanged"), ("--skip-worktree", "--no-skip-worktree")]
+    {
+        git(&path, &["update-index", set, "a.txt"]);
+        fs::write(path.join("a.txt"), "changed\n").unwrap();
+        age(&path, 9);
+        assert_is(&sandbox.only(), Status::Unknown, "Git is set to ignore changes in 1 file");
+        fs::write(path.join("a.txt"), "one\n").unwrap();
+        git(&path, &["update-index", unset, "a.txt"]);
+    }
+    age(&path, 9);
+    assert_eq!(sandbox.only().status, Status::ProbablyDone);
+}
+
+#[test]
+fn a_sparse_checkout_hides_nothing() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("sparse");
+    git(&path, &["sparse-checkout", "set", "--no-cone", "/a.txt"]);
+    assert!(!path.join("b.txt").exists());
+    age(&path, 9);
+    assert_eq!(sandbox.only().status, Status::ProbablyDone);
+}
+
+#[test]
+fn unfinished_operations_are_unknown() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("busy");
+    let (one, two) = ("refs/remotes/origin/one", "refs/remotes/origin/two");
+    commit(&path, "x\n");
+    git(&path, &["update-ref", one, "HEAD"]);
+    git(&path, &["checkout", "-q", "origin/main"]);
+    commit(&path, "y\n");
+    git(&path, &["update-ref", two, "HEAD"]);
+
+    // Take the changes away, so that only the operation is left.
+    for (start, reason) in [
+        (["merge", one], "Unfinished merge, idle 9 days"),
+        (["rebase", one], "Unfinished rebase, idle 9 days"),
+        (["cherry-pick", one], "Unfinished cherry-pick, idle 9 days"),
+        (["bisect", "start"], "Unfinished bisect, idle 9 days"),
+    ] {
+        try_git(&path, &start);
+        git(&path, &["read-tree", "HEAD"]);
+        git(&path, &["checkout-index", "-f", "-a"]);
+        age(&path, 9);
+        assert_is(&sandbox.only(), Status::Unknown, reason);
+        match start[0] {
+            "bisect" => git(&path, &["bisect", "reset"]),
+            name => git(&path, &[name, "--abort"]),
+        };
+    }
+}
+
+#[test]
+fn submodules_are_unknown() {
+    let sandbox = Sandbox::new();
+    let library = sandbox.root.join("library");
+    git(&sandbox.root, &["clone", "-q", "app", "library"]);
+    let path = sandbox.worktree("modular");
+    git(&path, &["submodule", "add", "-q", library.to_str().unwrap(), "library"]);
+    git(&path, &["commit", "-q", "-m", "Add library"]);
+    push(&path);
+    age(&path, 9);
+    assert_is(&sandbox.only(), Status::Unknown, "Has submodules, which are not checked");
+
+    // The submodule itself is a project too, named after its own folder.
+    let repo = scan(&path.join("library"), &Snapshot::default());
+    assert_eq!(repo.path, path.join("library"));
+}
+
+#[test]
+fn no_commits_is_unknown() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("unborn");
+    git(&path, &["checkout", "-q", "--orphan", "fresh"]);
+    git(&path, &["rm", "-r", "-q", "-f", "."]);
+    if !path.exists() {
+        fs::create_dir(&path).unwrap();
+    }
+    age(&path, 9);
+    let found = sandbox.only();
+    assert_is(&found, Status::Unknown, "No commits yet, idle 9 days");
+    assert_eq!((found.branch.as_deref(), found.head), (Some("fresh"), None));
+}
+
+#[test]
+fn a_checkout_without_history_is_unknown() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("forgetful");
+    fs::remove_file(git_dir(&path).join("logs").join("HEAD")).unwrap();
+    age(&path, 9);
+    assert_eq!(sandbox.only().status, Status::ProbablyDone);
+    git(&path, &["config", "core.logAllRefUpdates", "false"]);
+    let found = sandbox.only();
+    assert_eq!(found.status, Status::Unknown);
+    assert!(found.reason.contains("keeps no history"), "{}", found.reason);
+}
+
+#[test]
+fn bare_repositories_have_no_main_checkout() {
+    let sandbox = Sandbox::new();
+    for (folder, project) in [("plain.git", "plain.git"), ("project/.bare", "project")] {
+        let bare = sandbox.root.join(folder);
+        git(&sandbox.root, &["clone", "-q", "--bare", "app", bare.to_str().unwrap()]);
+        git(&bare, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        let project = sandbox.root.join(project);
+        let mut starts = vec![bare.clone()];
+        if project != bare {
+            fs::write(project.join(".git"), "gitdir: ./.bare\n").unwrap();
+            starts.push(project.clone());
+        }
+        let path = sandbox.root.join(format!("{folder}-feature"));
+        git(&bare, &["worktree", "add", "-q", "-b", "feature", path.to_str().unwrap()]);
+        age(&path, 9);
+        starts.push(path.clone());
+        for start in starts {
+            let repo = scan(&start, &Snapshot::default());
+            assert_eq!((&repo.path, &repo.common_dir), (&project, &bare));
+            assert_eq!(repo.worktrees.len(), 1);
+            assert_eq!(repo.worktrees[0].path, path);
+            assert_eq!(repo.worktrees[0].branch.as_deref(), Some("feature"));
+            assert_eq!(repo.worktrees[0].status, Status::ProbablyDone);
+        }
+    }
+}
+
+#[test]
+fn starts_from_anywhere_in_the_repository() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("linked");
+    let deep = path.join("deep");
+    fs::create_dir(&deep).unwrap();
+    for start in [&sandbox.app, &path, &deep] {
+        assert_eq!(common_dir(start).unwrap(), sandbox.app.join(".git"));
+        let repo = scan(start, &Snapshot::default());
+        assert_eq!(repo.path, sandbox.app);
+        assert_eq!(repo.worktrees.len(), 1);
+        assert_eq!(repo.worktrees[0].path, path);
+    }
+    assert_eq!(common_dir(&sandbox.root).unwrap_err(), "not a git repository");
+}
+
+#[test]
+fn odd_names_survive() {
+    let sandbox = Sandbox::new();
+    let mut names = vec!["with space", "žluťoučký 木", "-dash"];
+    if cfg!(unix) {
+        names.push("new\nline");
+        names.push("trailing\n");
+    }
+    for name in &names {
+        let path = sandbox.worktree(name);
+        fs::write(path.join(name), "").unwrap();
+        age(&path, 9);
+    }
+    let found = sandbox.scan().worktrees;
+    assert_eq!(found.len(), names.len());
+    for worktree in found {
+        assert!(names.iter().any(|name| worktree.path == sandbox.root.join(name)));
+        assert!(names.contains(&worktree.name.as_str()));
+        assert_is(&worktree, Status::Unknown, "1 uncommitted file, idle 9 days");
+    }
+}
+
+#[test]
+fn runs_nothing_that_the_repository_provides() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("trap");
+    fs::write(path.join(".gitattributes"), "a.txt filter=one\nb.txt filter=two\n").unwrap();
+    git(&path, &["add", "."]);
+    git(&path, &["commit", "-q", "-m", "Set the trap"]);
+    push(&path);
+
+    let marker = |name: &str| sandbox.root.join(format!("ran-{name}"));
+    let trap = |name: &str| {
+        format!("echo ran > '{}'; exit 1; :", marker(name).to_str().unwrap().replace('\\', "/"))
+    };
+    git(&path, &["config", "extensions.worktreeConfig", "true"]);
+    git(&path, &["config", "filter.one.clean", &trap("clean")]);
+    git(&path, &["config", "filter.one.required", "true"]);
+    git(&path, &["config", "--worktree", "filter.two.process", &trap("process")]);
+    git(&path, &["config", "core.fsmonitor", &trap("fsmonitor")]);
+    let hooks = sandbox.app.join(".git").join("hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("post-index-change");
+    fs::write(&hook, format!("#!/bin/sh\n{}\n", trap("hook"))).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    // Prove that the traps work, by looking the careless way. New times on
+    // the files make git read them again. A failing filter may end git, so
+    // each trap gets a turn without the ones before it.
+    let names = ["clean", "process", "fsmonitor", "hook"];
+    age(&path, 8);
+    let mut careless = Vec::new();
+    for filter in ["one", "two"] {
+        let look = [&careless[..], &["update-index".into(), "--refresh".into()]].concat();
+        try_git(&path, &look.iter().map(String::as_str).collect::<Vec<_>>());
+        for off in ["clean=", "process=", "required=false"] {
+            careless.extend(["-c".to_owned(), format!("filter.{filter}.{off}")]);
+        }
+    }
+    careless.extend(["update-index".into(), "--refresh".into()]);
+    git(&path, &careless.iter().map(String::as_str).collect::<Vec<_>>());
+    for name in names {
+        assert!(marker(name).exists(), "the {name} trap does not work");
+        fs::remove_file(marker(name)).unwrap();
+    }
+
+    age(&path, 9);
+    assert_is(&sandbox.only(), Status::ProbablyDone, "Clean and pushed, idle 9 days");
+    for name in names {
+        assert!(!marker(name).exists(), "the {name} trap was run");
+    }
+}
+
+#[test]
+fn scanning_changes_nothing() {
+    fn state(dir: &Path, found: &mut BTreeMap<PathBuf, (SystemTime, Vec<u8>)>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let is_dir = entry.file_type().unwrap().is_dir();
+            let bytes = if is_dir { Vec::new() } else { fs::read(entry.path()).unwrap() };
+            // Not the entry's own metadata, which Windows may serve stale.
+            let time = fs::metadata(entry.path()).unwrap().modified().unwrap();
+            found.insert(entry.path(), (time, bytes));
+            if is_dir {
+                state(&entry.path(), found);
+            }
+        }
+    }
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("still");
+    // The index now holds outdated times, which "git status" likes to correct.
+    age(&path, 9);
+    let (mut before, mut after) = (BTreeMap::new(), BTreeMap::new());
+    state(&sandbox.root, &mut before);
+    assert_eq!(sandbox.only().status, Status::ProbablyDone);
+    state(&sandbox.root, &mut after);
+    assert!(before == after);
+    assert!(before.contains_key(&git_dir(&path).join("index")));
+}
