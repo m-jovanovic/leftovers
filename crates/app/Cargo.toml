@@ -8,16 +8,42 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-async-channel = "2"
+async-channel = "2.5"
 dirs = "6"
 gpui = "0.3"
-gpui_platform = { version = "0.3", features = ["x11", "wayland"] }
+# Without `font-kit` there is no text on macOS. `runtime_shaders` leaves Metal
+# shaders to the Mac that runs the app, so that building needs no full Xcode.
+gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
 jiff = "0.2"
 leftovers = { path = "../scanner" }
 # Moving through text by whole characters and words. GPUI uses it already.
 unicode-segmentation = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.9", default-features = false, features = ["async-io", "blocking"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tray-icon = { version = "0.29", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSWindow"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 # Puts the icon and version into the Windows program.
 [build-dependencies]

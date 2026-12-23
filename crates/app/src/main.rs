@@ -9,26 +9,117 @@ mod format;
 mod items;
 mod merged;
 mod sample;
+mod quit;
 mod settings;
+mod single_instance;
 mod store;
 mod summary;
+mod titlebar;
+mod tray;
 mod ui;
 mod window;
 
 use gpui::{App, prelude::*};
-use store::Store;
+use single_instance::Instance;
+use store::{Order, Store};
+
+/// Also the name of the folder with the settings.
+pub const APP_ID: &str = "tech.milanjovanovic.leftovers";
+
+/// What the tray and a second launch ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Request {
+    /// Bring the window to the front, or open it.
+    Open,
+    /// The same, or close it if it is in front.
+    Toggle,
+    Refresh,
+    Quit,
+}
+
+pub type Requests = async_channel::Sender<Request>;
 
 fn main() {
-    let sample = std::env::args().skip(1).find_map(|argument| {
-        let state = argument.strip_prefix("--sample")?;
-        Some(state.strip_prefix('=').unwrap_or("default").to_owned())
-    });
-    gpui_platform::application().with_assets(ui::Assets).run(move |cx: &mut App| {
+    let sample = sample_state(std::env::args().skip(1));
+    let (requests, incoming) = async_channel::unbounded();
+
+    // A window with made-up data stands on its own, next to the real app.
+    let instance = match &sample {
+        Some(_) => None,
+        None => match claim(&requests) {
+            Ok(Some(instance)) => Some(instance),
+            Ok(None) => return,
+            Err(error) => {
+                eprintln!("Cannot tell whether Leftovers is already running: {error}");
+                None
+            }
+        },
+    };
+
+    let app = gpui_platform::application().with_assets(ui::Assets);
+    app.on_reopen(window::show);
+    app.run(move |cx: &mut App| {
+        // No Dock icon. Info.plist says so too, for the moment before this.
+        cx.set_activation_policy(gpui::ActivationPolicy::Accessory);
         ui::init(cx);
-        let store = cx.new(|cx| match sample {
-            Some(state) => sample::store(&state, cx),
+
+        let store = cx.new(|cx| match &sample {
+            Some(state) => sample::store(state, cx),
             None => Store::new(cx),
         });
-        window::show(&store, cx);
+        window::init(&store, cx);
+        quit::init(&store, requests.clone(), cx);
+        if sample.is_none() {
+            tray::create(requests, cx);
+        }
+
+        cx.spawn(async move |cx| {
+            while let Ok(request) = incoming.recv().await {
+                cx.update(|cx| match request {
+                    Request::Open => window::show(cx),
+                    Request::Toggle => window::toggle(cx),
+                    Request::Refresh => store.update(cx, |store, cx| store.scan(Order::Sort, cx)),
+                    Request::Quit => cx.quit(),
+                });
+            }
+        })
+        .detach();
+        window::show(cx);
     });
+    quit::finish();
+    drop(instance);
+}
+
+/// `None` if the app is running already. It has been asked to show itself.
+fn claim(requests: &Requests) -> std::io::Result<Option<Instance>> {
+    let requests = requests.clone();
+    // Refused once the app is quitting, so that the second launch takes over.
+    let show = move || requests.try_send(Request::Open).is_ok();
+    single_instance::claim(&single_instance::folder()?, show)
+}
+
+/// `--sample` or `--sample=<state>`: a window with made-up data.
+fn sample_state(arguments: impl IntoIterator<Item = String>) -> Option<String> {
+    arguments.into_iter().find_map(|argument| {
+        let rest = argument.strip_prefix("--sample")?;
+        if rest.is_empty() {
+            Some("default".to_owned())
+        } else {
+            rest.strip_prefix('=').map(str::to_owned)
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sample_state;
+
+    #[test]
+    fn reads_the_sample_option() {
+        let state = |arguments: &[&str]| sample_state(arguments.iter().map(|a| a.to_string()));
+        assert_eq!(state(&[]), None);
+        assert_eq!(state(&["-psn_0_12345", "--samples"]), None);
+        assert_eq!(state(&["--sample"]).as_deref(), Some("default"));
+        assert_eq!(state(&["--sample=empty"]).as_deref(), Some("empty"));
+    }
 }
