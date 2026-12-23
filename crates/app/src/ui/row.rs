@@ -1,6 +1,9 @@
 //! One thing left behind: its label, its name, and why it has that label.
 
-use gpui::{AnyElement, Context, FontWeight, Role, SharedString, Transformation, Window, div, percentage, prelude::*, px};
+use gpui::{
+    AnyElement, Context, FontWeight, Role, SharedString, Transformation, Window, div, percentage,
+    prelude::*, px,
+};
 use leftovers::model::Agent;
 
 use super::{
@@ -52,10 +55,14 @@ impl MainView {
                         .text_size(SIZE_SMALL)
                         .font_weight(FontWeight::MEDIUM)
                         .child(format!(":{port}"))
-                        .when(more > 0, |port| port.child(div().text_color(theme.ink_soft).child(format!("+{more}")))),
+                        .when(more > 0, |port| {
+                            port.child(div().text_color(theme.ink_soft).child(format!("+{more}")))
+                        }),
                 )
                 .when(exposed, |port| {
-                    port.child(div().text_size(SIZE_SMALL).line_height(px(18.)).child("on your network"))
+                    port.child(
+                        div().text_size(SIZE_SMALL).line_height(px(18.)).child("on your network"),
+                    )
                 })
         });
         let agent = (item.agent != Agent::Unknown)
@@ -77,10 +84,21 @@ impl MainView {
                     .line_height(px(20.))
                     .whitespace_nowrap()
                     .child(icon(kind_icon(&item.kind), theme.ink_soft))
-                    .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).truncate().child(visible(&item.name)))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(visible(&item.name)),
+                    )
                     .children(beside_name(&item).map(|words| {
                         // Gives way before the name does.
-                        div().min_w_0().flex_shrink(1000.).text_color(theme.ink_soft).truncate().child(words)
+                        div()
+                            .min_w_0()
+                            .flex_shrink(1000.)
+                            .text_color(theme.ink_soft)
+                            .truncate()
+                            .child(words)
                     })),
             )
             .child(div().pl(INDENT).child(visible(&item.reason)));
@@ -104,7 +122,13 @@ impl MainView {
             (columns.child(chevron), under)
         } else {
             let column = |width: f32| div().flex_none().w(px(width)).line_height(px(20.));
-            (columns.child(column(96.).children(port)).child(column(82.).children(agent)).child(chevron), None)
+            (
+                columns
+                    .child(column(96.).children(port))
+                    .child(column(82.).children(agent))
+                    .child(chevron),
+                None,
+            )
         };
 
         let row = div()
@@ -128,16 +152,22 @@ impl MainView {
                     let focus = this.handle(SharedString::from(id.clone()), cx);
                     window.focus(&focus, cx);
                     this.store.update(cx, |store, cx| store.toggle(&id, cx));
+                    this.show_opened(id.clone(), window, cx);
                 }
             }))
             .child(columns)
-            .children(under);
+            .children(under)
+            .relative()
+            .child(super::details::in_view(&focus));
 
         let step = |step: Step| {
             let id = item.id.clone();
-            move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| this.step_row(&id, step, window, cx)
+            move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                this.step_row(&id, step, window, cx)
+            }
         };
-        let (up, down, first, last) = (step(Step::Up), step(Step::Down), step(Step::First), step(Step::Last));
+        let (up, down, first, last) =
+            (step(Step::Up), step(Step::Down), step(Step::First), step(Step::Last));
         div()
             .id(SharedString::from(format!("{id}:line")))
             .role(Role::ListItem)
@@ -150,7 +180,11 @@ impl MainView {
                 let (id, focus) = (item.id.clone(), focus.clone());
                 move |this, _: &Up, window, cx| {
                     // From inside the details, first back to their own row.
-                    if focus.is_focused(window) { up(this, window, cx) } else { this.focus_row(&id, window, cx) }
+                    if focus.is_focused(window) {
+                        up(this, window, cx)
+                    } else {
+                        this.focus_row(&id, window, cx)
+                    }
                 }
             }))
             .on_action(cx.listener(move |this, _: &Down, window, cx| down(this, window, cx)))
@@ -190,9 +224,12 @@ fn is_exposed(item: &Item) -> bool {
 fn beside_name(item: &Item) -> Option<String> {
     match &item.kind {
         Kind::Worktree(worktree) => worktree.branch.is_none().then(|| "no branch".into()),
-        Kind::Process { inside, .. } => inside.as_ref().map(|inside| format!("in {}", visible(inside))),
+        Kind::Process { inside, .. } => {
+            inside.as_ref().map(|inside| format!("in {}", visible(inside)))
+        }
         Kind::Container(container) => Some(visible(&container.image)),
-        Kind::Volume(volume) => volume.anonymous.then(|| "no name of its own".into()),
+        // One without a name of its own says so in its reason.
+        Kind::Volume(_) => None,
     }
 }
 
@@ -230,7 +267,9 @@ fn spoken(item: &Item, now: i64, exposed: bool) -> String {
         if ports.is_empty() { String::new() } else { format!("port {}", ports.join(", ")) },
         if exposed { "open to your network".into() } else { String::new() },
         agent_label(item.agent).to_owned(),
-        item.at.map(|at| format!("{} {}", date_means(item).to_lowercase(), time_ago(at, now))).unwrap_or_default(),
+        item.at
+            .map(|at| format!("{} {}", date_means(item).to_lowercase(), time_ago(at, now)))
+            .unwrap_or_default(),
     ]
     .into_iter()
     .filter(|part| !part.is_empty())

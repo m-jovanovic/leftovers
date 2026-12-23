@@ -14,7 +14,11 @@ use super::{
 use crate::format::short_path;
 
 impl MainView {
-    pub(super) fn body(&mut self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn body(
+        &mut self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let problems = self.problems(theme, cx);
         let store = self.store.read(cx);
         let content = if !self.lines.is_empty() {
@@ -41,29 +45,35 @@ impl MainView {
         let store = self.store.read(cx);
         let mut problems = Vec::new();
         if let Some(error) = store.settings_error.as_ref().filter(|_| !self.settings_open) {
-            problems.push(problem("settings-problem", None, error, theme).child(
-                button("dismiss-problem", "Dismiss", theme, theme.alarm_ground).border_color(theme.alarm).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.store.update(cx, |store, cx| {
-                            store.settings_error = None;
-                            cx.notify();
-                        });
-                    }),
+            problems.push(
+                problem("settings-problem", None, error, theme).child(
+                    button("dismiss-problem", "Dismiss", theme, theme.alarm_ground)
+                        .border_color(theme.alarm)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.store.update(cx, |store, cx| {
+                                store.settings_error = None;
+                                cx.notify();
+                            });
+                        })),
                 ),
-            ));
+            );
         }
         // Without a list, the headline says it.
         let first_run = store.settings.as_ref().is_some_and(|settings| settings.roots.is_empty());
-        if let Some(error) = store.scan_error.as_ref().filter(|_| store.groups.is_some() || first_run) {
+        if let Some(error) =
+            store.scan_error.as_ref().filter(|_| store.groups.is_some() || first_run)
+        {
             let lead = store
                 .groups
                 .is_some()
                 .then_some("The last scan did not finish, so this list may be out of date.");
-            problems.push(problem("scan-problem", lead, error, theme).child(
-                button("scan-problem-retry", "Try again", theme, theme.alarm_ground)
-                    .border_color(theme.alarm)
-                    .on_click(cx.listener(|this, _, _, cx| this.scan(cx))),
-            ));
+            problems.push(
+                problem("scan-problem", lead, error, theme).child(
+                    button("scan-problem-retry", "Try again", theme, theme.alarm_ground)
+                        .border_color(theme.alarm)
+                        .on_click(cx.listener(|this, _, _, cx| this.scan(cx))),
+                ),
+            );
         }
         problems
     }
@@ -82,7 +92,14 @@ impl MainView {
             .gap(px(12.))
             .px(theme.size.gutter)
             .py(px(28.))
-            .child(div().id("no-match").role(Role::Paragraph).aria_label(words.clone()).max_w_full().child(words))
+            .child(
+                div()
+                    .id("no-match")
+                    .role(Role::Paragraph)
+                    .aria_label(words.clone())
+                    .max_w_full()
+                    .child(words),
+            )
             .child(
                 button("show-everything", "Show everything", theme, theme.shelf)
                     .on_click(cx.listener(|this, _, _, cx| this.show_everything(cx))),
@@ -100,7 +117,12 @@ impl MainView {
                 .items_center()
                 .gap(px(10.))
                 .child(icon(Icon::Check, theme.ink))
-                .child(div().min_w_0().when(code, |name| name.font_family(CODE).text_size(SIZE_SMALL)).child(name))
+                .child(
+                    div()
+                        .min_w_0()
+                        .when(code, |name| name.font_family(CODE).text_size(SIZE_SMALL))
+                        .child(name),
+                )
                 .child(div().flex_none().ml_auto().text_color(theme.ink_soft).child(result))
         };
         let lines: Vec<(String, gpui::Div)> = if complete {
@@ -108,7 +130,10 @@ impl MainView {
             roots
                 .map(|root| {
                     let root = visible(&short_path(root));
-                    (format!("{root}, no linked worktrees"), checked(root, true, "No linked worktrees"))
+                    (
+                        format!("{root}, no linked worktrees"),
+                        checked(root, true, "No linked worktrees"),
+                    )
                 })
                 .chain([(
                     "Running processes, no dev servers".to_owned(),
@@ -116,7 +141,12 @@ impl MainView {
                 )])
                 .collect()
         } else {
-            store.warnings.iter().map(|warning| visible(warning)).map(|text| (text.clone(), div().child(text))).collect()
+            store
+                .warnings
+                .iter()
+                .map(|warning| visible(warning))
+                .map(|text| (text.clone(), div().child(text)))
+                .collect()
         };
         div()
             .id("nothing-found")
@@ -138,22 +168,29 @@ impl MainView {
                     .line_height(px(20.))
                     .child(title),
             )
-            .child(div().id("checks").role(Role::List).border_b_1().border_color(theme.line).children(
-                lines.into_iter().enumerate().map(|(at, (spoken, line))| {
-                    div()
-                        .id(at)
-                        .role(Role::ListItem)
-                        .aria_label(spoken)
-                        .py(px(10.))
-                        .border_t_1()
-                        .border_color(theme.line)
-                        .child(line)
-                }),
-            ))
+            .child(
+                div().id("checks").role(Role::List).border_b_1().border_color(theme.line).children(
+                    lines.into_iter().enumerate().map(|(at, (spoken, line))| {
+                        div()
+                            .id(at)
+                            .role(Role::ListItem)
+                            .aria_label(spoken)
+                            .py(px(10.))
+                            .border_t_1()
+                            .border_color(theme.line)
+                            .child(line)
+                    }),
+                ),
+            )
     }
 }
 
-fn problem(id: &'static str, lead: Option<&'static str>, error: &str, theme: &Theme) -> gpui::Stateful<gpui::Div> {
+fn problem(
+    id: &'static str,
+    lead: Option<&'static str>,
+    error: &str,
+    theme: &Theme,
+) -> gpui::Stateful<gpui::Div> {
     let error = visible(error);
     div()
         .id(id)
@@ -191,7 +228,14 @@ fn waiting(theme: &Theme) -> impl IntoElement + use<> {
             .border_color(theme.line)
             .child(label::empty(theme))
             .child(
-                div().flex().flex_col().flex_1().pt(px(4.)).gap(px(11.)).child(bar(share * 0.6)).child(bar(share)),
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .pt(px(4.))
+                    .gap(px(11.))
+                    .child(bar(share * 0.6))
+                    .child(bar(share)),
             )
     }))
 }

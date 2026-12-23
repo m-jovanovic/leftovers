@@ -12,10 +12,15 @@ use super::{
 use crate::format::{plural, time_ago};
 
 impl MainView {
-    pub(super) fn header(&mut self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn header(
+        &mut self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let narrow = theme.size.narrow();
         let review = self.review_button(theme, cx);
-        let (beside, below) = if narrow { (None, review) } else { (review, None) };
+        // Next to the search when there is no room here.
+        let beside = review.filter(|_| !theme.size.stacked());
         let store = self.store.read(cx);
         let first_run = store.settings.as_ref().is_some_and(|settings| settings.roots.is_empty());
 
@@ -33,8 +38,11 @@ impl MainView {
             }
             detail.push(line);
             next = Some(
-                strong_button("add-first-folder", "Add a folder", theme, theme.steel)
-                    .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.add_folder(cx)))),
+                strong_button("add-first-folder", "Add a folder", theme, theme.steel).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.store.update(cx, |store, cx| store.add_folder(cx))
+                    }),
+                ),
             );
         } else if let Some(summary) = &self.summary {
             lead.clone_from(&summary.lead);
@@ -43,7 +51,10 @@ impl MainView {
         } else if store.groups.is_some() {
             if store.warnings.is_empty() {
                 lead.push_str("Nothing left behind");
-                detail.push("No linked worktrees, no running dev servers and no forgotten containers.".into());
+                detail.push(
+                    "No linked worktrees, no running dev servers and no forgotten containers."
+                        .into(),
+                );
             } else {
                 lead.push_str("Nothing found");
                 detail.push("Not everything could be read, so there may be more.".into());
@@ -75,7 +86,7 @@ impl MainView {
             .aria_label(spoken)
             .flex()
             .flex_wrap()
-            .gap_x(px(7.))
+            .gap_x(px(5.))
             .gap_y(px(2.))
             .font_family(HEADING)
             .font_weight(FontWeight::BOLD)
@@ -110,7 +121,14 @@ impl MainView {
                     .mt(px(5.))
                     .max_w(px(520.))
                     .text_color(theme.ink_soft)
-                    .children(detail.into_iter().map(|line| div().child(line)))
+                    .map(|text| {
+                        // A line for each sentence, if there is room.
+                        if narrow {
+                            text.child(detail.join(" "))
+                        } else {
+                            text.children(detail.into_iter().map(|line| div().child(line)))
+                        }
+                    })
             }))
             .children(next.map(|next| div().mt(px(12.)).child(next)));
 
@@ -126,7 +144,7 @@ impl MainView {
             .child(self.scan_button(theme, cx))
             .child(
                 action("settings", "Settings", theme)
-                    .tooltip(tip("Settings"))
+                    .when(!self.sheet_open(cx), |button| button.tooltip(tip("Settings")))
                     .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))
                     .child(icon(Icon::Settings, theme.ink_soft)),
             );
@@ -158,7 +176,6 @@ impl MainView {
                             .children(beside),
                     ),
             )
-            .children(below)
     }
 
     fn scan_button(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -171,33 +188,43 @@ impl MainView {
         };
         action("scan", if scanning { "Scanning" } else { "Scan again" }, theme)
             .aria_description(when.clone())
-            .when(!scanning, |button| button.tooltip(tip("Scan again")))
+            .when(!scanning && !self.sheet_open(cx), |button| button.tooltip(tip("Scan again")))
             .on_click(cx.listener(|this, _, _, cx| this.scan(cx)))
-            .child(if scanning { busy_icon(theme.ink_soft, cx) } else { icon(Icon::Refresh, theme.ink_soft) })
+            .child(if scanning {
+                busy_icon(theme.ink_soft, cx)
+            } else {
+                icon(Icon::Refresh, theme.ink_soft)
+            })
             .when(!theme.size.narrow(), |button| button.child(when))
     }
 
     /// Everything that is probably done, in one go. It only opens the commands.
-    fn review_button(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn review_button(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let count = self.store.read(cx).all_done_targets().len();
         (count > 0).then(|| {
-            div().flex().child(
-                button("review-all", format!("Review {count}…"), theme, theme.steel)
-                    .aria_description(format!(
-                        "Shows the commands that clean up {}",
-                        plural(count, "leftover", "leftovers")
-                    ))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.sheet_open(cx) {
-                            return;
-                        }
-                        this.store.update(cx, |store, cx| {
-                            let targets = store.all_done_targets();
-                            store.review(&targets, cx);
-                        });
-                    })),
-            )
-            .into_any_element()
+            div()
+                .flex()
+                .child(
+                    button("review-all", format!("Review {count}…"), theme, theme.steel)
+                        .aria_description(format!(
+                            "Shows the commands that clean up {}",
+                            plural(count, "leftover", "leftovers")
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if this.sheet_open(cx) {
+                                return;
+                            }
+                            this.store.update(cx, |store, cx| {
+                                let targets = store.all_done_targets();
+                                store.review(&targets, cx);
+                            });
+                        })),
+                )
+                .into_any_element()
         })
     }
 }

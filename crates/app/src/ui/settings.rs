@@ -1,6 +1,8 @@
 //! Where to look, when something is probably done, and whether to ask GitHub.
 
-use gpui::{Context, Div, FontWeight, Role, SharedString, Stateful, Toggled, Window, div, prelude::*, px};
+use gpui::{
+    Context, Div, FontWeight, Role, SharedString, Stateful, Toggled, Window, div, prelude::*, px,
+};
 
 use super::{
     MainView,
@@ -54,20 +56,23 @@ impl MainView {
         });
     }
 
-    pub(super) fn settings_sheet(&mut self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(super) fn settings_sheet(
+        &mut self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let store = self.store.read(cx);
         let settings = store.settings.clone();
         let error = store.settings_error.clone();
         let close = self.handle("close-settings", cx);
         let mut sections: Vec<Div> = Vec::new();
         match settings {
-            None => sections.push(
-                div().flex().child(
-                    // The file is read again with every scan.
-                    button("retry-settings", "Try again", theme, theme.shelf)
-                        .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.load_settings(cx)))),
-                ),
-            ),
+            None => sections.push(div().flex().child(
+                // The file is read again with every scan.
+                button("retry-settings", "Try again", theme, theme.shelf).on_click(cx.listener(
+                    |this, _, _, cx| this.store.update(cx, |store, cx| store.load_settings(cx)),
+                )),
+            )),
             Some(settings) => {
                 sections.push(self.folders(&settings, theme, cx));
                 sections.push(self.limits(&settings, theme, cx));
@@ -130,10 +135,18 @@ impl MainView {
                             .child("Settings"),
                     )
                     .child(
-                        icon_button("close-settings", "Close settings", Icon::Close, theme, theme.shelf)
-                            .track_focus(&close)
-                            .mr(px(-6.))
-                            .on_click(cx.listener(|this, _, window, cx| this.close_settings(window, cx))),
+                        icon_button(
+                            "close-settings",
+                            "Close settings",
+                            Icon::Close,
+                            theme,
+                            theme.shelf,
+                        )
+                        .track_focus(&close)
+                        .mr(px(-6.))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.close_settings(window, cx)),
+                        ),
                     ),
             )
             .child(
@@ -179,9 +192,16 @@ impl MainView {
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 // The button goes away with its row, so the focus moves on first.
                                 window.focus(&add, cx);
-                                this.save(|settings| settings.roots.retain(|root| *root != path), cx);
+                                this.save(
+                                    |settings| settings.roots.retain(|root| *root != path),
+                                    cx,
+                                );
                             }))
-                            .child(reveal(&focus, Scroll::Area(self.sheet.scroll.clone()), self.revealed.clone())),
+                            .child(reveal(
+                                &focus,
+                                Scroll::Area(self.sheet.scroll.clone()),
+                                self.revealed.clone(),
+                            )),
                     )
             })
             .collect();
@@ -210,7 +230,11 @@ impl MainView {
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.store.update(cx, |store, cx| store.add_folder(cx));
                         }))
-                        .child(reveal(&add, Scroll::Area(self.sheet.scroll.clone()), self.revealed.clone())),
+                        .child(reveal(
+                            &add,
+                            Scroll::Area(self.sheet.scroll.clone()),
+                            self.revealed.clone(),
+                        )),
                 ),
             )
     }
@@ -251,7 +275,8 @@ impl MainView {
         all.sort_unstable();
         all.dedup();
         let at = all.iter().position(|hours| *hours == chosen).unwrap_or(0);
-        let handles: Vec<_> = all.iter().map(|hours| self.handle(format!("{legend}:{hours}"), cx)).collect();
+        let handles: Vec<_> =
+            all.iter().map(|hours| self.handle(format!("{legend}:{hours}"), cx)).collect();
         let choose = {
             let (all, handles) = (all.clone(), handles.clone());
             move |this: &mut Self, to: usize, window: &mut Window, cx: &mut Context<Self>| {
@@ -300,12 +325,18 @@ impl MainView {
                     .focus_visible(ring(theme, theme.shelf))
                     .on_click(cx.listener(move |this, _, window, cx| choose(this, ix, window, cx)))
                     .child(hours(*hours_))
-                    .child(reveal(handle, Scroll::Area(self.sheet.scroll.clone()), self.revealed.clone()))
+                    .child(reveal(
+                        handle,
+                        Scroll::Area(self.sheet.scroll.clone()),
+                        self.revealed.clone(),
+                    ))
             })
             .collect();
         let step = |to: usize| {
             let choose = choose.clone();
-            move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| choose(this, to, window, cx)
+            move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                choose(this, to, window, cx)
+            }
         };
         let (left, up, right, down) = (step(before), step(before), step(after), step(after));
         div()
@@ -342,7 +373,9 @@ impl MainView {
                     .gap(px(16.))
                     .rounded(px(2.))
                     .focus_visible(ring(theme, theme.shelf))
-                    .on_click(cx.listener(move |this, _, _, cx| this.save(|settings| settings.github = !on, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.save(|settings| settings.github = !on, cx)
+                    }))
                     .child(div().min_w_0().child(LABEL))
                     .child(
                         div()
@@ -360,14 +393,17 @@ impl MainView {
                                     track.border_color(theme.edge)
                                 }
                             })
-                            .child(
-                                div()
-                                    .size(px(14.))
-                                    .rounded(px(1.5))
-                                    .bg(if on { theme.shelf } else { theme.edge }),
-                            ),
+                            .child(div().size(px(14.)).rounded(px(1.5)).bg(if on {
+                                theme.shelf
+                            } else {
+                                theme.edge
+                            })),
                     )
-                    .child(reveal(&focus, Scroll::Area(self.sheet.scroll.clone()), self.revealed.clone())),
+                    .child(reveal(
+                        &focus,
+                        Scroll::Area(self.sheet.scroll.clone()),
+                        self.revealed.clone(),
+                    )),
             )
             .child(div().mt(px(6.)).pr(px(54.)).text_color(theme.ink_soft).child(ABOUT))
     }

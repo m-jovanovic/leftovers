@@ -101,6 +101,11 @@ impl Sizes {
         }
     }
 
+    /// Too narrow for the filters and the search side by side.
+    pub fn stacked(&self) -> bool {
+        self.width <= px(760.)
+    }
+
     /// Too narrow for columns.
     pub fn narrow(&self) -> bool {
         self.width <= px(640.)

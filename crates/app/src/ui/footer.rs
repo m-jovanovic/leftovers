@@ -11,7 +11,11 @@ use super::{
 use crate::format::plural;
 
 impl MainView {
-    pub(super) fn footer(&mut self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn footer(
+        &mut self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let grab = self.grab("warnings");
         let store = self.store.read(cx);
         // Without a list, they are in the middle of the window.
@@ -63,15 +67,20 @@ impl MainView {
                     .px(gutter)
                     .py(px(6.))
                     .text_color(theme.ink_soft)
-                    .child("Nothing is removed until you run the commands yourself.")
+                    .child("Nothing is removed until you say so.")
                     .children((!warnings.is_empty()).then(|| {
                         let count = plural(warnings.len(), "thing", "things");
-                        link("toggle-warnings", format!("{count} could not be read"), theme, theme.shelf)
-                            .aria_expanded(open)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.warnings_open = !this.warnings_open;
-                                cx.notify();
-                            }))
+                        link(
+                            "toggle-warnings",
+                            format!("{count} could not be read"),
+                            theme,
+                            theme.shelf,
+                        )
+                        .aria_expanded(open)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.warnings_open = !this.warnings_open;
+                            cx.notify();
+                        }))
                     })),
             )
     }

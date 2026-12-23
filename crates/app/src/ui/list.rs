@@ -2,7 +2,9 @@
 
 use std::collections::HashSet;
 
-use gpui::{AnyElement, Context, FontWeight, ListOffset, Role, SharedString, Window, div, list, prelude::*, px};
+use gpui::{
+    AnyElement, Context, FontWeight, Pixels, Role, SharedString, Window, div, list, prelude::*, px,
+};
 
 use super::{
     MainView,
@@ -20,10 +22,19 @@ use crate::{
 pub enum Line {
     /// Says that GitHub can be asked about merged pull requests.
     Hint,
-    Heading { group: usize, key: String },
-    Row { group: usize, item: usize, id: String },
+    Heading {
+        group: usize,
+        key: String,
+    },
+    Row {
+        group: usize,
+        item: usize,
+        id: String,
+    },
     /// Room under a project.
-    Gap { key: String },
+    Gap {
+        key: String,
+    },
 }
 
 impl Line {
@@ -36,11 +47,20 @@ impl Line {
             Self::Gap { key } => (3, key),
         }
     }
+
+    /// Before it is drawn, most likely.
+    fn height(&self) -> Pixels {
+        match self {
+            Self::Hint => px(28.),
+            Self::Heading { .. } => HEADING_HEIGHT,
+            Self::Row { .. } => px(53.),
+            Self::Gap { .. } => GAP_HEIGHT,
+        }
+    }
 }
 
-const HEADING_HEIGHT: gpui::Pixels = px(43.);
-/// Most rows, for the scrollbar until a row is really measured.
-const ROW_HEIGHT: gpui::Pixels = px(53.);
+const HEADING_HEIGHT: Pixels = px(43.);
+const GAP_HEIGHT: Pixels = px(22.);
 
 impl MainView {
     /// Brings the lines up to date. Lines that were there keep their place on screen.
@@ -53,12 +73,19 @@ impl MainView {
             .flatten()
             .flat_map(|group| &group.items)
             .any(|item| matches!(item.kind, Kind::Worktree(_)));
-        let off = store.settings.as_ref().is_some_and(|settings| !settings.github && !settings.roots.is_empty());
+        let off = store
+            .settings
+            .as_ref()
+            .is_some_and(|settings| !settings.github && !settings.roots.is_empty());
         if off && worktrees && store.query.is_empty() && store.filter == Filter::All {
             lines.push(Line::Hint);
         }
         for (at, group) in self.groups.iter().enumerate() {
-            let key = group.path.to_string_lossy().into_owned();
+            let key = group
+                .path
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default();
             lines.push(Line::Heading { group: at, key: key.clone() });
             lines.extend(group.items.iter().enumerate().map(|(item, it)| Line::Row {
                 group: at,
@@ -70,7 +97,12 @@ impl MainView {
 
         let shown_for = (store.filter, store.query.clone());
         if shown_for == self.shown_for {
-            let same = self.lines.iter().zip(&lines).take_while(|(old, new)| old.key() == new.key()).count();
+            let same = self
+                .lines
+                .iter()
+                .zip(&lines)
+                .take_while(|(old, new)| old.key() == new.key())
+                .count();
             let rest = self.lines.len().min(lines.len()) - same;
             let after = self
                 .lines
@@ -80,19 +112,29 @@ impl MainView {
                 .take(rest)
                 .take_while(|(old, new)| old.key() == new.key())
                 .count();
-            self.list.splice(same..self.lines.len() - after, lines.len() - same - after);
-            // Any row may have changed its height; keep the old ones as a guess.
-            self.list.clone().with_uniform_item_height(ROW_HEIGHT);
+            let new = lines[same..lines.len() - after].iter().map(Line::height).collect();
+            self.list.splice(same, self.lines.len() - after - same, new);
+            // Any row may have changed its height.
+            self.list.state.remeasure();
         } else {
             // A new filter or search starts at the top, not somewhere in the middle.
-            self.list.reset_with_uniform_height(lines.len(), ROW_HEIGHT);
+            self.list.reset(lines.iter().map(Line::height).collect());
             self.shown_for = shown_for;
         }
         self.lines = lines;
 
-        let ids: HashSet<&str> = self.groups.iter().flat_map(|group| &group.items).map(|item| item.id.as_str()).collect();
+        let ids: HashSet<&str> = self
+            .groups
+            .iter()
+            .flat_map(|group| &group.items)
+            .map(|item| item.id.as_str())
+            .collect();
         if self.chosen.as_deref().is_none_or(|id| !ids.contains(id)) {
-            self.chosen = self.groups.first().and_then(|group| group.items.first()).map(|item| item.id.clone());
+            self.chosen = self
+                .groups
+                .first()
+                .and_then(|group| group.items.first())
+                .map(|item| item.id.clone());
         }
     }
 
@@ -100,7 +142,11 @@ impl MainView {
         self.groups.get(group)?.items.get(item)
     }
 
-    pub(super) fn list(&mut self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn list(
+        &mut self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let sticky = self.sticky_heading(theme);
         let grab = self.grab("list");
         div()
@@ -110,7 +156,7 @@ impl MainView {
             .relative()
             .size_full()
             .overflow_hidden()
-            .child(list(self.list.clone(), cx.processor(Self::line)).size_full())
+            .child(list(self.list.state.clone(), cx.processor(Self::line)).size_full())
             .children(sticky)
             .child(scrollbar(Scroll::List(self.list.clone()), grab, theme))
     }
@@ -132,7 +178,7 @@ impl MainView {
                 None => div().into_any_element(),
             },
             Some(Line::Row { group, item, .. }) => self.row(group, item, &theme, window, cx),
-            Some(Line::Gap { .. }) => div().h(px(22.)).into_any_element(),
+            Some(Line::Gap { .. }) => div().h(GAP_HEIGHT).into_any_element(),
             None => div().into_any_element(),
         }
     }
@@ -149,14 +195,16 @@ impl MainView {
             .child("Some of these may be merged already.")
             .child(
                 link("github-hint", "Check GitHub for merged pull requests", theme, theme.shelf)
-                    .on_click(cx.listener(|this, _, window, cx| this.open_github_setting(window, cx))),
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.open_github_setting(window, cx)),
+                    ),
             )
     }
 
     /// The heading of the project at the top of the list stays there while
     /// its rows go by, until the next heading pushes it out.
     fn sticky_heading(&self, theme: &Theme) -> Option<impl IntoElement + use<>> {
-        let top = self.list.logical_scroll_top();
+        let top = self.list.state.logical_scroll_top();
         let heading_at = |line: &Line| matches!(line, Line::Heading { .. });
         let at = self.lines.get(..=top.item_ix)?.iter().rposition(heading_at)?;
         if at == top.item_ix && top.offset_in_item <= px(0.) {
@@ -164,9 +212,9 @@ impl MainView {
         }
         let Some(Line::Heading { group, .. }) = self.lines.get(at) else { return None };
         let next = self.lines.iter().skip(at + 1).position(heading_at).map(|after| at + 1 + after);
-        let view = self.list.viewport_bounds();
+        let view = self.list.state.viewport_bounds();
         let pushed = next
-            .and_then(|next| self.list.bounds_for_item(next))
+            .and_then(|next| self.list.state.bounds_for_item(next))
             .map_or(px(0.), |bounds| (bounds.top() - view.top() - HEADING_HEIGHT).min(px(0.)));
         Some(heading(self.groups.get(*group)?, theme).absolute().left_0().right_0().top(pushed))
     }
@@ -180,20 +228,23 @@ impl MainView {
         window.focus(&handle, cx);
 
         let first = !self.lines.iter().take(at).any(|line| matches!(line, Line::Row { .. }));
-        let view = self.list.viewport_bounds();
-        let bounds = self.list.bounds_for_item(at);
-        if first {
-            self.list.scroll_to(ListOffset::default());
-        } else if bounds.is_none() && at < self.list.logical_scroll_top().item_ix
-            || bounds.is_some_and(|bounds| bounds.top() < view.top() + HEADING_HEIGHT)
-        {
-            // Not under the heading that stays at the top.
-            self.list.scroll_to(ListOffset { item_ix: at, offset_in_item: px(0.) });
-            self.list.scroll_by(-HEADING_HEIGHT);
-        } else {
-            self.list.scroll_to_reveal_item(at);
-        }
+        // Not under the heading that stays at the top.
+        self.list.show(at, if first { Pixels::MAX } else { HEADING_HEIGHT });
         cx.notify();
+    }
+
+    /// Once the details have been drawn and measured, scrolls them into view.
+    pub(super) fn show_opened(&self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        cx.on_next_frame(window, move |_, window, cx| {
+            cx.on_next_frame(window, move |this, _, cx| {
+                let is_it =
+                    |line: &Line| matches!(line, Line::Row { id: other, .. } if *other == id);
+                if let Some(at) = this.lines.iter().position(is_it) {
+                    this.list.show(at, HEADING_HEIGHT);
+                    cx.notify();
+                }
+            });
+        });
     }
 
     /// From anywhere else, the down arrow goes to the list.
@@ -207,7 +258,13 @@ impl MainView {
     }
 
     /// `by` rows further, or to the first or last one.
-    pub(super) fn step_row(&mut self, from: &str, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn step_row(
+        &mut self,
+        from: &str,
+        step: Step,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let ids: Vec<&String> = self
             .lines
             .iter()
@@ -259,26 +316,30 @@ fn heading(group: &Group, theme: &Theme) -> gpui::Div {
                 .child(visible(&group.name)),
         )
         // The path gives way before the name does.
-        .when(theme.size.width > px(460.), |heading| {
-            heading.child(
-                div()
-                    .min_w_0()
-                    .flex_shrink(1000.)
-                    .font_family(CODE)
-                    .text_size(SIZE_SMALL)
-                    .text_color(theme.ink_soft)
-                    .truncate()
-                    .child(visible(&short_path(&group.path))),
-            )
-        })
+        .children(group.path.as_ref().filter(|_| theme.size.width > px(460.)).map(|path| {
+            div()
+                .min_w_0()
+                .flex_shrink(1000.)
+                .font_family(CODE)
+                .text_size(SIZE_SMALL)
+                .text_color(theme.ink_soft)
+                .truncate()
+                .child(visible(&short_path(path)))
+        }))
         .child(
-            div().flex_none().ml_auto().text_size(SIZE_SMALL).text_color(theme.ink_soft).child(contents(group)),
+            div()
+                .flex_none()
+                .ml_auto()
+                .text_size(SIZE_SMALL)
+                .text_color(theme.ink_soft)
+                .child(contents(group)),
         )
 }
 
 /// "2 worktrees, 1 process".
 fn contents(group: &Group) -> String {
-    let count = |test: fn(&Kind) -> bool| group.items.iter().filter(|item| test(&item.kind)).count();
+    let count =
+        |test: fn(&Kind) -> bool| group.items.iter().filter(|item| test(&item.kind)).count();
     [
         (count(|kind| matches!(kind, Kind::Worktree(_))), "worktree", "worktrees"),
         (count(|kind| matches!(kind, Kind::Process { .. })), "process", "processes"),

@@ -13,6 +13,7 @@ mod input;
 mod keys;
 mod label;
 mod list;
+mod long_list;
 mod row;
 mod settings;
 mod text;
@@ -30,14 +31,15 @@ use std::{
 };
 
 use gpui::{
-    App, ClipboardItem, Context, Entity, FocusHandle, ListAlignment, ListState, Pixels, Render, ScrollHandle,
-    SharedString, Task, Window, div, prelude::*, px,
+    App, ClipboardItem, Context, Entity, FocusHandle, Pixels, Render, ScrollHandle, SharedString,
+    Task, Window, div, prelude::*,
 };
 
 pub use assets::Assets;
 use input::TextInput;
 use keys::{CloseWindow, Dismiss, Down, Find, FocusNext, FocusPrevious, OpenSettings, Scan};
 use list::Line;
+use long_list::LongList;
 use theme::{LINE, SIZE_BODY, TEXT, Theme};
 
 use crate::{
@@ -67,7 +69,7 @@ pub struct MainView {
     /// `None` when nothing was found or nothing was scanned.
     summary: Option<Summary>,
     lines: Vec<Line>,
-    list: ListState,
+    list: LongList,
     shown_for: (Filter, String),
     /// The one row that Tab reaches; arrow keys move it.
     chosen: Option<String>,
@@ -123,7 +125,7 @@ impl MainView {
             counts: Counts::default(),
             summary: None,
             lines: Vec::new(),
-            list: ListState::new(0, ListAlignment::Top, px(400.)),
+            list: LongList::new(),
             shown_for: Default::default(),
             chosen: None,
             handles: HashMap::new(),
@@ -231,7 +233,11 @@ impl MainView {
         let inside = self.sheet_open(cx).then(|| self.sheet.focus.clone());
         // More steps than the window will ever have controls.
         for _ in 0..500 {
-            if forward { window.focus_next(cx) } else { window.focus_prev(cx) }
+            if forward {
+                window.focus_next(cx)
+            } else {
+                window.focus_prev(cx)
+            }
             match &inside {
                 Some(sheet) if !sheet.contains_focused(window, cx) => {}
                 _ => break,
@@ -274,11 +280,19 @@ impl Render for MainView {
                 }
             }))
             .on_action(cx.listener(Self::find))
-            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
+            )
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_action(cx.listener(Self::dismiss))
-            .on_action(cx.listener(|this, _: &FocusNext, window, cx| this.move_focus(true, window, cx)))
-            .on_action(cx.listener(|this, _: &FocusPrevious, window, cx| this.move_focus(false, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &FocusNext, window, cx| this.move_focus(true, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &FocusPrevious, window, cx| {
+                    this.move_focus(false, window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &Down, window, cx| this.enter_list(window, cx)))
             .relative()
             .flex()

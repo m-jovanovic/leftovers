@@ -7,15 +7,16 @@
 use std::ops::Range;
 
 use gpui::{
-    AccessibleAction, AccessibleActionData, App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId,
-    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId,
-    InspectorElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
-    Pixels, Point, Role, ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions,
-    div, fill, point, prelude::*, px, relative, size,
+    AccessibleAction, App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
+    GlobalElementId, InspectorElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Role, ShapedLine, SharedString, Style,
+    TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::*, px,
+    relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::theme::Theme;
+use super::{keys::secondary, theme::Theme};
 
 actions!(
     text_input,
@@ -61,12 +62,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-right", SelectRight, here),
         KeyBinding::new("shift-home", SelectToStart, here),
         KeyBinding::new("shift-end", SelectToEnd, here),
-        KeyBinding::new("secondary-a", SelectAll, here),
-        KeyBinding::new("secondary-x", Cut, here),
-        KeyBinding::new("secondary-c", Copy, here),
-        KeyBinding::new("secondary-v", Paste, here),
-        KeyBinding::new("secondary-z", Undo, here),
-        KeyBinding::new("secondary-shift-z", Redo, here),
+        KeyBinding::new(secondary!("a"), SelectAll, here),
+        KeyBinding::new(secondary!("x"), Cut, here),
+        KeyBinding::new(secondary!("c"), Copy, here),
+        KeyBinding::new(secondary!("v"), Paste, here),
+        KeyBinding::new(secondary!("z"), Undo, here),
+        KeyBinding::new(secondary!("shift-z"), Redo, here),
     ]);
     if cfg!(target_os = "macos") {
         cx.bind_keys([
@@ -209,15 +210,29 @@ impl TextInput {
     }
 
     fn before(&self, offset: usize) -> usize {
-        self.content.grapheme_indices(true).rev().map(|(at, _)| at).find(|at| *at < offset).unwrap_or(0)
+        self.content
+            .grapheme_indices(true)
+            .rev()
+            .map(|(at, _)| at)
+            .find(|at| *at < offset)
+            .unwrap_or(0)
     }
 
     fn after(&self, offset: usize) -> usize {
-        self.content.grapheme_indices(true).map(|(at, _)| at).find(|at| *at > offset).unwrap_or(self.content.len())
+        self.content
+            .grapheme_indices(true)
+            .map(|(at, _)| at)
+            .find(|at| *at > offset)
+            .unwrap_or(self.content.len())
     }
 
     fn word_before(&self, offset: usize) -> usize {
-        self.content.unicode_word_indices().rev().map(|(at, _)| at).find(|at| *at < offset).unwrap_or(0)
+        self.content
+            .unicode_word_indices()
+            .rev()
+            .map(|(at, _)| at)
+            .find(|at| *at < offset)
+            .unwrap_or(0)
     }
 
     fn word_after(&self, offset: usize) -> usize {
@@ -231,7 +246,8 @@ impl TextInput {
     /// Keeps the text as it is now for undo.
     fn remember(&mut self, typing: bool) {
         if !(typing && self.typing) {
-            self.undo.push(Snapshot { content: self.content.clone(), selected: self.selected.clone() });
+            self.undo
+                .push(Snapshot { content: self.content.clone(), selected: self.selected.clone() });
             if self.undo.len() > 100 {
                 self.undo.remove(0);
             }
@@ -241,7 +257,10 @@ impl TextInput {
     }
 
     fn restore(&mut self, to: Snapshot, window: &Window, cx: &mut Context<Self>) -> Snapshot {
-        let now = Snapshot { content: std::mem::take(&mut self.content), selected: self.selected.clone() };
+        let now = Snapshot {
+            content: std::mem::take(&mut self.content),
+            selected: self.selected.clone(),
+        };
         self.content = to.content;
         self.selected = to.selected;
         self.reversed = false;
@@ -271,7 +290,12 @@ impl TextInput {
         (!self.selected.is_empty()).then(|| self.content[self.selected.clone()].to_owned())
     }
 
-    fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         window.focus(&self.focus, cx);
         let at = self.index_at(event.position);
         match event.click_count {
@@ -296,7 +320,12 @@ impl TextInput {
         self.selecting = false;
     }
 
-    fn on_mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.selecting {
             let at = self.index_at(event.position);
             self.select_to(at, window, cx);
@@ -306,9 +335,9 @@ impl TextInput {
     fn index_at(&self, position: Point<Pixels>) -> usize {
         match (&self.bounds, &self.line) {
             // While it is empty, the line holds the placeholder.
-            (Some(bounds), Some(line)) if !self.content.is_empty() => {
-                line.closest_index_for_x(position.x - bounds.left() + self.scroll).min(self.content.len())
-            }
+            (Some(bounds), Some(line)) if !self.content.is_empty() => line
+                .closest_index_for_x(position.x - bounds.left() + self.scroll)
+                .min(self.content.len()),
             _ => 0,
         }
     }
@@ -325,7 +354,11 @@ impl TextInput {
     }
 
     fn to_utf16(&self, offset: usize) -> usize {
-        self.content.char_indices().take_while(|(at, _)| *at < offset).map(|(_, c)| c.len_utf16()).sum()
+        self.content
+            .char_indices()
+            .take_while(|(at, _)| *at < offset)
+            .map(|(_, c)| c.len_utf16())
+            .sum()
     }
 
     fn range_from_utf16(&self, range: &Range<usize>) -> Range<usize> {
@@ -365,11 +398,21 @@ impl EntityInputHandler for TextInput {
         self.content.get(range).map(str::to_owned)
     }
 
-    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
         Some(UTF16Selection { range: self.range_to_utf16(&self.selected), reversed: self.reversed })
     }
 
-    fn set_selected_text_range(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
+    fn set_selected_text_range(
+        &mut self,
+        range: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.selected = self.range_from_utf16(&range);
         self.reversed = false;
         window.notify_text_selection_changed(&self.focus);
@@ -433,9 +476,9 @@ impl EntityInputHandler for TextInput {
         let start = self.to_utf16(range.start);
         let length = text.encode_utf16().count();
         self.selected = match selected {
-            Some(selected) => {
-                self.range_from_utf16(&(start + selected.start.min(length)..start + selected.end.min(length)))
-            }
+            Some(selected) => self.range_from_utf16(
+                &(start + selected.start.min(length)..start + selected.end.min(length)),
+            ),
             None => end..end,
         };
         self.reversed = false;
@@ -454,7 +497,10 @@ impl EntityInputHandler for TextInput {
         let line = self.line.as_ref()?;
         let range = self.range_from_utf16(&range);
         let x = |at| bounds.left() + line.x_for_index(at) - self.scroll;
-        Some(Bounds::from_corners(point(x(range.start), bounds.top()), point(x(range.end), bounds.bottom())))
+        Some(Bounds::from_corners(
+            point(x(range.start), bounds.top()),
+            point(x(range.end), bounds.bottom()),
+        ))
     }
 
     fn selection_bounds_for_range(
@@ -491,7 +537,7 @@ impl Render for TextInput {
             .aria_value(self.content.clone())
             .aria_keyshortcuts("/")
             .on_a11y_action(AccessibleAction::SetValue, move |data, window, cx| {
-                if let Some(AccessibleActionData::Value(text)) = data {
+                if let Some(gpui::accesskit::ActionData::Value(text)) = data {
                     this.update(cx, |input, cx| {
                         input.select_everything(cx);
                         input.replace_text_in_range(None, text, window, cx);
@@ -501,37 +547,67 @@ impl Render for TextInput {
             .flex_1()
             .min_w_0()
             .cursor(CursorStyle::IBeam)
-            .on_action(cx.listener(|this, _: &Backspace, window, cx| this.delete_to(this.before(this.caret()), window, cx)))
-            .on_action(cx.listener(|this, _: &Delete, window, cx| this.delete_to(this.after(this.caret()), window, cx)))
+            .on_action(cx.listener(|this, _: &Backspace, window, cx| {
+                this.delete_to(this.before(this.caret()), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &Delete, window, cx| {
+                this.delete_to(this.after(this.caret()), window, cx)
+            }))
             .on_action(cx.listener(|this, _: &DeleteWordLeft, window, cx| {
                 this.delete_to(this.word_before(this.caret()), window, cx);
             }))
             .on_action(cx.listener(|this, _: &DeleteWordRight, window, cx| {
                 this.delete_to(this.word_after(this.caret()), window, cx);
             }))
-            .on_action(cx.listener(|this, _: &DeleteToStart, window, cx| this.delete_to(0, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &DeleteToStart, window, cx| this.delete_to(0, window, cx)),
+            )
             .on_action(cx.listener(|this, _: &Left, window, cx| {
-                let to = if this.selected.is_empty() { this.before(this.caret()) } else { this.selected.start };
+                let to = if this.selected.is_empty() {
+                    this.before(this.caret())
+                } else {
+                    this.selected.start
+                };
                 this.move_to(to, window, cx);
             }))
             .on_action(cx.listener(|this, _: &Right, window, cx| {
-                let to = if this.selected.is_empty() { this.after(this.caret()) } else { this.selected.end };
+                let to = if this.selected.is_empty() {
+                    this.after(this.caret())
+                } else {
+                    this.selected.end
+                };
                 this.move_to(to, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &WordLeft, window, cx| this.move_to(this.word_before(this.caret()), window, cx)))
-            .on_action(cx.listener(|this, _: &WordRight, window, cx| this.move_to(this.word_after(this.caret()), window, cx)))
+            .on_action(cx.listener(|this, _: &WordLeft, window, cx| {
+                this.move_to(this.word_before(this.caret()), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &WordRight, window, cx| {
+                this.move_to(this.word_after(this.caret()), window, cx)
+            }))
             .on_action(cx.listener(|this, _: &Home, window, cx| this.move_to(0, window, cx)))
-            .on_action(cx.listener(|this, _: &End, window, cx| this.move_to(this.content.len(), window, cx)))
-            .on_action(cx.listener(|this, _: &SelectLeft, window, cx| this.select_to(this.before(this.caret()), window, cx)))
-            .on_action(cx.listener(|this, _: &SelectRight, window, cx| this.select_to(this.after(this.caret()), window, cx)))
+            .on_action(
+                cx.listener(|this, _: &End, window, cx| {
+                    this.move_to(this.content.len(), window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &SelectLeft, window, cx| {
+                this.select_to(this.before(this.caret()), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SelectRight, window, cx| {
+                this.select_to(this.after(this.caret()), window, cx)
+            }))
             .on_action(cx.listener(|this, _: &SelectWordLeft, window, cx| {
                 this.select_to(this.word_before(this.caret()), window, cx);
             }))
             .on_action(cx.listener(|this, _: &SelectWordRight, window, cx| {
                 this.select_to(this.word_after(this.caret()), window, cx);
             }))
-            .on_action(cx.listener(|this, _: &SelectToStart, window, cx| this.select_to(0, window, cx)))
-            .on_action(cx.listener(|this, _: &SelectToEnd, window, cx| this.select_to(this.content.len(), window, cx)))
+            .on_action(
+                cx.listener(|this, _: &SelectToStart, window, cx| this.select_to(0, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &SelectToEnd, window, cx| {
+                this.select_to(this.content.len(), window, cx)
+            }))
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_everything(cx)))
             .on_action(cx.listener(|this, _: &Copy, _, cx| {
                 if let Some(text) = this.selected_text() {
@@ -562,7 +638,11 @@ impl Render for TextInput {
                     this.undo.push(now);
                 }
             }))
-            .on_action(cx.listener(|_, _: &ShowCharacterPalette, window, _| window.show_character_palette()))
+            .on_action(
+                cx.listener(|_, _: &ShowCharacterPalette, window, _| {
+                    window.show_character_palette()
+                }),
+            )
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -581,14 +661,6 @@ struct Prepared {
     scroll: Pixels,
     caret: Option<PaintQuad>,
     selection: Option<PaintQuad>,
-}
-
-impl IntoElement for TextLine {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for TextLine {
@@ -629,7 +701,8 @@ impl Element for TextLine {
         let input = self.input.read(cx);
         let style = window.text_style();
         let empty = input.content.is_empty();
-        let text: SharedString = if empty { input.placeholder.clone() } else { input.content.clone().into() };
+        let text: SharedString =
+            if empty { input.placeholder.clone() } else { input.content.clone().into() };
         let run = TextRun {
             len: text.len(),
             font: style.font(),
@@ -643,7 +716,11 @@ impl Element for TextLine {
                 TextRun { len: marked.start, ..run.clone() },
                 TextRun {
                     len: marked.len(),
-                    underline: Some(UnderlineStyle { color: Some(run.color), thickness: px(1.), wavy: false }),
+                    underline: Some(UnderlineStyle {
+                        color: Some(run.color),
+                        thickness: px(1.),
+                        wavy: false,
+                    }),
                     ..run.clone()
                 },
                 TextRun { len: text.len().saturating_sub(marked.end), ..run },
@@ -663,12 +740,21 @@ impl Element for TextLine {
         let scroll = input.scroll.min(caret).max(caret - room).min(end - room).max(px(0.));
         let left = bounds.left() - scroll;
         let quad = |from, to, color| {
-            fill(Bounds::from_corners(point(left + from, bounds.top()), point(left + to, bounds.bottom())), color)
+            fill(
+                Bounds::from_corners(
+                    point(left + from, bounds.top()),
+                    point(left + to, bounds.bottom()),
+                ),
+                color,
+            )
         };
         let selection = (!input.selected.is_empty())
             .then(|| quad(x(input.selected.start), x(input.selected.end), theme.selection));
         let caret = (input.selected.is_empty() && input.focus.is_focused(window)).then(|| {
-            fill(Bounds::new(point(left + caret, bounds.top()), size(px(1.5), bounds.size.height)), theme.ink)
+            fill(
+                Bounds::new(point(left + caret, bounds.top()), size(px(1.5), bounds.size.height)),
+                theme.ink,
+            )
         });
         Prepared { line, scroll, caret, selection }
     }
@@ -692,7 +778,8 @@ impl Element for TextLine {
             }
             let origin = point(bounds.left() - prepared.scroll, bounds.top());
             // A glyph that cannot be drawn is not worth stopping for.
-            let _ = line.paint(origin, window.line_height(), gpui::TextAlign::Left, None, window, cx);
+            let _ =
+                line.paint(origin, window.line_height(), gpui::TextAlign::Left, None, window, cx);
             if let Some(caret) = prepared.caret.take() {
                 window.paint_quad(caret);
             }
@@ -743,17 +830,22 @@ mod tests {
     fn cuts_pastes_on_one_line_and_undoes(cx: &mut TestAppContext) {
         let (input, cx) = input(cx);
         cx.simulate_input("fix login");
-        cx.simulate_keystrokes("secondary-a secondary-x");
+        cx.simulate_keystrokes(secondary!("a"));
+        cx.simulate_keystrokes(secondary!("x"));
         assert_eq!(text(&input, cx), "");
-        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("fix login"));
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some("fix login")
+        );
         cx.write_to_clipboard(ClipboardItem::new_string("two\nlines".into()));
-        cx.simulate_keystrokes("secondary-v");
+        cx.simulate_keystrokes(secondary!("v"));
         assert_eq!(text(&input, cx), "two lines");
-        cx.simulate_keystrokes("secondary-z");
+        cx.simulate_keystrokes(secondary!("z"));
         assert_eq!(text(&input, cx), "");
-        cx.simulate_keystrokes("secondary-z");
+        cx.simulate_keystrokes(secondary!("z"));
         assert_eq!(text(&input, cx), "fix login");
-        cx.simulate_keystrokes("secondary-shift-z secondary-shift-z");
+        cx.simulate_keystrokes(secondary!("shift-z"));
+        cx.simulate_keystrokes(secondary!("shift-z"));
         assert_eq!(text(&input, cx), "two lines");
     }
 

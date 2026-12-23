@@ -15,15 +15,25 @@ use crate::{
 };
 
 impl MainView {
-    pub(super) fn toolbar(&mut self, theme: &Theme, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn toolbar(
+        &mut self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let size = theme.size;
-        let stacked = size.width <= px(760.);
+        let stacked = size.stacked();
+        let review = self.review_button(theme, cx).filter(|_| stacked);
         let chosen = self.store.read(cx).filter;
         let counts = self.counts;
 
         let filters = [
             (Filter::All, "All", counts.all),
-            (Filter::Only(Status::ProbablyDone), status_label(Status::ProbablyDone), counts.probably_done),
+            (
+                Filter::Only(Status::ProbablyDone),
+                status_label(Status::ProbablyDone),
+                counts.probably_done,
+            ),
             (Filter::Only(Status::Unknown), status_label(Status::Unknown), counts.unknown),
             (Filter::Only(Status::InUse), status_label(Status::InUse), counts.in_use),
         ]
@@ -74,7 +84,9 @@ impl MainView {
                 )
                 .child(div().text_color(theme.ink_soft).child(count.to_string()))
                 .when(on, |tab| {
-                    tab.child(div().absolute().left_0().right_0().bottom_0().h(px(3.)).bg(theme.ink))
+                    tab.child(
+                        div().absolute().left_0().right_0().bottom_0().h(px(3.)).bg(theme.ink),
+                    )
                 })
         });
 
@@ -95,7 +107,6 @@ impl MainView {
                 format!("Search, {} found", plural(found, "item", "items"))
             })
             .flex()
-            .flex_none()
             .items_center()
             .gap(px(6.))
             .h(px(28.))
@@ -157,9 +168,16 @@ impl MainView {
             .border_color(theme.line)
             .map(|bar| {
                 if stacked {
-                    bar.flex_col().child(search.w_full()).child(filters)
+                    let search = search.flex_1().min_w_0();
+                    bar.flex_col()
+                        .child(div().flex().gap(px(8.)).child(search).children(review))
+                        .child(filters)
                 } else {
-                    bar.items_end().justify_between().gap(px(16.)).child(filters).child(search.w(px(220.)).mb(px(8.)))
+                    bar.items_end()
+                        .justify_between()
+                        .gap(px(16.))
+                        .child(filters)
+                        .child(search.flex_none().w(px(220.)).mb(px(8.)))
                 }
             })
     }

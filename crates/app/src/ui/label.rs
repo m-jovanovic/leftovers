@@ -15,7 +15,15 @@ pub fn status(status: Status, at: Option<i64>, now: i64, theme: &Theme) -> Div {
         Status::InUse => (theme.in_use, theme.in_use_ink),
         Status::Unknown => (theme.stock, theme.done_ink),
     };
-    let line = || div().flex().justify_between().h(px(19.)).line_height(px(19.)).px(px(7.)).whitespace_nowrap();
+    let line = || {
+        div()
+            .flex()
+            .justify_between()
+            .h(px(19.))
+            .line_height(px(19.))
+            .px(px(7.))
+            .whitespace_nowrap()
+    };
     let written = match at {
         Some(at) => line()
             .child(short_date(at, now))
@@ -42,7 +50,9 @@ pub fn status(status: Status, at: Option<i64>, now: i64, theme: &Theme) -> Div {
                 .font_family(LABEL)
                 .font_weight(FontWeight::BOLD)
                 .text_size(SIZE_SMALL)
-                .when(status == Status::Unknown, |band| band.border_1().border_color(theme.stock_edge).px(px(6.)).line_height(px(17.)))
+                .when(status == Status::Unknown, |band| {
+                    band.border_1().border_color(theme.stock_edge).px(px(6.)).line_height(px(17.))
+                })
                 .child(status_label(status)),
         )
         .child(written)

@@ -1,6 +1,8 @@
 //! What is known about one thing, and what can be done with it.
 
-use gpui::{AnyElement, Context, Div, FontWeight, Role, SharedString, Window, canvas, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, Div, FontWeight, Role, SharedString, Window, canvas, div, prelude::*, px,
+};
 use leftovers::model::{Agent, Container, Port, Process, PullRequest, Volume, Worktree};
 
 use super::{
@@ -36,8 +38,12 @@ enum Value {
 impl Value {
     fn spoken(&self) -> String {
         match self {
-            Self::Text(text) | Self::Code(text) | Self::Command(text) | Self::Path(text) => visible(text),
-            Self::Lines(lines) => lines.iter().map(|line| visible(line)).collect::<Vec<_>>().join("; "),
+            Self::Text(text) | Self::Code(text) | Self::Command(text) | Self::Path(text) => {
+                visible(text)
+            }
+            Self::Lines(lines) => {
+                lines.iter().map(|line| visible(line)).collect::<Vec<_>>().join("; ")
+            }
         }
     }
 }
@@ -76,7 +82,9 @@ fn about_worktree(w: &Worktree, now: i64) -> Vec<Fact> {
         (None, None) => "Could not be read".into(),
         (Some(0), Some(0)) => "No changes".into(),
         (changed, untracked) => {
-            let number = |count: Option<u32>| count.map_or("unknown number".into(), |count| count.to_string());
+            let number = |count: Option<u32>| {
+                count.map_or("unknown number".into(), |count| count.to_string())
+            };
             format!("{} changed, {} untracked", number(changed), number(untracked))
         }
     };
@@ -99,7 +107,10 @@ fn about_worktree(w: &Worktree, now: i64) -> Vec<Fact> {
         });
     }
     if w.locked {
-        facts.push(wide("Locked", text(w.lock_reason.clone().unwrap_or("Yes, no reason given".into()))));
+        facts.push(wide(
+            "Locked",
+            text(w.lock_reason.clone().unwrap_or("Yes, no reason given".into())),
+        ));
     }
     facts.extend([
         fact("Files", text(files)),
@@ -114,16 +125,22 @@ fn about_worktree(w: &Worktree, now: i64) -> Vec<Fact> {
 /// Not a number: on macOS and Windows the scanner only learns that there are some.
 fn about_port(Port { port, connections, exposed, .. }: &Port) -> String {
     let connected = if *connections > 0 { "something is connected" } else { "no connections seen" };
-    let reach = if *exposed { "open to other machines on your network" } else { "this computer only" };
+    let reach =
+        if *exposed { "open to other machines on your network" } else { "this computer only" };
     format!("{port}, {connected}, {reach}")
 }
 
 fn about_process(p: &Process, now: i64) -> Vec<Fact> {
     let memory = match p.children.len() {
         0 => bytes(p.memory_bytes),
-        count => format!("{} with {}", bytes(p.memory_bytes), plural(count, "child process", "child processes")),
+        count => format!(
+            "{} with {}",
+            bytes(p.memory_bytes),
+            plural(count, "child process", "child processes")
+        ),
     };
-    let mut facts = vec![wide("Command", Value::Command(p.command.clone())), folder(&p.cwd, p.folder_missing)];
+    let mut facts =
+        vec![wide("Command", Value::Command(p.command.clone())), folder(&p.cwd, p.folder_missing)];
     if !p.ports.is_empty() {
         facts.push(wide(
             if p.ports.len() == 1 { "Port" } else { "Ports" },
@@ -132,7 +149,10 @@ fn about_process(p: &Process, now: i64) -> Vec<Fact> {
     }
     facts.extend([
         fact("Process ID", text(p.pid.to_string())),
-        fact("Started by", text(p.started_by.clone().unwrap_or("No longer running, or not known".into()))),
+        fact(
+            "Started by",
+            text(p.started_by.clone().unwrap_or("No longer running, or not known".into())),
+        ),
         fact("Memory", text(memory)),
         fact("Agent", agent(p.agent)),
         wide("Started", when(p.started_at, now)),
@@ -150,9 +170,15 @@ fn about_container(c: &Container, now: i64) -> Vec<Fact> {
         let ports: Vec<String> = c.ports.iter().map(ToString::to_string).collect();
         facts.push(fact(if ports.len() == 1 { "Port" } else { "Ports" }, text(ports.join(", "))));
     }
-    facts.push(fact("Compose", text(c.compose_project.clone().unwrap_or("Not from Compose".into()))));
+    facts.push(fact(
+        "Compose",
+        text(c.compose_project.clone().unwrap_or("Not from Compose".into())),
+    ));
     if !c.volumes.is_empty() {
-        facts.push(wide(if c.volumes.len() == 1 { "Volume" } else { "Volumes" }, Value::Lines(c.volumes.clone())));
+        facts.push(wide(
+            if c.volumes.len() == 1 { "Volume" } else { "Volumes" },
+            Value::Lines(c.volumes.clone()),
+        ));
     }
     facts.push(fact("Agent", agent(c.agent)));
     facts.push(wide(if c.running { "Running since" } else { "Stopped" }, when(c.changed_at, now)));
@@ -165,7 +191,11 @@ fn about_volume(v: &Volume, now: i64) -> Vec<Fact> {
         wide("Name", Value::Code(v.name.clone())),
         wide(
             "Used by",
-            if v.used_by.is_empty() { text("No container") } else { Value::Lines(v.used_by.clone()) },
+            if v.used_by.is_empty() {
+                text("No container")
+            } else {
+                Value::Lines(v.used_by.clone())
+            },
         ),
         fact("Compose", text(v.compose_project.clone().unwrap_or("Not from Compose".into()))),
         fact("Agent", agent(v.agent)),
@@ -189,7 +219,8 @@ impl MainView {
             Kind::Volume(volume) => about_volume(volume, now),
         };
         let size = theme.size;
-        let left = if size.narrow() { size.gutter } else { size.gutter + size.label + size.gap + INDENT };
+        let left =
+            if size.narrow() { size.gutter } else { size.gutter + size.label + size.gap + INDENT };
         div()
             .pt(px(6.))
             .pb(px(16.))
@@ -217,16 +248,26 @@ impl MainView {
                     .aria_description("Shows the commands first")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.sheet_open(cx) {
-                            this.store.update(cx, |store, cx| store.review(std::slice::from_ref(&target), cx));
+                            this.store.update(cx, |store, cx| {
+                                store.review(std::slice::from_ref(&target), cx)
+                            });
                         }
                     }))
                     .child(in_view(&focus))
                     .into_any_element(),
             );
         }
-        let mut copy = |what: &'static str, label: &'static str, done: &'static str, value: String| {
-            buttons.push(self.copy_button(format!("{}:{what}", item.id).into(), label, done, value, theme, cx));
-        };
+        let mut copy =
+            |what: &'static str, label: &'static str, done: &'static str, value: String| {
+                buttons.push(self.copy_button(
+                    format!("{}:{what}", item.id).into(),
+                    label,
+                    done,
+                    value,
+                    theme,
+                    cx,
+                ));
+            };
         match &item.kind {
             Kind::Worktree(_) => {}
             Kind::Process { process, .. } => {
@@ -274,7 +315,11 @@ impl MainView {
             .track_focus(&focus)
             .when(copied, |button| {
                 let ink = theme.ink;
-                button.bg(ink).border_color(ink).text_color(theme.shelf).hover(move |style| style.bg(ink))
+                button
+                    .bg(ink)
+                    .border_color(ink)
+                    .text_color(theme.shelf)
+                    .hover(move |style| style.bg(ink))
             })
             .on_click(cx.listener(move |this, _, _, cx| this.copy(name.clone(), value.clone(), cx)))
             .child(
@@ -283,7 +328,9 @@ impl MainView {
                     .relative()
                     .child(div().invisible().h_0().child(face().child(label)))
                     .child(div().invisible().child(done_face()))
-                    .child(if copied { done_face() } else { face().child(label) }.absolute().inset_0()),
+                    .child(
+                        if copied { done_face() } else { face().child(label) }.absolute().inset_0(),
+                    ),
             )
             .child(in_view(&focus))
             .into_any_element()
@@ -291,7 +338,7 @@ impl MainView {
 }
 
 /// Asks the list to scroll when the keyboard reaches something out of view.
-fn in_view(focus: &gpui::FocusHandle) -> AnyElement {
+pub(super) fn in_view(focus: &gpui::FocusHandle) -> AnyElement {
     let focus = focus.clone();
     canvas(
         move |bounds, window, _| {
@@ -322,7 +369,14 @@ fn draw(fact: Fact, theme: &Theme) -> impl IntoElement + use<> {
         .flex()
         .items_start()
         .when(fact.wide, Styled::col_span_full)
-        .child(div().flex_none().w(px(92.)).text_color(theme.ink_soft).font_weight(FontWeight::NORMAL).child(fact.term))
+        .child(
+            div()
+                .flex_none()
+                .w(px(92.))
+                .text_color(theme.ink_soft)
+                .font_weight(FontWeight::NORMAL)
+                .child(fact.term),
+        )
         .child(
             div()
                 .flex()
@@ -331,6 +385,8 @@ fn draw(fact: Fact, theme: &Theme) -> impl IntoElement + use<> {
                 .min_w_0()
                 .gap_x(px(6.))
                 .child(value.min_w_0().max_w_full())
-                .children(fact.note.map(|note| div().text_color(theme.ink_soft).child(visible(&note)))),
+                .children(
+                    fact.note.map(|note| div().text_color(theme.ink_soft).child(visible(&note))),
+                ),
         )
 }

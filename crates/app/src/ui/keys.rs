@@ -4,6 +4,21 @@ use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, actions};
 
 use super::input;
 
+/// Command on macOS, Ctrl everywhere else.
+#[cfg(target_os = "macos")]
+macro_rules! secondary {
+    ($key:literal) => {
+        concat!("cmd-", $key)
+    };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! secondary {
+    ($key:literal) => {
+        concat!("ctrl-", $key)
+    };
+}
+pub(super) use secondary;
+
 actions!(
     leftovers,
     [
@@ -30,12 +45,12 @@ pub fn init(cx: &mut App) {
     let window = Some("Leftovers");
     let not_typing = Some("Leftovers && !TextInput");
     cx.bind_keys([
-        KeyBinding::new("secondary-r", Scan, window),
-        KeyBinding::new("secondary-f", Find, window),
+        KeyBinding::new(secondary!("r"), Scan, window),
+        KeyBinding::new(secondary!("f"), Find, window),
         KeyBinding::new("/", Find, not_typing),
-        KeyBinding::new("secondary-,", OpenSettings, window),
-        KeyBinding::new("secondary-w", CloseWindow, window),
-        KeyBinding::new("secondary-q", Quit, None),
+        KeyBinding::new(secondary!(","), OpenSettings, window),
+        KeyBinding::new(secondary!("w"), CloseWindow, window),
+        KeyBinding::new(secondary!("q"), Quit, None),
         KeyBinding::new("escape", Dismiss, window),
         KeyBinding::new("tab", FocusNext, window),
         KeyBinding::new("shift-tab", FocusPrevious, window),

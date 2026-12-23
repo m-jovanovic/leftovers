@@ -1,15 +1,20 @@
 //! Small pieces shared by the whole window.
 
-use std::{cell::{Cell, RefCell}, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use gpui::{
-    AnyElement, AnyView, App, Bounds, BoxShadow, Context, Div, ElementId, FocusHandle, Hsla, ListState, Pixels,
-    Role, ScrollHandle, SharedString, Stateful, StyleRefinement, Svg, TimedTransformation, Transformation, Window,
-    canvas, div, fill, point, prelude::*, px, size, svg,
+    AnyElement, AnyView, App, Bounds, BoxShadow, Context, Div, ElementId, FocusHandle, Hsla,
+    Pixels, Role, ScrollHandle, SharedString, Stateful, StyleRefinement, Svg, TimedTransformation,
+    Transformation, Window, canvas, div, fill, point, prelude::*, px, size, svg,
 };
 
 use super::{
     assets::Icon,
+    long_list::LongList,
     text,
     theme::{CODE, RADIUS, SIZE_SMALL, TEXT, Theme},
 };
@@ -29,7 +34,10 @@ pub fn busy_icon(color: Hsla, cx: &App) -> Svg {
 }
 
 /// The keyboard focus: a dark line around the control, two pixels away from it.
-pub fn ring(theme: &Theme, ground: Hsla) -> impl FnOnce(StyleRefinement) -> StyleRefinement + use<> {
+pub fn ring(
+    theme: &Theme,
+    ground: Hsla,
+) -> impl FnOnce(StyleRefinement) -> StyleRefinement + use<> {
     let shadow = |color, spread| BoxShadow::new(px(0.), px(0.), color).spread_radius(px(spread));
     let rings = vec![shadow(theme.ink, 4.), shadow(ground, 2.)];
     move |style| style.shadow(rings)
@@ -42,7 +50,12 @@ pub fn inner_ring(theme: &Theme) -> impl FnOnce(StyleRefinement) -> StyleRefinem
 }
 
 /// A button without its text, on `ground`.
-fn bare_button(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &Theme, ground: Hsla) -> Stateful<Div> {
+fn bare_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    theme: &Theme,
+    ground: Hsla,
+) -> Stateful<Div> {
     div()
         .id(id)
         .role(Role::Button)
@@ -64,14 +77,24 @@ fn bare_button(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: 
         .active(|style| style.top(px(1.)))
 }
 
-pub fn outlined(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &Theme, ground: Hsla) -> Stateful<Div> {
+pub fn outlined(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    theme: &Theme,
+    ground: Hsla,
+) -> Stateful<Div> {
     let (press, ink) = (theme.press, theme.ink);
     bare_button(id, label, theme, ground)
         .border_color(theme.edge)
         .hover(move |style| style.bg(press).border_color(ink))
 }
 
-pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &Theme, ground: Hsla) -> Stateful<Div> {
+pub fn button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    theme: &Theme,
+    ground: Hsla,
+) -> Stateful<Div> {
     let label = label.into();
     outlined(id, label.clone(), theme, ground).child(label)
 }
@@ -94,7 +117,12 @@ pub fn strong_button(
 }
 
 /// Underlined words that do something small.
-pub fn link(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &Theme, ground: Hsla) -> Stateful<Div> {
+pub fn link(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    theme: &Theme,
+    ground: Hsla,
+) -> Stateful<Div> {
     let label = label.into();
     let ink = theme.ink;
     div()
@@ -112,7 +140,13 @@ pub fn link(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &Th
 }
 
 /// A square button with only an icon.
-pub fn icon_button(id: impl Into<ElementId>, label: &'static str, shape: Icon, theme: &Theme, ground: Hsla) -> Stateful<Div> {
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    shape: Icon,
+    theme: &Theme,
+    ground: Hsla,
+) -> Stateful<Div> {
     let press = theme.press;
     div()
         .id(id)
@@ -136,18 +170,19 @@ pub fn code_words(command: &str) -> Div {
         .text_size(SIZE_SMALL)
         // The width of a space in Spline Sans Mono.
         .gap_x(SIZE_SMALL * 0.6)
-        .children(text::visible(command).split(' ').map(|word| div().max_w_full().min_h(px(18.)).child(word.to_owned())))
+        .children(
+            text::visible(command)
+                .split(' ')
+                .map(|word| div().max_w_full().min_h(px(18.)).child(word.to_owned())),
+        )
 }
 
 /// A path that wraps between folders.
 pub fn code_path(path: &str) -> Div {
     let path = text::visible(path);
-    div()
-        .flex()
-        .flex_wrap()
-        .font_family(CODE)
-        .text_size(SIZE_SMALL)
-        .children(text::path_parts(&path).into_iter().map(|part| div().max_w_full().child(part.to_owned())))
+    div().flex().flex_wrap().font_family(CODE).text_size(SIZE_SMALL).children(
+        text::path_parts(&path).into_iter().map(|part| div().max_w_full().child(part.to_owned())),
+    )
 }
 
 pub struct Tip(SharedString);
@@ -178,14 +213,14 @@ pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> A
 /// Something that scrolls up and down.
 #[derive(Clone)]
 pub enum Scroll {
-    List(ListState),
+    List(LongList),
     Area(ScrollHandle),
 }
 
 impl Scroll {
     fn view(&self) -> Bounds<Pixels> {
         match self {
-            Self::List(list) => list.viewport_bounds(),
+            Self::List(list) => list.state.viewport_bounds(),
             Self::Area(area) => area.bounds(),
         }
     }
@@ -193,21 +228,15 @@ impl Scroll {
     /// How far down it is, and how far it can go.
     fn position(&self) -> (Pixels, Pixels) {
         match self {
-            Self::List(list) => (-list.scroll_px_offset_for_scrollbar().y, list.max_offset_for_scrollbar().y),
+            Self::List(list) => list.position(),
             Self::Area(area) => (-area.offset().y, area.max_offset().y),
         }
     }
 
     fn set(&self, down: Pixels) {
         match self {
-            Self::List(list) => list.set_offset_from_scrollbar(point(px(0.), -down)),
+            Self::List(list) => list.scroll_to(down),
             Self::Area(area) => area.set_offset(point(area.offset().x, -down)),
-        }
-    }
-
-    fn drag(&self, on: bool) {
-        if let Self::List(list) = self {
-            if on { list.scrollbar_drag_started() } else { list.scrollbar_drag_ended() }
         }
     }
 }
@@ -217,7 +246,9 @@ impl Scroll {
 pub fn scrollbar(scroll: Scroll, grabbed: Rc<Cell<Option<Pixels>>>, theme: &Theme) -> AnyElement {
     let color = theme.edge;
     canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::BlockMouseExceptScroll),
+        |bounds, window, _| {
+            window.insert_hitbox(bounds, gpui::HitboxBehavior::BlockMouseExceptScroll)
+        },
         move |bounds, hitbox, window, _| {
             let (at, most) = scroll.position();
             if most <= px(1.) {
@@ -230,7 +261,9 @@ pub fn scrollbar(scroll: Scroll, grabbed: Rc<Cell<Option<Pixels>>>, theme: &Them
             let top = bounds.top() + free * (at / most).clamp(0., 1.);
             let thumb = Bounds::new(point(bounds.right() - px(8.), top), size(px(6.), height));
             let hot = grabbed.get().is_some() || hitbox.is_hovered(window);
-            window.paint_quad(fill(thumb, color.opacity(if hot { 0.9 } else { 0.5 })).corner_radii(px(3.)));
+            window.paint_quad(
+                fill(thumb, color.opacity(if hot { 0.9 } else { 0.5 })).corner_radii(px(3.)),
+            );
 
             window.on_mouse_event({
                 let (scroll, grabbed) = (scroll.clone(), grabbed.clone());
@@ -247,7 +280,6 @@ pub fn scrollbar(scroll: Scroll, grabbed: Rc<Cell<Option<Pixels>>>, theme: &Them
                     } else {
                         grabbed.set(Some(hold));
                     }
-                    scroll.drag(true);
                     window.refresh();
                     cx.stop_propagation();
                 }
@@ -264,7 +296,6 @@ pub fn scrollbar(scroll: Scroll, grabbed: Rc<Cell<Option<Pixels>>>, theme: &Them
             });
             window.on_mouse_event(move |_: &gpui::MouseUpEvent, _, window, _| {
                 if grabbed.take().is_some() {
-                    scroll.drag(false);
                     window.refresh();
                 }
             });
@@ -280,7 +311,11 @@ pub fn scrollbar(scroll: Scroll, grabbed: Rc<Cell<Option<Pixels>>>, theme: &Them
 
 /// Laid over a control inside a scrolling part: when the control gets the
 /// keyboard focus outside the visible part, scrolls it into view, once.
-pub fn reveal(focus: &FocusHandle, scroll: Scroll, last: Rc<RefCell<Option<FocusHandle>>>) -> AnyElement {
+pub fn reveal(
+    focus: &FocusHandle,
+    scroll: Scroll,
+    last: Rc<RefCell<Option<FocusHandle>>>,
+) -> AnyElement {
     let focus = focus.clone();
     canvas(
         move |bounds, window, _| {
@@ -292,7 +327,8 @@ pub fn reveal(focus: &FocusHandle, scroll: Scroll, last: Rc<RefCell<Option<Focus
             }
             let view = scroll.view();
             let margin = px(12.);
-            let (above, below) = (view.top() + margin - bounds.top(), bounds.bottom() + margin - view.bottom());
+            let (above, below) =
+                (view.top() + margin - bounds.top(), bounds.bottom() + margin - view.bottom());
             let (at, most) = scroll.position();
             if above > px(0.) {
                 scroll.set((at - above).max(px(0.)));
