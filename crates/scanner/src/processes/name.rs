@@ -102,6 +102,7 @@ pub fn has_subcommands(program: &str) -> bool {
             | "cargo"
             | "go"
             | "dotnet"
+            | "aspire"
             | "docker"
             | "docker-compose"
             | "podman"

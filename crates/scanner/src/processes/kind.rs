@@ -61,7 +61,12 @@ pub fn agent_name(agent: Agent) -> &'static str {
 pub fn classify(process: &RawProcess) -> Kind {
     let words = name::words(process);
     let slashed = |text: &str| text.replace('\\', "/").to_ascii_lowercase();
-    let exe = process.exe.as_ref().map(|exe| slashed(&exe.to_string_lossy())).unwrap_or_default();
+    let mut exe =
+        process.exe.as_ref().map(|exe| slashed(&exe.to_string_lossy())).unwrap_or_default();
+    // macOS gives the path as it was typed, such as `target/debug/api`.
+    if !exe.is_empty() && !exe.starts_with('/') {
+        exe.insert(0, '/');
+    }
     let first = words.first().copied().unwrap_or_default();
     let title = name::program(first).to_ascii_lowercase();
     // The file is harder to fake than the title, but one file can go by many
@@ -73,6 +78,14 @@ pub fn classify(process: &RawProcess) -> Kind {
     let script = name::script(&words).map(slashed).unwrap_or_default();
     let process_name = process.name.to_ascii_lowercase();
 
+    // What a project builds may have any name, also that of an agent or editor.
+    let built_here =
+        ["/target/debug/", "/target/release/", "/bin/debug/", "/bin/release/", "/go-build"]
+            .iter()
+            .any(|part| exe.contains(part));
+    if built_here {
+        return Kind::Other;
+    }
     if let Some(kind) = agent(&words, &exe, &program, &title, &script) {
         return kind;
     }
@@ -81,14 +94,6 @@ pub fn classify(process: &RawProcess) -> Kind {
     }
     if process.name.starts_with("Relay(") {
         return Kind::Terminal("WSL".to_owned());
-    }
-    // What a project builds may have any name, also that of an editor.
-    let built_here =
-        ["/target/debug/", "/target/release/", "/bin/debug/", "/bin/release/", "/go-build"]
-            .iter()
-            .any(|part| exe.contains(part));
-    if built_here {
-        return Kind::Other;
     }
     if let Some(kind) = known_program(process, &words, &exe, &program, &title, &process_name) {
         return kind;
@@ -152,7 +157,8 @@ fn agent(words: &[&str], exe: &str, program: &str, title: &str, script: &str) ->
             "/cursor.app/contents/",
             "/.cursor-server/",
             "/cursor-agent/versions/",
-            "/programs/cursor/",
+            "/appdata/local/programs/cursor/",
+            "/program files/cursor/",
         ]
         .iter()
         .any(|part| path.contains(part))
@@ -334,6 +340,10 @@ fn known_program(
         if let Some(name) = lookup(EDITORS, program).or_else(|| lookup(EDITORS, title)) {
             return Some(Kind::Editor(name));
         }
+    }
+    // Its program is called "stable".
+    if exe.contains("/warp.app/") {
+        return Some(Kind::Terminal("Warp".to_owned()));
     }
     // iTerm keeps its sessions in a server named after its version.
     if program.starts_with("itermserver") {
