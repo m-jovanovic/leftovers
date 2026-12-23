@@ -31,7 +31,6 @@
     "targets": ["deb", "rpm", "appimage", "nsis", "app", "dmg"],
     "category": "DeveloperTool",
     "shortDescription": "Shows what coding agents leave behind",
-    "licenseFile": "../../LICENSE",
     "externalBin": ["binaries/leftovers"],
     "icon": [
       "icons/32x32.png",
