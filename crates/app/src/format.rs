@@ -93,8 +93,8 @@ pub fn bytes(bytes: u64) -> String {
 /// "3 days", "1 week", "6 hours".
 pub fn hours(hours: u32) -> String {
     let (count, one, many) = match hours {
-        168.. if hours % 168 == 0 => (hours / 168, "week", "weeks"),
-        24.. if hours % 24 == 0 => (hours / 24, "day", "days"),
+        168.. if hours.is_multiple_of(168) => (hours / 168, "week", "weeks"),
+        24.. if hours.is_multiple_of(24) => (hours / 24, "day", "days"),
         _ => (hours, "hour", "hours"),
     };
     plural(count as usize, one, many)
