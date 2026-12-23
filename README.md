@@ -2,7 +2,10 @@
 
 Coding agents such as Claude Code, Codex and Cursor create git worktrees and start dev servers, and often leave them behind. Leftovers shows what is still there, grouped by project, and says for each item whether it looks in use, probably done or unknown, and why.
 
-<!-- screenshot -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/window-dark.png">
+  <img src="docs/window-light.png" width="880" alt="The Leftovers window. The heading says 7 leftovers are probably done. Below it, worktrees and dev servers are grouped by project, each with a label that says probably done, unknown or in use, and the reason next to it.">
+</picture>
 
 It is a tray app with one window, plus a command-line tool that prints the same report. It runs on Windows, macOS and Linux.
 
