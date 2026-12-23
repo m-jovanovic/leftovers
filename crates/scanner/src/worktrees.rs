@@ -129,6 +129,8 @@ struct Facts {
     changed: Option<u32>,
     untracked: Option<u32>,
     unpushed: Option<u32>,
+    /// Commits that only the history of this worktree still leads to.
+    left: Option<u32>,
     no_commits: bool,
     no_remote: bool,
     locked: bool,
@@ -183,6 +185,9 @@ fn look_at(entry: &Entry, common_dir: &Path, has_remote_branches: bool) -> Facts
     facts.no_remote |= !git.has_remote();
     if !facts.no_remote && !facts.no_commits {
         facts.unpushed = facts.note("which commits are pushed", git.unpushed_commits());
+        if facts.unpushed == Some(0) {
+            facts.left = facts.note("which commits it had before", git.left_commits());
+        }
     }
 
     let changes = facts.note("its changes", git.changes());
@@ -360,6 +365,12 @@ fn decide(facts: &Facts, ctx: &Context) -> (Status, String) {
     if let Some(commits @ 1..) = facts.unpushed {
         return unknown(with_idle(format!("{} not pushed", count(commits.into(), "commit"))));
     }
+    if let Some(commits @ 1..) = facts.left {
+        return unknown(with_idle(format!(
+            "{} left on no branch",
+            count(commits.into(), "commit")
+        )));
+    }
     if facts.locked {
         return unknown(match &facts.lock_reason {
             Some(why) => {
@@ -398,7 +409,7 @@ fn decide(facts: &Facts, ctx: &Context) -> (Status, String) {
         return unknown(format!("Clean and pushed, but idle only {days}"));
     }
     // Proof, not absence of bad news.
-    if (facts.changed, facts.untracked, facts.unpushed) != (Some(0), Some(0), Some(0)) {
+    if [facts.changed, facts.untracked, facts.unpushed, facts.left] != [Some(0); 4] {
         return unknown("Could not be checked completely".into());
     }
     (Status::ProbablyDone, format!("Clean and pushed, idle {days}"))
@@ -484,6 +495,7 @@ mod tests {
             changed: Some(0),
             untracked: Some(0),
             unpushed: Some(0),
+            left: Some(0),
             ..Facts::default()
         }
     }
@@ -542,6 +554,8 @@ mod tests {
             "No remote to compare with, idle 5 days",
         );
         is_unknown(Facts { unpushed: None, ..old() }, "Could not be checked completely");
+        is_unknown(Facts { left: Some(1), ..old() }, "1 commit left on no branch, idle 5 days");
+        is_unknown(Facts { left: None, ..old() }, "Could not be checked completely");
         is_unknown(Facts { problem: Some("Could not x".into()), ..old() }, "Could not x");
         is_unknown(Facts { locked: true, ..old() }, "Locked");
         is_unknown(

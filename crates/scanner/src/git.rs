@@ -5,6 +5,7 @@
 //! running those, from writing and from using the network.
 
 use std::{
+    collections::BTreeSet,
     ffi::OsStr,
     io::Read,
     path::{Path, PathBuf},
@@ -193,7 +194,34 @@ impl Git {
 
     /// Commits reachable from HEAD that are on no remote branch.
     pub fn unpushed_commits(&self) -> Result<u32, String> {
-        let output = self.run(&["rev-list", "--count", "HEAD", "--not", "--remotes", "--"])?;
+        self.count_commits(&["HEAD", "--not", "--remotes"])
+    }
+
+    /// Commits that were checked out here without a branch before moving on to
+    /// something else, and that no branch or tag has. Only the history of this
+    /// worktree still leads to them.
+    pub fn left_commits(&self) -> Result<u32, String> {
+        // Checking signatures would run a program that the repository can name.
+        let show = ["log", "--walk-reflogs", "--no-show-signature", "--format=%gs", "HEAD", "--"];
+        let history = self.run(&show)?.stdout;
+        let history = String::from_utf8_lossy(&history);
+        let left: BTreeSet<&str> = history
+            .lines()
+            .filter_map(|line| line.strip_prefix("checkout: moving from ")?.split(' ').next())
+            .filter(|from| from.len() >= 40 && from.bytes().all(|c| c.is_ascii_hexdigit()))
+            .collect();
+        let left: Vec<&str> = left.into_iter().collect();
+        let mut commits = 0;
+        // Windows limits the length of a command.
+        for some in left.chunks(400) {
+            let others = ["--not", "--branches", "--tags", "--remotes"];
+            commits += self.count_commits(&[&["--ignore-missing"], some, &others].concat())?;
+        }
+        Ok(commits)
+    }
+
+    fn count_commits(&self, which: &[&str]) -> Result<u32, String> {
+        let output = self.run(&[&["rev-list", "--count"], which, &["--"]].concat())?;
         String::from_utf8_lossy(&output.stdout)
             .trim()
             .parse()

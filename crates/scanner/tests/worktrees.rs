@@ -469,6 +469,22 @@ fn a_submodule_taken_out_of_the_index_is_a_change() {
 }
 
 #[test]
+fn commits_left_behind_without_a_branch_are_unknown() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("switched");
+    commit(&path, "x\n");
+    commit(&path, "y\n");
+    let left = git(&path, &["rev-parse", "HEAD"]);
+    git(&path, &["checkout", "-q", "origin/main"]);
+    age(&path, 9);
+    // Only this worktree's own history still leads to them.
+    assert_is(&sandbox.only(), Status::Unknown, "2 commits left on no branch, idle 9 days");
+
+    git(&sandbox.app, &["branch", "kept", &left]);
+    assert_is(&sandbox.only(), Status::ProbablyDone, "Clean and pushed, idle 9 days");
+}
+
+#[test]
 fn no_commits_is_unknown() {
     let sandbox = Sandbox::new();
     let path = sandbox.worktree("unborn");
