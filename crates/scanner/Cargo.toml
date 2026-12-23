@@ -1,6 +1,6 @@
 [package]
 name = "leftovers"
-description = "Shows the git worktrees, dev servers and open ports that coding agents leave behind."
+description = "Shows the git worktrees, dev servers, open ports and Docker containers that coding agents leave behind."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
