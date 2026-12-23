@@ -8,6 +8,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, channel},
     },
     thread,
@@ -30,6 +31,7 @@ pub struct Scanner {
     last: Mutex<Option<Finished>>,
     /// The running scan, so that quitting can stop it.
     child: Mutex<Option<Child>>,
+    quitting: AtomicBool,
 }
 
 struct Finished {
@@ -47,7 +49,13 @@ impl Scanner {
     }
 
     pub fn new(program: PathBuf, time_limit: Duration) -> Self {
-        Self { program, time_limit, last: Mutex::new(None), child: Mutex::new(None) }
+        Self {
+            program,
+            time_limit,
+            last: Mutex::new(None),
+            child: Mutex::new(None),
+            quitting: AtomicBool::new(false),
+        }
     }
 
     /// Blocks until the scan is done. A request that arrives during a scan with
@@ -70,21 +78,30 @@ impl Scanner {
         result
     }
 
-    /// Stops the running scan, if any. Only for when the app quits.
+    /// Stops the running scan, if any, and starts no more. Only for when the
+    /// app quits.
     pub fn stop(&self) {
-        if let Some(child) = &mut *lock(&self.child) {
-            let _ = child.kill();
+        let mut slot = lock(&self.child);
+        self.quitting.store(true, Ordering::Relaxed);
+        if let Some(child) = &mut *slot {
+            kill_tree(child);
         }
     }
 
     fn run(&self, settings: &Settings) -> Result<Value, String> {
         let deadline = Instant::now() + self.time_limit;
+        // Held while the scanner starts, so that `stop` cannot miss it.
+        let mut slot = lock(&self.child);
+        if self.quitting.load(Ordering::Relaxed) {
+            return Err("The scan was stopped.".into());
+        }
         let mut child = self.command(settings).spawn().map_err(|error| {
             format!("Could not start the scanner at {}: {error}.", self.program.display())
         })?;
         let stdout = read_in_background(child.stdout.take());
         let stderr = read_in_background(child.stderr.take());
-        *lock(&self.child) = Some(child);
+        *slot = Some(child);
+        drop(slot);
 
         let status = loop {
             // Released between looks, so that `stop` gets its turn.
@@ -97,7 +114,7 @@ impl Scanner {
                 }
                 Ok(None) if Instant::now() < deadline => {}
                 outcome => {
-                    let _ = child.kill();
+                    kill_tree(child);
                     let _ = child.wait();
                     *slot = None;
                     return Err(match outcome {
@@ -142,12 +159,14 @@ impl Scanner {
         if let Some(path) = search_path() {
             command.env("PATH", path);
         }
-        #[cfg(windows)]
+        #[cfg(unix)]
         {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
+            use std::os::unix::process::CommandExt;
+            // A group of its own, for `kill_tree`.
+            command.process_group(0);
         }
+        #[cfg(windows)]
+        hide_console(&mut command);
         command
     }
 
@@ -157,6 +176,32 @@ impl Scanner {
             self.time_limit.as_secs()
         )
     }
+}
+
+/// Also ends the git commands that the scanner started, which would otherwise
+/// stay behind. The scanner must not have been waited for yet: that keeps its
+/// process id from being given to another program.
+fn kill_tree(child: &mut Child) {
+    #[cfg(unix)]
+    // SAFETY: only sends a signal. `command` made the child lead its own group.
+    unsafe {
+        libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
+    }
+    #[cfg(windows)]
+    {
+        let mut taskkill = Command::new("taskkill");
+        taskkill.args(["/F", "/T", "/PID", &child.id().to_string()]);
+        hide_console(&mut taskkill);
+        let _ = taskkill.stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
+    let _ = child.kill();
+}
+
+#[cfg(windows)]
+fn hide_console(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
 }
 
 fn parse(output: &[u8]) -> Result<Value, String> {
@@ -317,6 +362,31 @@ mod tests {
         }
         scanner.stop();
         assert!(request.join().unwrap().is_err());
+    }
+
+    #[test]
+    fn stopping_also_ends_what_the_scanner_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("alive");
+        let size = || std::fs::metadata(&file).map_or(0, |file| file.len());
+
+        let scanner = Arc::new(scanner(30));
+        let request = {
+            let scanner = Arc::clone(&scanner);
+            let settings = doing(&["family", file.to_str().unwrap()]);
+            thread::spawn(move || scanner.scan(&settings))
+        };
+        while size() == 0 {
+            assert!(!request.is_finished(), "{:?}", request.join());
+            thread::sleep(POLL);
+        }
+        scanner.stop();
+        thread::sleep(Duration::from_millis(300));
+        let after = size();
+        thread::sleep(Duration::from_millis(500));
+        assert_eq!(size(), after, "a program the scanner started is still running");
+        assert!(request.join().unwrap().is_err());
+        assert!(scanner.scan(&doing(&["echo"])).is_err(), "no scan starts after quitting");
     }
 
     #[test]

@@ -31,6 +31,10 @@ tauri-plugin-single-instance = "2.5"
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5.9"
 
+# Stops a scan together with the git commands it started.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
