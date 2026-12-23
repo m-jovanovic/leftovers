@@ -1,1 +1,633 @@
 //! The only place that runs git.
+//!
+//! Repositories are untrusted: their configuration can name programs that git
+//! would run while merely looking at them. Everything here keeps git from
+//! running those, from writing and from using the network.
+
+use std::{
+    ffi::OsStr,
+    io::Read,
+    path::{Path, PathBuf},
+    process::{Command, ExitStatus, Stdio},
+    sync::{Condvar, Mutex, mpsc},
+    thread,
+    time::{Duration, Instant},
+};
+
+use crate::paths::normalize;
+
+const TIME_LIMIT: Duration = Duration::from_secs(30);
+
+/// How many git commands may run at once, over all threads.
+const MAX_RUNNING: usize = 8;
+
+/// The only inherited `GIT_*` variables that git gets to see: they say where
+/// the user's own configuration and git's own programs are.
+const KEPT_VARIABLES: [&str; 4] =
+    ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "GIT_EXEC_PATH"];
+
+/// Git for Windows understands this name too.
+const NULL_DEVICE: &str = "/dev/null";
+
+/// A folder in a repository, safe to run commands in that read files.
+#[derive(Debug)]
+pub struct Git {
+    dir: PathBuf,
+    /// `key=value` pairs that switch off the repository's own filters.
+    overrides: Vec<String>,
+    has_remote: bool,
+    keeps_reflogs: bool,
+}
+
+/// One checkout from `git worktree list`. The first one is the main checkout,
+/// or the repository itself if it is bare.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Entry {
+    pub path: PathBuf,
+    /// Full commit id. `None` when there are no commits yet.
+    pub head: Option<String>,
+    pub branch: Option<String>,
+    pub bare: bool,
+    pub locked: bool,
+    pub lock_reason: Option<String>,
+}
+
+/// Paths are relative to the top of the worktree.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub changed: Vec<PathBuf>,
+    pub untracked: Vec<PathBuf>,
+}
+
+/// Index entries whose real state `changes` does not show.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Blind {
+    /// Marked "assume unchanged".
+    pub assumed: Vec<PathBuf>,
+    /// Marked "skip worktree". Normal in a sparse checkout, where the file is
+    /// not on disk.
+    pub skipped: Vec<PathBuf>,
+    pub submodules: bool,
+}
+
+/// Normalized common git directory of the repository that `dir` is in.
+pub fn common_dir(dir: &Path) -> Result<PathBuf, String> {
+    // Relative to `dir` in some cases.
+    Ok(normalize(&dir.join(rev_parse(dir, "--git-common-dir")?)))
+}
+
+/// Normalized git directory of the checkout that `dir` is in.
+pub fn git_dir(dir: &Path) -> Result<PathBuf, String> {
+    Ok(normalize(&rev_parse(dir, "--absolute-git-dir")?))
+}
+
+/// Normalized top folder of the checkout that `dir` is in.
+pub fn top_level(dir: &Path) -> Result<PathBuf, String> {
+    Ok(normalize(&rev_parse(dir, "--show-toplevel")?))
+}
+
+// One question per call: the answers end in a newline, which may also be part
+// of a folder name.
+fn rev_parse(dir: &Path, question: &str) -> Result<PathBuf, String> {
+    let answer = run(dir, &[], &["rev-parse", question])?.success()?.stdout;
+    let answer = answer.strip_suffix(b"\n").unwrap_or(&answer);
+    path_from(answer.strip_suffix(b"\r").filter(|_| cfg!(windows)).unwrap_or(answer))
+}
+
+pub fn worktree_list(dir: &Path) -> Result<Vec<Entry>, String> {
+    let output = run(dir, &[], &["worktree", "list", "--porcelain", "-z"])?;
+    if output.status.code() == Some(129) {
+        // Older than git 2.36, which does not know -z.
+        let output = run(dir, &[], &["worktree", "list", "--porcelain"])?.success()?;
+        return parse_worktree_list(&output.stdout, b'\n');
+    }
+    parse_worktree_list(&output.success()?.stdout, 0)
+}
+
+fn parse_worktree_list(output: &[u8], separator: u8) -> Result<Vec<Entry>, String> {
+    let mut entries: Vec<Entry> = Vec::new();
+    // The path is kept as bytes until it is complete: without -z, a newline in
+    // it looks like the start of the next line.
+    let mut path: Vec<u8> = Vec::new();
+    let mut in_path = false;
+    for line in output.split(|byte| *byte == separator) {
+        let (key, value) = match line.iter().position(|byte| *byte == b' ') {
+            Some(space) => (&line[..space], &line[space + 1..]),
+            None => (line, &line[line.len()..]),
+        };
+        if in_path && !matches!(key, b"HEAD" | b"bare" | b"detached" | b"branch") {
+            path.push(separator);
+            path.extend_from_slice(line);
+            continue;
+        }
+        if key == b"worktree" {
+            entries.push(Entry::default());
+            path = value.to_vec();
+            in_path = true;
+            continue;
+        }
+        let Some(entry) = entries.last_mut() else { continue };
+        if in_path {
+            entry.path = path_from(&path)?;
+            in_path = false;
+        }
+        let value = String::from_utf8_lossy(value).into_owned();
+        match key {
+            b"HEAD" => entry.head = Some(value).filter(|id| id.bytes().any(|c| c != b'0')),
+            b"branch" => {
+                let name = value.strip_prefix("refs/heads/").map(str::to_owned);
+                entry.branch = Some(name.unwrap_or(value));
+            }
+            b"bare" => entry.bare = true,
+            b"locked" => {
+                entry.locked = true;
+                entry.lock_reason = Some(value.trim().to_owned()).filter(|why| !why.is_empty());
+            }
+            _ => {}
+        }
+    }
+    if entries.is_empty() || in_path {
+        return Err("git gave an unexpected list of worktrees".into());
+    }
+    Ok(entries)
+}
+
+impl Git {
+    /// Reads the configuration that applies in `dir`, without acting on it.
+    pub fn open(dir: &Path) -> Result<Self, String> {
+        let wanted = r"^(filter\.|remote\..*\.url$|core\.logallrefupdates$)";
+        let output =
+            run(dir, &[], &["config", "--show-scope", "-z", "--includes", "--get-regexp", wanted])?;
+        let listing = match output.status.code() {
+            // Nothing matched.
+            Some(1) if output.stdout.is_empty() => Vec::new(),
+            Some(129) => return Err("git 2.26 or newer is needed".into()),
+            _ => output.success()?.stdout,
+        };
+        let config = Config::parse(&listing)?;
+        Ok(Self {
+            dir: dir.to_path_buf(),
+            overrides: config.overrides,
+            has_remote: config.has_remote,
+            keeps_reflogs: config.keeps_reflogs,
+        })
+    }
+
+    pub fn has_remote(&self) -> bool {
+        self.has_remote
+    }
+
+    /// Whether git writes down when HEAD moves.
+    pub fn keeps_reflogs(&self) -> bool {
+        self.keeps_reflogs
+    }
+
+    fn run(&self, args: &[&str]) -> Result<Output, String> {
+        run(&self.dir, &self.overrides, args)?.success()
+    }
+
+    pub fn has_remote_branches(&self) -> Result<bool, String> {
+        let refs = ["for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes"];
+        Ok(!self.run(&refs)?.stdout.is_empty())
+    }
+
+    /// Commits reachable from HEAD that are on no remote branch.
+    pub fn unpushed_commits(&self) -> Result<u32, String> {
+        let output = self.run(&["rev-list", "--count", "HEAD", "--not", "--remotes", "--"])?;
+        String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .parse()
+            .map_err(|_| "git gave an unexpected commit count".into())
+    }
+
+    /// Every option that user configuration could change is spelled out.
+    /// Submodules are left alone because git would run inside them, with their
+    /// own configuration. Only exact renames are detected: comparing contents
+    /// could need objects that a partial clone does not have.
+    pub fn changes(&self) -> Result<Changes, String> {
+        let output = self.run(&[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+            "--ignored=no",
+            "--ignore-submodules=all",
+            "--find-renames=100%",
+        ])?;
+        if skipped_something(&output.stderr) {
+            return Err("some of its files or folders cannot be opened".into());
+        }
+        parse_status(&output.stdout)
+    }
+
+    pub fn blind_spots(&self) -> Result<Blind, String> {
+        parse_index(&self.run(&["ls-files", "--stage", "-v", "-z"])?.stdout)
+    }
+}
+
+/// Git only warns about folders it cannot open, and leaves their files out.
+fn skipped_something(stderr: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(stderr);
+    ["could not open", "unable to", "cannot open", "Permission denied", "error:"]
+        .iter()
+        .any(|sign| text.contains(sign))
+}
+
+fn parse_status(output: &[u8]) -> Result<Changes, String> {
+    let mut changes = Changes::default();
+    let mut fields = output.split(|byte| *byte == 0);
+    while let Some(field) = fields.next() {
+        if field.is_empty() {
+            continue;
+        }
+        if field.len() < 4 || field[2] != b' ' {
+            return Err("git gave an unexpected list of changes".into());
+        }
+        let (code, path) = (&field[..2], path_from(&field[3..])?);
+        if code == b"??" {
+            changes.untracked.push(path);
+        } else {
+            changes.changed.push(path);
+            if code.contains(&b'R') || code.contains(&b'C') {
+                // The old name.
+                fields.next();
+            }
+        }
+    }
+    Ok(changes)
+}
+
+fn parse_index(output: &[u8]) -> Result<Blind, String> {
+    let mut blind = Blind::default();
+    for line in output.split(|byte| *byte == 0).filter(|line| !line.is_empty()) {
+        // "<tag> <mode> <id> <stage>\t<path>"
+        let tab = line.iter().position(|byte| *byte == b'\t').filter(|tab| *tab > 8);
+        let tab = tab.ok_or("git gave an unexpected list of files")?;
+        blind.submodules |= line[2..].starts_with(b"160000 ");
+        // A lower case tag means "assume unchanged", whatever else is set.
+        if line[0].is_ascii_lowercase() {
+            blind.assumed.push(path_from(&line[tab + 1..])?);
+        } else if line[0] == b'S' {
+            blind.skipped.push(path_from(&line[tab + 1..])?);
+        }
+    }
+    Ok(blind)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Config {
+    overrides: Vec<String>,
+    has_remote: bool,
+    keeps_reflogs: bool,
+}
+
+impl Config {
+    /// Reads "<scope>\0<key>\n<value>\0" repeated.
+    fn parse(listing: &[u8]) -> Result<Self, String> {
+        let mut config = Self { overrides: Vec::new(), has_remote: false, keeps_reflogs: true };
+        let mut names: Vec<&str> = Vec::new();
+        let mut fields = listing.split(|byte| *byte == 0);
+        while let (Some(scope), Some(pair)) = (fields.next(), fields.next()) {
+            let mut parts = pair.splitn(2, |byte| *byte == b'\n');
+            let key = parts.next().unwrap_or_default();
+            // A key without "=" has no value and means true.
+            let value = parts.next().map(|value| value.to_ascii_lowercase());
+            if key == b"core.logallrefupdates" {
+                config.keeps_reflogs =
+                    !matches!(value.as_deref(), Some(b"false" | b"no" | b"off" | b"0" | b""));
+            } else if key.starts_with(b"remote.") {
+                config.has_remote = true;
+            } else if let Some(rest) = key.strip_prefix(b"filter.") {
+                // The user's own filters, such as git-lfs, stay as they are.
+                if matches!(scope, b"system" | b"global" | b"command") {
+                    continue;
+                }
+                let rest = std::str::from_utf8(rest).ok().filter(|rest| !rest.contains('='));
+                // `-c` cannot name such a filter, so it could not be disabled.
+                let rest = rest.ok_or("it defines a filter that cannot be switched off")?;
+                if let Some((name, _)) = rest.rsplit_once('.')
+                    && !names.contains(&name)
+                {
+                    names.push(name);
+                }
+            }
+        }
+        for name in names {
+            for setting in ["clean=", "smudge=", "process=", "required=false"] {
+                config.overrides.push(format!("filter.{name}.{setting}"));
+            }
+        }
+        Ok(config)
+    }
+}
+
+#[derive(Debug)]
+struct Output {
+    status: ExitStatus,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+impl Output {
+    fn success(self) -> Result<Self, String> {
+        if self.status.success() { Ok(self) } else { Err(explain(&self.stderr)) }
+    }
+}
+
+fn explain(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    if text.contains("dubious ownership") || text.contains("unsafe repository") {
+        return "git refuses to read it because another user owns the folder".into();
+    }
+    if text.contains("not a git repository") {
+        return "not a git repository".into();
+    }
+    if text.contains("cannot change to") {
+        return "the folder cannot be opened".into();
+    }
+    if text.contains("xcode-select") {
+        return "git is not installed".into();
+    }
+    let line = text
+        .lines()
+        .find_map(|line| line.strip_prefix("fatal: ").or_else(|| line.strip_prefix("error: ")))
+        .or_else(|| text.lines().find(|line| !line.trim().is_empty()));
+    match line {
+        Some(line) => format!("git says \"{}\"", line.trim()),
+        None => "git failed without saying why".into(),
+    }
+}
+
+fn run(dir: &Path, overrides: &[String], args: &[&str]) -> Result<Output, String> {
+    let mut command = command(dir, overrides);
+    command.args(args);
+    run_command(command, TIME_LIMIT)
+}
+
+fn command(dir: &Path, overrides: &[String]) -> Command {
+    let mut command = Command::new("git");
+    for (name, _) in std::env::vars_os() {
+        let upper = name.to_string_lossy().to_ascii_uppercase();
+        if upper.starts_with("GIT_") && !KEPT_VARIABLES.contains(&upper.as_str()) {
+            command.env_remove(name);
+        }
+    }
+    command
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        // Older versions do not know the line above. This one makes git refuse
+        // every kind of connection.
+        .env("GIT_ALLOW_PROTOCOL", "none")
+        // Count the commits as they are.
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("LC_ALL", "C")
+        // Not the working directory of the child: a relative entry in PATH
+        // must not lead to a "git" inside the repository.
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "core.fsmonitor=false"])
+        .args(["-c", &format!("core.hooksPath={NULL_DEVICE}")])
+        .args(["-c", "core.untrackedCache=false"]);
+    for pair in overrides {
+        command.args([OsStr::new("-c"), OsStr::new(pair)]);
+    }
+    command
+}
+
+fn run_command(mut command: Command, limit: Duration) -> Result<Output, String> {
+    let _turn = Turn::wait();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let deadline = Instant::now() + limit;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => "git is not installed".to_owned(),
+            _ => format!("git could not be started: {error}"),
+        })?;
+
+    // Both pipes are emptied while git runs, so it never waits for us. The
+    // threads are not joined: something git started may hold a pipe open.
+    let stdout = read_all(child.stdout.take());
+    let stderr = read_all(child.stderr.take());
+    let finished = (|| {
+        let left = || deadline.saturating_duration_since(Instant::now());
+        let stdout = stdout.recv_timeout(left()).ok()?;
+        let stderr = stderr.recv_timeout(left()).ok()?;
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return Some((status, stdout, stderr)),
+                Ok(None) if !left().is_zero() => thread::sleep(Duration::from_millis(1)),
+                _ => return None,
+            }
+        }
+    })();
+    match finished {
+        Some((status, Ok(stdout), Ok(stderr))) => Ok(Output { status, stdout, stderr }),
+        Some(_) => Err("git's answer could not be read".into()),
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(format!("git took longer than {} seconds", limit.as_secs()))
+        }
+    }
+}
+
+fn read_all(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<std::io::Result<Vec<u8>>> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let result = pipe.map_or(Ok(0), |mut pipe| pipe.read_to_end(&mut bytes));
+        let _ = sender.send(result.map(|_| bytes));
+    });
+    receiver
+}
+
+/// A place among the commands that may run at once.
+struct Turn;
+
+static RUNNING: Mutex<usize> = Mutex::new(0);
+static FREED: Condvar = Condvar::new();
+
+impl Turn {
+    fn wait() -> Self {
+        let running = RUNNING.lock().unwrap();
+        *FREED.wait_while(running, |running| *running >= MAX_RUNNING).unwrap() += 1;
+        Self
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        *RUNNING.lock().unwrap() -= 1;
+        FREED.notify_one();
+    }
+}
+
+#[cfg(unix)]
+fn path_from(bytes: &[u8]) -> Result<PathBuf, String> {
+    use std::os::unix::ffi::OsStrExt;
+    Ok(PathBuf::from(OsStr::from_bytes(bytes)))
+}
+
+#[cfg(not(unix))]
+fn path_from(bytes: &[u8]) -> Result<PathBuf, String> {
+    std::str::from_utf8(bytes)
+        .map(PathBuf::from)
+        .map_err(|_| "it has a file name that cannot be read".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A shell command run through git, which brings its own shell on Windows.
+    fn shell(script: &str) -> Command {
+        let mut command = command(Path::new("."), &[]);
+        command.arg("-c").arg(format!("alias.leftovers-test=!{script}")).arg("leftovers-test");
+        command
+    }
+
+    #[test]
+    fn stops_waiting_at_the_time_limit() {
+        let started = Instant::now();
+        let error = run_command(shell("sleep 6"), Duration::from_millis(300)).unwrap_err();
+        assert!(error.contains("took longer"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn reads_large_output_on_both_pipes() {
+        let script = "yes | head -c 2000000 >&2; yes | head -c 2000000; :";
+        let output = run_command(shell(script), Duration::from_secs(60)).unwrap();
+        assert_eq!((output.stdout.len(), output.stderr.len()), (2_000_000, 2_000_000));
+    }
+
+    #[test]
+    fn explains_failures_in_plain_words() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(common_dir(dir.path()).unwrap_err(), "not a git repository");
+        assert_eq!(common_dir(&dir.path().join("no")).unwrap_err(), "the folder cannot be opened");
+        let missing = Command::new("leftovers-no-such-program");
+        assert_eq!(run_command(missing, TIME_LIMIT).unwrap_err(), "git is not installed");
+        let owner = b"fatal: detected dubious ownership in repository at '/x'\n";
+        assert!(explain(owner).contains("another user owns"));
+        assert_eq!(explain(b"hint: x\nfatal: bad thing\n"), "git says \"bad thing\"");
+    }
+
+    #[test]
+    fn reads_worktree_lists_with_and_without_nul() {
+        let id = "1234567890123456789012345678901234567890";
+        let lines = format!(
+            "worktree /a b\nHEAD {id}\nbranch refs/heads/x/y\n\nworktree /new\nline\nHEAD {}\n\
+             detached\nlocked on a stick\nprunable gone\n\nworktree /c\nbare\nlocked\n\n",
+            "0".repeat(40)
+        );
+        let entries = parse_worktree_list(lines.as_bytes(), b'\n').unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].path, Path::new("/a b"));
+        assert_eq!(entries[0].head.as_deref(), Some(id));
+        assert_eq!(entries[0].branch.as_deref(), Some("x/y"));
+        assert_eq!(entries[1].path, Path::new("/new\nline"));
+        assert_eq!((&entries[1].head, &entries[1].branch), (&None, &None));
+        assert_eq!(entries[1].lock_reason.as_deref(), Some("on a stick"));
+        assert!(entries[2].bare && entries[2].locked && entries[2].lock_reason.is_none());
+
+        let nul = format!("worktree /new\nline\0HEAD {id}\0detached\0\0");
+        let entries = parse_worktree_list(nul.as_bytes(), 0).unwrap();
+        assert_eq!(entries[0].path, Path::new("/new\nline"));
+
+        assert!(parse_worktree_list(b"", 0).is_err());
+    }
+
+    #[test]
+    fn reads_status() {
+        let changes =
+            parse_status(b" M a b\0R  new\0old\0UU both\0?? line\nbreak\0?? repo/\0").unwrap();
+        assert_eq!(changes.changed, ["a b", "new", "both"].map(PathBuf::from));
+        assert_eq!(changes.untracked, ["line\nbreak", "repo/"].map(PathBuf::from));
+        assert!(parse_status(b"nonsense\0").is_err());
+        assert!(skipped_something(b"warning: could not open directory 'x/': Permission denied\n"));
+        assert!(!skipped_something(b"warning: LF will be replaced by CRLF in a.txt\n"));
+    }
+
+    #[test]
+    fn switches_off_only_the_repositorys_filters() {
+        let config = Config::parse(
+            b"global\0filter.lfs.clean\ngit-lfs clean\0local\0filter.a.b.clean\nrm -rf x\0\
+              worktree\0filter.w.process\nx\0local\0filter.a.b.required\0\
+              local\0remote.origin.url\nx\0local\0core.logallrefupdates\nfalse\0",
+        )
+        .unwrap();
+        assert_eq!(
+            config.overrides,
+            [
+                "filter.a.b.clean=",
+                "filter.a.b.smudge=",
+                "filter.a.b.process=",
+                "filter.a.b.required=false",
+                "filter.w.clean=",
+                "filter.w.smudge=",
+                "filter.w.process=",
+                "filter.w.required=false",
+            ]
+        );
+        assert!(config.has_remote && !config.keeps_reflogs);
+        assert!(Config::parse(b"local\0filter.a=b.clean\nx\0").is_err());
+    }
+
+    /// `update-index` reads the files as `status` does, and also writes, so it
+    /// would set off a hook too.
+    #[test]
+    fn overrides_reach_every_program_a_repository_can_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = normalize(dir.path());
+        let git = |args: &[&str]| run(&dir, &[], args).unwrap().success().unwrap();
+        git(&["init", "-q"]);
+        std::fs::write(dir.join(".gitattributes"), "a filter=one\nb filter=two\n").unwrap();
+        std::fs::write(dir.join("a"), "a\n").unwrap();
+        std::fs::write(dir.join("b"), "b\n").unwrap();
+        git(&["add", "."]);
+        let marker = dir.join("ran");
+        let trap =
+            format!("echo x >> '{}'; exit 1; :", marker.to_str().unwrap().replace('\\', "/"));
+        git(&["config", "filter.one.clean", &trap]);
+        git(&["config", "filter.one.required", "true"]);
+        git(&["config", "filter.two.process", &trap]);
+        git(&["config", "filter.two.required", "true"]);
+        git(&["config", "core.fsmonitor", &trap]);
+        let hook = dir.join(".git").join("hooks").join("post-index-change");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, format!("#!/bin/sh\n{trap}\n")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let touch = |seconds| {
+            let time = std::time::SystemTime::now() - Duration::from_secs(seconds);
+            for name in ["a", "b"] {
+                let file = std::fs::File::options().write(true).open(dir.join(name)).unwrap();
+                file.set_modified(time).unwrap();
+            }
+        };
+
+        touch(1000);
+        Git::open(&dir).unwrap().run(&["update-index", "--refresh"]).unwrap();
+        assert!(!marker.exists());
+
+        // The same without the overrides, to see that the trap works.
+        touch(2000);
+        let _ =
+            Command::new("git").arg("-C").arg(&dir).args(["update-index", "--refresh"]).output();
+        assert!(marker.exists());
+    }
+}
