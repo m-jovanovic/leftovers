@@ -222,6 +222,13 @@ fn living_starters() {
             Agent::Unknown,
         ),
         (
+            "a clock that was set back between the two",
+            snapshot_of(vec![init(), process(4, 1, &["tmux"]).cwd("/").age(DAY), node(9, 4)]),
+            "Started by tmux, still open",
+            "tmux",
+            Agent::Unknown,
+        ),
+        (
             "a program nobody has heard of",
             snapshot_of(vec![init(), process(4, 1, &["/opt/panes/panes"]).cwd("/"), node(9, 4)]),
             "Started by panes, still open",

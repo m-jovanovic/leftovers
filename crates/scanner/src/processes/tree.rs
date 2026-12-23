@@ -143,12 +143,16 @@ impl<'a> Tree<'a> {
             let exited = may_be_stale || pid == 1;
             return if exited { Parent::Exited } else { Parent::Unreadable };
         };
+        // Elsewhere the system updates the parent when it exits, and start
+        // times can be out of order after the clock was set back.
+        if !may_be_stale {
+            return Parent::Alive(parent);
+        }
         match (self.process(parent).started_at, process.started_at) {
             // The pid was given to a newer process.
             (Some(parent), Some(child)) if parent > child => Parent::Exited,
             (Some(_), Some(_)) => Parent::Alive(parent),
-            _ if may_be_stale => Parent::Unreadable,
-            _ => Parent::Alive(parent),
+            _ => Parent::Unreadable,
         }
     }
 
