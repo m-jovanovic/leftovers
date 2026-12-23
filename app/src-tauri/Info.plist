@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- A menu bar app: no Dock icon, not even for a moment at launch. -->
+  <key>LSUIElement</key>
+  <true/>
+  <!-- Shown when macOS asks whether the scan may look in these folders. -->
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Leftovers looks for git worktrees here. It never changes anything.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Leftovers looks for git worktrees here. It never changes anything.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Leftovers looks for git worktrees here. It never changes anything.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>Leftovers looks for git worktrees here. It never changes anything.</string>
+</dict>
+</plist>
