@@ -68,7 +68,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         move |event| match event {
             WindowEvent::CloseRequested { api, .. } if tray::can_reopen(&app) => {
                 api.prevent_close();
-                let _ = window.hide();
+                hide(&window);
             }
             WindowEvent::Focused(false) => {
                 *app.state::<WindowState>().lost_focus.lock().unwrap() = Some(Instant::now());
@@ -93,7 +93,7 @@ pub fn show(app: &AppHandle) {
     let Some(window) = app.get_webview_window(LABEL) else { return };
     let was_hidden = !window.is_visible().unwrap_or(false);
 
-    // Undoes "Hide Leftovers" (Cmd+H), which hides the app, not the window.
+    // Undoes `hide` and "Hide Leftovers" (Cmd+H), which hide the whole app.
     #[cfg(target_os = "macos")]
     let _ = app.show();
     let _ = window.unminimize();
@@ -114,10 +114,24 @@ pub fn toggle(app: &AppHandle) {
     }
     let Some(window) = app.get_webview_window(LABEL) else { return };
     if window.is_visible().unwrap_or(false) && is_in_front(app, &window) {
-        let _ = window.hide();
+        hide(&window);
     } else {
         show(app);
     }
+}
+
+fn hide(window: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        // Hiding a full-screen window leaves an empty black space behind.
+        if window.is_fullscreen().unwrap_or(false) {
+            let _ = window.set_fullscreen(false);
+            return;
+        }
+        // Gives the keyboard back to the app that was in front before.
+        let _ = window.app_handle().hide();
+    }
+    let _ = window.hide();
 }
 
 pub fn refresh(app: &AppHandle) {
