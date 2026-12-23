@@ -124,7 +124,7 @@
   }
 
   .in_use i {
-    background: var(--use);
+    background: var(--use-mark);
     box-shadow: none;
   }
 
