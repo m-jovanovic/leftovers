@@ -21,7 +21,7 @@
         aria-pressed={store.filter === value}
         onclick={() => (store.filter = store.filter === value ? "all" : value)}
       >
-        {#if value !== "all"}<i></i>{/if}{label}
+        {#if value !== "all"}<i></i>{/if}<span class="word" data-word={label}>{label}</span>
         <span class="count">{store.counts[value]}</span>
       </button>
     {/each}
@@ -88,6 +88,19 @@
   .filters button[aria-pressed="true"] {
     font-weight: 650;
     box-shadow: inset 0 -3px 0 var(--ink);
+  }
+
+  /* Room for the bold cut, so choosing a filter does not push the others along. */
+  .word {
+    display: grid;
+  }
+
+  .word::after {
+    content: attr(data-word);
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    font-weight: 650;
   }
 
   .count {
