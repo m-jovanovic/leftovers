@@ -201,8 +201,8 @@ impl Git {
     }
 
     /// Every option that user configuration could change is spelled out.
-    /// Submodules are left alone because git would run inside them, with their
-    /// own configuration. Only exact renames are detected: comparing contents
+    /// Only the recorded commits of submodules are compared: looking for changes
+    /// inside would run git there, with their own configuration. Only exact renames are detected: comparing contents
     /// could need objects that a partial clone does not have.
     pub fn changes(&self) -> Result<Changes, String> {
         let output = self.run(&[
@@ -211,7 +211,7 @@ impl Git {
             "-z",
             "--untracked-files=all",
             "--ignored=no",
-            "--ignore-submodules=all",
+            "--ignore-submodules=dirty",
             "--find-renames=100%",
         ])?;
         if skipped_something(&output.stderr) {

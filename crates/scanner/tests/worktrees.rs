@@ -456,6 +456,19 @@ fn submodules_are_unknown() {
 }
 
 #[test]
+fn a_submodule_taken_out_of_the_index_is_a_change() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("trimmed");
+    let link = format!("160000,{},library", git(&path, &["rev-parse", "HEAD"]));
+    git(&path, &["update-index", "--add", "--cacheinfo", &link]);
+    git(&path, &["commit", "-q", "-m", "Add library"]);
+    push(&path);
+    git(&path, &["rm", "-q", "--cached", "library"]);
+    age(&path, 9);
+    assert_is(&sandbox.only(), Status::Unknown, "1 uncommitted file, idle 9 days");
+}
+
+#[test]
 fn no_commits_is_unknown() {
     let sandbox = Sandbox::new();
     let path = sandbox.worktree("unborn");
