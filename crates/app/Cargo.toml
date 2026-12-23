@@ -14,6 +14,8 @@ gpui = "0.3"
 gpui_platform = { version = "0.3", features = ["x11", "wayland"] }
 jiff = "0.2"
 leftovers = { path = "../scanner" }
+# Moving through text by whole characters and words. GPUI uses it already.
+unicode-segmentation = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

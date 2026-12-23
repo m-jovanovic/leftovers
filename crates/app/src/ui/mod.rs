@@ -1,25 +1,300 @@
-//! Everything drawn in the window.
+//! Everything drawn in the window. `MainView` holds what only the window
+//! knows, such as the focus; everything else is in the store. Each part of
+//! the window draws itself in a file of its own.
 
-use gpui::{App, Context, Entity, IntoElement, Render, Window, div, prelude::*};
+mod assets;
+mod body;
+mod cleanup;
+mod controls;
+mod details;
+mod footer;
+mod header;
+mod input;
+mod keys;
+mod label;
+mod list;
+mod row;
+mod settings;
+mod text;
+mod theme;
+mod toolbar;
 
-use crate::store::Store;
+#[cfg(test)]
+mod tests;
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    time::Duration,
+};
+
+use gpui::{
+    App, ClipboardItem, Context, Entity, FocusHandle, ListAlignment, ListState, Pixels, Render, ScrollHandle,
+    SharedString, Task, Window, div, prelude::*, px,
+};
+
+pub use assets::Assets;
+use input::TextInput;
+use keys::{CloseWindow, Dismiss, Down, Find, FocusNext, FocusPrevious, OpenSettings, Scan};
+use list::Line;
+use theme::{LINE, SIZE_BODY, TEXT, Theme};
+
+use crate::{
+    items::{Counts, Filter, Group},
+    store::{Order, Store},
+    summary::{Summary, summarise},
+};
 
 /// Loads fonts and key bindings. Called once, before the first window.
-pub fn init(_cx: &mut App) {}
+pub fn init(cx: &mut App) {
+    if let Err(error) = cx.text_system().add_fonts(assets::fonts()) {
+        // The window still works in the system's own font.
+        eprintln!("The fonts could not be loaded: {error}");
+    }
+    keys::init(cx);
+}
 
 pub struct MainView {
     store: Entity<Store>,
+    /// Holds the focus when nothing in the window does, so keys keep working.
+    focus: FocusHandle,
+    search: Entity<TextInput>,
+
+    // What the store shows, worked out once for each change.
+    groups: Vec<Group>,
+    counts: Counts,
+    /// `None` when nothing was found or nothing was scanned.
+    summary: Option<Summary>,
+    lines: Vec<Line>,
+    list: ListState,
+    shown_for: (Filter, String),
+    /// The one row that Tab reaches; arrow keys move it.
+    chosen: Option<String>,
+
+    /// Focus of things that come and go, by a name of their own.
+    handles: HashMap<SharedString, FocusHandle>,
+    /// The control that was last scrolled into view.
+    revealed: Rc<RefCell<Option<FocusHandle>>>,
+    /// Where a scrollbar is held, by the name of what it scrolls.
+    grabs: HashMap<&'static str, Rc<Cell<Option<Pixels>>>>,
+
+    warnings_open: bool,
+    warnings_scroll: ScrollHandle,
+    settings_open: bool,
+    sheet: Sheet,
+    /// The copy button that was just pressed.
+    copied: Option<(SharedString, Task<()>)>,
+}
+
+/// The panel that lies over the window: the settings or the commands.
+struct Sheet {
+    focus: FocusHandle,
+    scroll: ScrollHandle,
+    /// What had the focus before.
+    back: Option<FocusHandle>,
+    stage: cleanup::Stage,
+    /// Plans the person does not want to run.
+    left_out: HashSet<usize>,
 }
 
 impl MainView {
-    pub fn new(store: Entity<Store>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
-        Self { store }
+    pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| TextInput::new("Search", "Search", cx));
+        cx.subscribe(&search, |this, search, _: &input::Changed, cx| {
+            let query = search.read(cx).text().to_owned();
+            this.store.update(cx, |store, cx| store.set_query(query, cx));
+        })
+        .detach();
+        cx.observe_in(&store, window, Self::store_changed).detach();
+        cx.observe_window_appearance(window, |_, _, cx| cx.notify()).detach();
+        cx.on_focus_lost(window, |this, window, cx| {
+            let to = if this.sheet_open(cx) { &this.sheet.focus } else { &this.focus };
+            window.focus(to, cx);
+        })
+        .detach();
+
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let mut this = Self {
+            focus,
+            search,
+            groups: Vec::new(),
+            counts: Counts::default(),
+            summary: None,
+            lines: Vec::new(),
+            list: ListState::new(0, ListAlignment::Top, px(400.)),
+            shown_for: Default::default(),
+            chosen: None,
+            handles: HashMap::new(),
+            revealed: Rc::default(),
+            grabs: HashMap::new(),
+            warnings_open: false,
+            warnings_scroll: ScrollHandle::new(),
+            settings_open: false,
+            sheet: Sheet {
+                focus: cx.focus_handle(),
+                scroll: ScrollHandle::new(),
+                back: None,
+                stage: cleanup::Stage::Closed,
+                left_out: HashSet::new(),
+            },
+            copied: None,
+            store: store.clone(),
+        };
+        this.store_changed(store, window, cx);
+        this
+    }
+
+    fn store_changed(&mut self, _: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        self.counts = store.counts();
+        self.groups = store.visible();
+        self.summary = store.groups.as_deref().filter(|groups| !groups.is_empty()).map(summarise);
+        let query = store.query.clone();
+        self.update_lines(cx);
+        self.search.update(cx, |search, cx| search.set_text(&query, cx));
+        self.cleanup_changed(window, cx);
+        cx.notify();
+    }
+
+    fn sheet_open(&self, cx: &App) -> bool {
+        self.settings_open || self.store.read(cx).cleanup.is_some()
+    }
+
+    /// The focus of something that is not always there.
+    fn handle(&mut self, name: impl Into<SharedString>, cx: &mut Context<Self>) -> FocusHandle {
+        self.handles.entry(name.into()).or_insert_with(|| cx.focus_handle().tab_stop(true)).clone()
+    }
+
+    fn grab(&mut self, name: &'static str) -> Rc<Cell<Option<Pixels>>> {
+        self.grabs.entry(name).or_default().clone()
+    }
+
+    /// Copies, and lets the button say so for two seconds.
+    fn copy(&mut self, button: SharedString, text: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        let timer = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            // The window may have closed.
+            let _ = this.update(cx, |this, cx| {
+                this.copied = None;
+                cx.notify();
+            });
+        });
+        self.copied = Some((button, timer));
+        cx.notify();
+    }
+
+    fn just_copied(&self, button: &str) -> bool {
+        self.copied.as_ref().is_some_and(|(name, _)| name == button)
+    }
+
+    fn show_everything(&mut self, cx: &mut Context<Self>) {
+        self.store.update(cx, |store, cx| {
+            store.set_filter(Filter::All, cx);
+            store.set_query(String::new(), cx);
+        });
+    }
+
+    fn scan(&mut self, cx: &mut Context<Self>) {
+        self.store.update(cx, |store, cx| store.scan(Order::Keep, cx));
+    }
+
+    fn find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sheet_open(cx) || self.store.read(cx).groups.as_ref().is_none_or(Vec::is_empty) {
+            return;
+        }
+        window.focus(&self.search.focus_handle(cx), cx);
+        self.search.update(cx, |search, cx| search.select_everything(cx));
+    }
+
+    /// Escape, once nothing smaller had a use for it.
+    fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        if store.cleanup.is_some() {
+            self.close_cleanup(cx);
+        } else if self.settings_open {
+            self.close_settings(window, cx);
+        } else if self.warnings_open {
+            self.warnings_open = false;
+            cx.notify();
+        } else if !store.query.is_empty() || store.filter != Filter::All {
+            self.show_everything(cx);
+        } else {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    /// Tab stays inside an open sheet.
+    fn move_focus(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let inside = self.sheet_open(cx).then(|| self.sheet.focus.clone());
+        // More steps than the window will ever have controls.
+        for _ in 0..500 {
+            if forward { window.focus_next(cx) } else { window.focus_prev(cx) }
+            match &inside {
+                Some(sheet) if !sheet.contains_focused(window, cx) => {}
+                _ => break,
+            }
+        }
+        cx.notify();
     }
 }
 
+impl Focusable for MainView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+use gpui::Focusable;
+
 impl Render for MainView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(self.store.read(cx).query.clone())
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::of(window);
+        let header = self.header(&theme, cx);
+        let toolbar = self.store.read(cx).groups.as_ref().is_some_and(|groups| !groups.is_empty());
+        let toolbar = toolbar.then(|| self.toolbar(&theme, window, cx));
+        let body = self.body(&theme, cx);
+        let footer = self.footer(&theme, cx);
+        let sheet = if self.store.read(cx).cleanup.is_some() {
+            self.cleanup_sheet(&theme, cx)
+        } else if self.settings_open {
+            Some(self.settings_sheet(&theme, cx))
+        } else {
+            None
+        };
+        div()
+            .id("window")
+            .key_context("Leftovers")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &Scan, _, cx| {
+                if !this.sheet_open(cx) {
+                    this.scan(cx);
+                }
+            }))
+            .on_action(cx.listener(Self::find))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
+            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_action(cx.listener(Self::dismiss))
+            .on_action(cx.listener(|this, _: &FocusNext, window, cx| this.move_focus(true, window, cx)))
+            .on_action(cx.listener(|this, _: &FocusPrevious, window, cx| this.move_focus(false, window, cx)))
+            .on_action(cx.listener(|this, _: &Down, window, cx| this.enter_list(window, cx)))
+            .relative()
+            .flex()
+            .flex_col()
+            .size_full()
+            .overflow_hidden()
+            .bg(theme.shelf)
+            .text_color(theme.ink)
+            .font_family(TEXT)
+            .text_size(SIZE_BODY)
+            .line_height(LINE)
+            .cursor_default()
+            .child(header)
+            .children(toolbar)
+            .child(body)
+            .child(footer)
+            .children(sheet)
     }
 }
