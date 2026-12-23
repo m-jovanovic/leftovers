@@ -1,6 +1,6 @@
-//! Finds the git worktrees and processes that coding agents leave behind.
-//! Read-only: it never changes a repository, stops a process or uses the
-//! network.
+//! Finds the git worktrees, processes and containers that coding agents leave
+//! behind. A scan only looks. `cleanup` is the one module that changes things,
+//! after the person agreed.
 
 pub mod agents;
 pub mod cleanup;

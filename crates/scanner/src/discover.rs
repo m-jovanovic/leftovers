@@ -208,7 +208,12 @@ fn count(folders: usize) -> String {
     if folders == 1 { "1 folder".into() } else { format!("{folders} folders") }
 }
 
-fn is_skipped(path: &Path, home: Option<&Path>) -> bool {
+/// Whether a repository of its own is in this folder, not counting submodules.
+pub(crate) fn is_repository(dir: &Path) -> bool {
+    checkout_at(dir).is_some() || is_bare(dir)
+}
+
+pub(crate) fn is_skipped(path: &Path, home: Option<&Path>) -> bool {
     let Some(name) = path.file_name() else { return false };
     let name = name.to_string_lossy();
     name.starts_with('.')

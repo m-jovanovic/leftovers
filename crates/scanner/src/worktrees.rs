@@ -27,8 +27,10 @@ const RECENT: i64 = DAY;
 /// How far ahead of our clock a file time may be and still mean "just now".
 const CLOCK_SLACK: i64 = 5 * MINUTE;
 
-const ONLY_TOO_RECENT: &str = "Clean and pushed, but idle only";
-const ONLY_LISTED: &str = "Folder is gone, but git still lists it";
+/// Reasons that `cleanup.rs` accepts although the status is unknown. Every other
+/// one is a doubt about whether something would be lost.
+pub(crate) const ONLY_TOO_RECENT: &str = "Clean and pushed, but idle only";
+pub(crate) const ONLY_LISTED: &str = "Folder is gone, but git still lists it";
 
 /// How many changed files to read the time of.
 const MAX_TIMES: usize = 5_000;
@@ -72,6 +74,56 @@ pub fn scan_with(
     merged: &[Merged],
 ) -> Result<Repo, String> {
     Ok(Listing::read(dir)?.describe(dir, snapshot, ctx, merged))
+}
+
+/// The state of one worktree right before it is removed.
+#[derive(Debug)]
+pub(crate) struct Again {
+    pub status: Status,
+    pub reason: String,
+    /// Full commit id.
+    pub head: Option<String>,
+    pub branch: Option<String>,
+    pub folder_missing: bool,
+    pub locked: bool,
+    /// Every process that runs inside: its id and name.
+    pub inside: Vec<(u32, String)>,
+}
+
+/// Looks at one worktree of `project` again. `merged` is the pull request that
+/// was found to hold its HEAD commit; whoever asks makes sure that HEAD is
+/// still the same.
+pub(crate) fn look_again(
+    project: &Path,
+    path: &Path,
+    snapshot: &Snapshot,
+    ctx: &Context,
+    merged: Option<&PullRequest>,
+) -> Result<Again, String> {
+    let listing = Listing::read(project)?;
+    if listing.path != project {
+        return Err(format!("{} is no longer the main checkout", project.display()));
+    }
+    let index = listing
+        .entries
+        .iter()
+        .position(|entry| entry.path == path)
+        .ok_or("Git no longer lists this worktree")?;
+    let entry = &listing.entries[index];
+    let has_remote_branches = Git::open(project)?.has_remote_branches()?;
+    let inside = listing.inside(snapshot).swap_remove(index);
+    let abandoned = listing.abandoned(snapshot, ctx);
+    let facts = listing.facts(entry, &inside, &abandoned, has_remote_branches, |_| merged.cloned());
+    let (status, reason) = decide(&facts, ctx);
+    Ok(Again {
+        status,
+        reason,
+        head: entry.head.clone(),
+        branch: entry.branch.clone(),
+        folder_missing: facts.folder_missing,
+        locked: facts.locked,
+        inside: inside.iter().map(|process| (process.pid, called(process).1)).collect(),
+    })
 }
 
 /// A repository and its linked worktrees, as git lists them.
@@ -700,7 +752,7 @@ fn program(command: &str) -> String {
     }
 }
 
-fn agent_name(process: &RawProcess) -> Option<&'static str> {
+pub(crate) fn agent_name(process: &RawProcess) -> Option<&'static str> {
     let known = |command: &str| match program(command).to_ascii_lowercase().as_str() {
         "claude" => Some("Claude Code"),
         "codex" => Some("Codex"),

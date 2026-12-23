@@ -1,0 +1,484 @@
+use std::{cell::RefCell, process::Stdio};
+
+use super::*;
+use crate::model::{Agent, Project, PullRequest, SCHEMA_VERSION};
+
+/// A path that is absolute here.
+fn at(path: &str) -> PathBuf {
+    PathBuf::from(if cfg!(windows) { format!("C:{path}") } else { path.into() })
+}
+
+fn worktree(name: &str) -> Worktree {
+    Worktree {
+        path: at("/code").join(name),
+        name: name.into(),
+        branch: Some(name.into()),
+        head: Some("1234567".into()),
+        agent: Agent::Unknown,
+        status: Status::ProbablyDone,
+        reason: "Clean and pushed, idle 9 days".into(),
+        last_activity_at: None,
+        changed_files: Some(0),
+        untracked_files: Some(0),
+        unpushed_commits: Some(0),
+        locked: false,
+        lock_reason: None,
+        folder_missing: false,
+        merged_pr: None,
+    }
+}
+
+fn merged(name: &str) -> Worktree {
+    let pull_request = PullRequest {
+        number: 12,
+        title: "Fix".into(),
+        url: "https://github.com/me/app/pull/12".into(),
+        merged_at: 0,
+    };
+    Worktree {
+        unpushed_commits: Some(2),
+        reason: "Pull request #12 was merged 2 days ago".into(),
+        merged_pr: Some(pull_request),
+        ..worktree(name)
+    }
+}
+
+fn process(pid: u32, inside: Option<&Worktree>) -> Process {
+    Process {
+        pid,
+        name: "vite".into(),
+        command: "vite".into(),
+        cwd: at("/code/app"),
+        worktree_path: inside.map(|worktree| worktree.path.clone()),
+        agent: Agent::Unknown,
+        status: Status::ProbablyDone,
+        reason: "What started it has closed, running 3 days".into(),
+        started_at: Some(1000),
+        started_by: None,
+        ports: Vec::new(),
+        children: vec![
+            Member { pid: pid + 1, started_at: Some(2000) },
+            Member { pid: pid + 2, started_at: Some(2000) },
+        ],
+        memory_bytes: 0,
+        folder_missing: false,
+    }
+}
+
+fn container(letter: char, inside: Option<&Worktree>) -> Container {
+    Container {
+        id: letter.to_string().repeat(64),
+        name: format!("app-{letter}"),
+        image: "postgres".into(),
+        status: Status::ProbablyDone,
+        reason: "Stopped 3 days ago, Compose can recreate it".into(),
+        agent: Agent::Unknown,
+        running: false,
+        created_at: None,
+        changed_at: Some(5),
+        folder: None,
+        folder_missing: false,
+        worktree_path: inside.map(|worktree| worktree.path.clone()),
+        compose_project: None,
+        ports: Vec::new(),
+        volumes: Vec::new(),
+    }
+}
+
+fn volume(name: &str) -> Volume {
+    Volume {
+        name: name.into(),
+        status: Status::Unknown,
+        reason: "No container uses it, but it may hold data".into(),
+        agent: Agent::Unknown,
+        created_at: None,
+        anonymous: false,
+        compose_project: None,
+        used_by: Vec::new(),
+    }
+}
+
+fn report(worktrees: Vec<Worktree>, processes: Vec<Process>, docker: Docker) -> Report {
+    Report {
+        schema_version: SCHEMA_VERSION,
+        scanned_at: 0,
+        duration_ms: 0,
+        limits: Limits::default(),
+        projects: vec![Project {
+            path: at("/code/app"),
+            name: "app".into(),
+            worktrees,
+            processes,
+            docker,
+        }],
+        other: Docker::default(),
+        warnings: Vec::new(),
+    }
+}
+
+fn plan_for(worktree: &Worktree) -> Result<Plan, String> {
+    let report = report(vec![worktree.clone()], Vec::new(), Docker::default());
+    plan(&report, &Target::Worktree(worktree.path.clone()))
+}
+
+fn args(plan: &Plan) -> Vec<Vec<&str>> {
+    plan.steps
+        .iter()
+        .map(|step| [&step.program].into_iter().chain(&step.args).map(String::as_str).collect())
+        .collect()
+}
+
+#[track_caller]
+fn refuses(worktree: Worktree, why: &str) {
+    let error = plan_for(&worktree).unwrap_err();
+    assert!(error.contains(why), "{error}");
+}
+
+#[test]
+fn a_worktree_is_removed_without_force_and_keeps_its_branch() {
+    let tree = worktree("fix");
+    let plan = plan_for(&tree).unwrap();
+    let (app, path) = (at("/code/app"), tree.path.to_str().unwrap());
+    assert_eq!(plan.title, "Remove worktree fix");
+    assert_eq!(args(&plan), [["git", "-C", app.to_str().unwrap(), "worktree", "remove", path]]);
+    assert!(plan.warning.unwrap().contains(".env"));
+    if cfg!(unix) {
+        assert_eq!(plan.steps[0].shown(), "git -C /code/app worktree remove /code/fix");
+    }
+
+    let recent = "Clean and pushed, but idle only 2 days";
+    let recent = Worktree { status: Status::Unknown, reason: recent.into(), ..tree };
+    assert_eq!(plan_for(&recent).unwrap().steps, plan.steps);
+}
+
+#[test]
+fn a_merged_worktree_goes_with_everything_abandoned_in_it() {
+    let tree = merged("fix");
+    let docker = Docker {
+        containers: vec![
+            Container { running: true, ..container('a', Some(&tree)) },
+            container('b', Some(&tree)),
+            // Maybe still needed, and it loses nothing with the folder.
+            Container { status: Status::Unknown, ..container('c', Some(&tree)) },
+            container('d', None),
+        ],
+        volumes: vec![volume("data")],
+    };
+    let report =
+        report(vec![tree.clone()], vec![process(70, Some(&tree)), process(80, None)], docker);
+    let plan = plan(&report, &Target::Worktree(tree.path.clone())).unwrap();
+    let (app, path) = (at("/code/app"), tree.path.to_str().unwrap());
+    let app = app.to_str().unwrap();
+    let (a, b) = ("a".repeat(64), "b".repeat(64));
+    let stop = match cfg!(windows) {
+        true => vec!["taskkill", "/F", "/PID", "70", "/PID", "71", "/PID", "72"],
+        false => vec!["kill", "70", "71", "72"],
+    };
+    let expected = [
+        stop,
+        vec!["docker", "stop", &a],
+        vec!["docker", "rm", &a],
+        vec!["docker", "rm", &b],
+        vec!["git", "-C", app, "worktree", "remove", path],
+        vec!["git", "-C", app, "branch", "-D", "fix"],
+    ];
+    assert_eq!(args(&plan), expected);
+    assert!(plan.warning.unwrap().contains("pull request #12"));
+}
+
+#[test]
+fn branches_that_others_need_stay() {
+    for branch in ["main", "master", "develop", "refs/other/x", "-x", "@{-1}", "a\u{202e}b"] {
+        let tree = Worktree { branch: Some(branch.into()), ..merged("fix") };
+        assert_eq!(plan_for(&tree).unwrap().steps.len(), 1, "{branch}");
+    }
+    let detached = Worktree { branch: None, ..merged("fix") };
+    assert_eq!(plan_for(&detached).unwrap().steps.len(), 1);
+}
+
+#[test]
+fn a_worktree_that_could_lose_something_is_refused() {
+    let tree = || worktree("fix");
+    refuses(
+        Worktree { status: Status::InUse, reason: "zsh is open in it".into(), ..tree() },
+        "zsh",
+    );
+    refuses(Worktree { locked: true, ..tree() }, "locked");
+    refuses(Worktree { changed_files: Some(1), ..tree() }, "could be lost");
+    refuses(Worktree { untracked_files: Some(1), ..merged("fix") }, "could be lost");
+    refuses(Worktree { changed_files: None, ..tree() }, "could be lost");
+    refuses(Worktree { unpushed_commits: Some(1), ..tree() }, "could be lost");
+    refuses(Worktree { unpushed_commits: None, ..tree() }, "could be lost");
+    refuses(Worktree { head: None, ..tree() }, "could be lost");
+    // Doubts that only the reason tells of.
+    for reason in ["Has submodules, which are not checked", "1 commit left on no branch"] {
+        let status = Status::Unknown;
+        refuses(Worktree { status, reason: reason.into(), ..tree() }, reason);
+        refuses(Worktree { status, reason: reason.into(), ..merged("fix") }, reason);
+    }
+    let elsewhere = plan(
+        &report(vec![tree()], Vec::new(), Docker::default()),
+        &Target::Worktree(at("/code/other")),
+    );
+    assert_eq!(elsewhere.unwrap_err(), NOT_FOUND);
+}
+
+#[test]
+fn a_worktree_with_something_else_inside_is_refused() {
+    let tree = |path: PathBuf| Worktree { path, ..worktree("fix") };
+    refuses(tree(at("/code/app")), "main checkout");
+    refuses(tree(at("/code")), "main checkout");
+    refuses(tree(at("/code/app/../x")), "not complete");
+    refuses(tree("fix".into()), "not complete");
+    let outer = worktree("fix");
+    let inner = Worktree { path: outer.path.join("ignored"), ..worktree("inner") };
+    let refused = report(vec![outer.clone(), inner.clone()], Vec::new(), Docker::default());
+    let error = plan(&refused, &Target::Worktree(outer.path.clone())).unwrap_err();
+    assert!(error.starts_with("Another checkout"), "{error}");
+    assert!(plan(&refused, &Target::Worktree(inner.path)).is_ok());
+
+    // A repository of its own, ignored by git.
+    let mut other = report(vec![outer.clone()], Vec::new(), Docker::default());
+    other.projects.push(Project { path: outer.path.join("lib"), ..other.projects[0].clone() });
+    other.projects[1].worktrees.clear();
+    assert!(plan(&other, &Target::Worktree(outer.path)).is_err());
+}
+
+#[test]
+fn a_worktree_with_something_running_is_refused() {
+    let tree = merged("fix");
+    let target = Target::Worktree(tree.path.clone());
+    let busy = Process { status: Status::InUse, ..process(70, Some(&tree)) };
+    let error = plan(&report(vec![tree.clone()], vec![busy], Docker::default()), &target);
+    assert!(error.unwrap_err().starts_with("vite runs in it"));
+    for status in [Status::InUse, Status::Unknown] {
+        let running = Container { status, running: true, ..container('a', Some(&tree)) };
+        let docker = Docker { containers: vec![running], ..Docker::default() };
+        let error = plan(&report(vec![tree.clone()], Vec::new(), docker), &target);
+        assert_eq!(error.unwrap_err(), "Container app-a is running from it");
+    }
+}
+
+#[test]
+fn a_missing_folder_only_drops_the_record() {
+    let gone = || Worktree {
+        folder_missing: true,
+        status: Status::Unknown,
+        reason: ONLY_LISTED.into(),
+        changed_files: None,
+        untracked_files: None,
+        unpushed_commits: None,
+        ..worktree("gone")
+    };
+    let plan = plan_for(&gone()).unwrap();
+    assert_eq!(plan.steps.len(), 1);
+    assert_eq!(plan.steps[0].args[2..4], ["worktree", "remove"]);
+    assert!(plan.warning.unwrap().contains("drive"));
+    refuses(Worktree { locked: true, ..gone() }, "locked");
+    let reason = "Folder is gone, with 1 commit on no branch";
+    refuses(Worktree { reason: reason.into(), ..gone() }, reason);
+}
+
+#[test]
+fn names_that_cannot_be_shown_are_refused() {
+    for name in ["new\nline", "\u{202e}txt", "\u{1b}[2K"] {
+        refuses(worktree(name), "cannot be shown");
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        let odd = std::ffi::OsString::from_vec(b"/code/\xff".to_vec());
+        refuses(Worktree { path: odd.into(), ..worktree("odd") }, "cannot be shown");
+    }
+}
+
+fn plan_process(process: Process) -> Result<Plan, String> {
+    let target = Target::Process { pid: process.pid, started_at: process.started_at };
+    plan(&report(Vec::new(), vec![process], Docker::default()), &target)
+}
+
+#[test]
+fn processes_are_named_one_by_one() {
+    let plan = plan_process(process(70, None)).unwrap();
+    assert_eq!(plan.title, "Stop vite");
+    let expected = match cfg!(windows) {
+        true => "taskkill /F /PID 70 /PID 71 /PID 72",
+        false => "kill 70 71 72",
+    };
+    assert_eq!(plan.steps[0].shown(), expected);
+
+    let refuse = |process: Process, why: &str| {
+        let error = plan_process(process).unwrap_err();
+        assert!(error.contains(why), "{error}");
+    };
+    refuse(Process { status: Status::InUse, ..process(70, None) }, "in use");
+    refuse(Process { started_at: None, ..process(70, None) }, "when it started");
+    // `kill 4294967295` would be `kill -1`: everything.
+    for pid in [0, 1, u32::MAX, 1 << 31] {
+        let child = Member { pid, started_at: Some(1) };
+        refuse(Process { children: vec![child], ..process(70, None) }, "part of the system");
+        refuse(Process { pid, children: Vec::new(), ..process(70, None) }, "part of the system");
+    }
+    let own = Member { pid: std::process::id(), started_at: Some(1) };
+    refuse(Process { children: vec![own], ..process(70, None) }, "Leftovers itself");
+
+    // The id alone is not enough.
+    let report = report(Vec::new(), vec![process(70, None)], Docker::default());
+    let later = Target::Process { pid: 70, started_at: Some(9000) };
+    assert_eq!(super::plan(&report, &later).unwrap_err(), NOT_FOUND);
+}
+
+fn plan_docker(docker: &Docker, target: Target) -> Result<Plan, String> {
+    plan(&report(Vec::new(), Vec::new(), docker.clone()), &target)
+}
+
+fn containers(containers: Vec<Container>) -> Docker {
+    Docker { containers, volumes: Vec::new() }
+}
+
+#[test]
+fn containers_and_volumes_are_removed_without_force() {
+    let id = "a".repeat(64);
+    let target = Target::Container(id.clone());
+    let plan = plan_docker(&containers(vec![container('a', None)]), target.clone()).unwrap();
+    assert_eq!(args(&plan), [["docker", "rm", &id]]);
+    assert_eq!(plan.title, "Remove container app-a");
+
+    let running = Container { running: true, ..container('a', None) };
+    let plan = plan_docker(&containers(vec![running.clone()]), target.clone()).unwrap();
+    assert_eq!(args(&plan), [["docker", "stop", &id], ["docker", "rm", &id]]);
+
+    let used = Container { status: Status::InUse, ..running };
+    assert!(plan_docker(&containers(vec![used]), target).is_err());
+    let short = Container { id: "-f".into(), ..container('a', None) };
+    assert!(plan_docker(&containers(vec![short]), Target::Container("-f".into())).is_err());
+
+    let volumes = |volume: Volume| Docker { containers: Vec::new(), volumes: vec![volume] };
+    let target = |name: &str| Target::Volume(name.into());
+    let plan = plan_docker(&volumes(volume("data")), target("data")).unwrap();
+    assert_eq!(args(&plan), [["docker", "volume", "rm", "data"]]);
+    assert!(plan.warning.unwrap().contains("for good"));
+    let used = Volume { used_by: vec!["db".into()], ..volume("data") };
+    let error = plan_docker(&volumes(used), target("data")).unwrap_err();
+    assert_eq!(error, "Container db uses it");
+    assert!(plan_docker(&volumes(volume("-f")), target("-f")).is_err());
+}
+
+/// Runs a plan against made-up answers of Docker. Gives what it was told to
+/// do, and how that ended.
+fn run_docker(
+    plan: &Plan,
+    now: Docker,
+    fail_at: usize,
+) -> (Vec<String>, usize, Result<(), String>) {
+    let told = RefCell::new(Vec::new());
+    let finished = RefCell::new(0);
+    let engine = Engine {
+        look: &|_, _| docker::Found { other: now.clone(), ..docker::Found::default() },
+        run: &|step| {
+            told.borrow_mut().push(step.args[..step.args.len() - 1].join(" "));
+            if told.borrow().len() == fail_at { Err("docker says no".into()) } else { Ok(()) }
+        },
+    };
+    let result = run_with(plan, |count| *finished.borrow_mut() = count, &engine);
+    (told.into_inner(), finished.into_inner(), result)
+}
+
+#[test]
+fn containers_must_be_the_same_as_before() {
+    let before = Container { running: true, ..container('a', None) };
+    let docker = containers(vec![before.clone()]);
+    let plan = plan_docker(&docker, Target::Container(before.id.clone())).unwrap();
+    let steps = |steps: &[&str]| steps.iter().map(|step| step.to_string()).collect::<Vec<_>>();
+    assert_eq!(run_docker(&plan, docker.clone(), 0), (steps(&["stop", "rm"]), 2, Ok(())));
+    // The first failure ends it.
+    let no = Err("docker says no".to_owned());
+    assert_eq!(run_docker(&plan, docker.clone(), 1), (steps(&["stop"]), 0, no.clone()));
+    assert_eq!(run_docker(&plan, docker, 2), (steps(&["stop", "rm"]), 1, no));
+
+    let now = |now: Vec<Container>, why: &str| {
+        let (told, _, result) = run_docker(&plan, containers(now), 0);
+        assert!(told.is_empty());
+        let error = result.unwrap_err();
+        assert!(error.contains(why), "{error}");
+    };
+    now(Vec::new(), "not there any more");
+    now(vec![Container { status: Status::InUse, ..before.clone() }], "in use now");
+    now(vec![Container { changed_at: Some(9), ..before.clone() }], "has changed");
+    now(vec![Container { running: false, ..before.clone() }], "has changed");
+    // The same name on a new container.
+    now(vec![Container { id: "b".repeat(64), ..before }], "not there any more");
+}
+
+#[test]
+fn volumes_must_still_be_unused() {
+    let volumes = |volume: Volume| Docker { containers: Vec::new(), volumes: vec![volume] };
+    let plan = plan_docker(&volumes(volume("data")), Target::Volume("data".into())).unwrap();
+    let (told, _, result) = run_docker(&plan, volumes(volume("data")), 0);
+    assert_eq!((told, result), (vec!["volume rm".to_owned()], Ok(())));
+    let used = Volume { used_by: vec!["db".into()], ..volume("data") };
+    let (told, _, result) = run_docker(&plan, volumes(used), 0);
+    assert_eq!((told.len(), result), (0, Err("Container db uses it".into())));
+
+    let look = |_: &[Place], _: &Context| docker::Found {
+        other: volumes(volume("data")),
+        warnings: vec!["Some containers could not be read".into()],
+        ..docker::Found::default()
+    };
+    let engine = Engine { look: &look, run: &|_| panic!("nothing may run") };
+    let error = run_with(&plan, |_| (), &engine).unwrap_err();
+    assert_eq!(error, "Some containers could not be read");
+}
+
+#[test]
+fn only_the_planned_commands_run() {
+    let docker = containers(vec![container('a', None)]);
+    let mut plan = plan_docker(&docker, Target::Container("a".repeat(64))).unwrap();
+    plan.steps[0].args.insert(1, "-f".into());
+    let (told, _, result) = run_docker(&plan, docker, 0);
+    assert!(told.is_empty() && result.is_err());
+}
+
+/// Not a test of its own: others run it in a second process, and stop it. It
+/// ends by itself if they do not.
+#[test]
+fn helper_sleeper() {
+    if std::env::var_os("LEFTOVERS_TEST_SLEEPER").is_some() {
+        thread::sleep(Duration::from_secs(60));
+    }
+}
+
+fn sleeper() -> (std::process::Child, Member) {
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "cleanup::tests::helper_sleeper"])
+        .env("LEFTOVERS_TEST_SLEEPER", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let snapshot = processes::snapshot();
+    let found = snapshot.processes.iter().find(|process| process.pid == pid).unwrap();
+    (child, Member { pid, started_at: found.started_at })
+}
+
+#[test]
+fn stops_real_processes_and_waits_for_them() {
+    let (mut one, first) = sleeper();
+    let (mut two, second) = sleeper();
+    assert_eq!(presence(&[first, second]), Ok(Presence::There));
+
+    // An id that now belongs to a later process.
+    let earlier = Member { started_at: first.started_at.map(|at| at - 60_000), ..first };
+    let action = |members: Vec<Member>| {
+        let action = Action::StopProcess { name: "sleeper".into(), members: members.clone() };
+        stop_processes("sleeper", &members, &action.step().unwrap())
+    };
+    assert_eq!(action(vec![earlier]), Ok(()));
+    assert!(action(vec![second, earlier]).unwrap_err().contains("not running any more"));
+    assert_eq!(presence(&[first, second]), Ok(Presence::There));
+
+    assert_eq!(action(vec![first, second]), Ok(()));
+    assert_eq!(presence(&[first, second]), Ok(Presence::Gone));
+    assert!(!one.wait().unwrap().success() && !two.wait().unwrap().success());
+}
