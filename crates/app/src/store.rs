@@ -1,18 +1,72 @@
 //! What the window shows: the last report, the settings, the filter. Lives as
 //! long as the app, also while the window is closed.
 
-use std::collections::HashSet;
+use std::{
+    any::Any,
+    collections::HashSet,
+    panic::{AssertUnwindSafe, catch_unwind},
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 
-use gpui::{Context, PathPromptOptions};
+use gpui::{App, Context, PathPromptOptions, SystemNotification};
 use leftovers::{
-    cleanup::{Plan, Target},
-    model::Report,
+    Options,
+    cleanup::{self, Plan, Target},
+    model::{Limits, Report, Status},
 };
 
 use crate::{
-    items::{Counts, Filter, Group, count_by_status, filter_by_status, search},
-    settings::Settings,
+    items::{
+        Counts, Filter, Group, Item, Kind, count_by_status, filter_by_status, group_report,
+        keep_places, search,
+    },
+    merged::MergedPullRequests,
+    settings::{Settings, SettingsFile},
 };
+
+/// How often `now` moves.
+const TICK: Duration = Duration::from_secs(20);
+/// How often the app looks again by itself while no window is open.
+const RESCAN: Duration = Duration::from_secs(15 * 60);
+
+/// Everything the store asks of the computer. Tests and `--sample` answer the
+/// same questions without touching it.
+pub trait Machine: Send + Sync + 'static {
+    /// Blocks. Called on a background thread, as is `run`.
+    fn scan(&self, options: &Options) -> Result<Report, String>;
+    fn plan(&self, report: &Report, target: &Target) -> Result<Plan, String>;
+    fn run(&self, plan: &Plan, done: &mut dyn FnMut(usize)) -> Result<(), String>;
+    fn load_settings(&self) -> Result<Settings, String>;
+    fn save_settings(&self, settings: Settings) -> Result<Settings, String>;
+}
+
+struct ThisMachine {
+    settings: Result<SettingsFile, String>,
+}
+
+impl Machine for ThisMachine {
+    fn scan(&self, options: &Options) -> Result<Report, String> {
+        Ok(leftovers::scan(options))
+    }
+
+    fn plan(&self, report: &Report, target: &Target) -> Result<Plan, String> {
+        cleanup::plan(report, target)
+    }
+
+    fn run(&self, plan: &Plan, done: &mut dyn FnMut(usize)) -> Result<(), String> {
+        cleanup::run(plan, done)
+    }
+
+    fn load_settings(&self) -> Result<Settings, String> {
+        self.settings.as_ref().map_err(String::clone)?.load()
+    }
+
+    fn save_settings(&self, settings: Settings) -> Result<Settings, String> {
+        self.settings.as_ref().map_err(String::clone)?.save(settings)
+    }
+}
 
 /// Where rows go after a scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,7 +95,26 @@ pub struct PlannedRun {
     pub result: Option<Result<(), String>>,
 }
 
+/// A finished scan with everything that is worked out from it once.
+struct Scanned {
+    report: Report,
+    groups: Vec<Group>,
+    cleanable: HashSet<Target>,
+}
+
+impl Scanned {
+    fn new(report: Report, machine: &dyn Machine) -> Self {
+        let groups = group_report(&report);
+        let cleanable = items(&groups)
+            .filter(|item| machine.plan(&report, &item.target).is_ok())
+            .map(|item| item.target.clone())
+            .collect();
+        Self { report, groups, cleanable }
+    }
+}
+
 /// Observe it with `cx.observe`; every change calls `cx.notify`.
+/// The default one is empty and does nothing. The app uses [`Store::new`].
 #[derive(Default)]
 pub struct Store {
     pub report: Option<Report>,
@@ -55,7 +128,9 @@ pub struct Store {
     /// `None` only if the settings file could not be read.
     pub settings: Option<Settings>,
     pub settings_error: Option<String>,
+    /// Change it with `set_filter`, which also updates the list.
     pub filter: Filter,
+    /// Change it with `set_query`, which also updates the list.
     pub query: String,
     /// Ids of the expanded rows.
     pub open: HashSet<String>,
@@ -63,22 +138,109 @@ pub struct Store {
     pub cleanup: Option<Cleanup>,
     /// Ticks along, for "scanned 2 minutes ago".
     pub now: i64,
+
+    machine: Option<Arc<dyn Machine>>,
+    /// The scan to start when the running one is done.
+    queued: Option<Order>,
+    last_scan: Option<Instant>,
+    merged: MergedPullRequests,
+
+    // Worked out when something changes, because the window asks on every frame.
+    found: Rc<[Group]>,
+    counts: Counts,
+    visible: Rc<[Group]>,
+    cleanable: HashSet<Target>,
+    done: Vec<Target>,
 }
 
 impl Store {
-    /// Groups that match the search, whatever their status.
-    pub fn found(&self) -> Vec<Group> {
-        search(self.groups.as_deref().unwrap_or_default(), &self.query)
+    /// Reads the settings, starts the first scan and keeps time.
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Self::on(Arc::new(ThisMachine { settings: SettingsFile::of_this_user() }), cx)
     }
 
-    /// Counts for the filter tabs, after the search.
+    fn on(machine: Arc<dyn Machine>, cx: &mut Context<Self>) -> Self {
+        let mut store = Self { machine: Some(machine), now: now(), ..Self::default() };
+        store.load_settings();
+        store.scan(Order::Sort, cx);
+        cx.spawn(async move |store, cx| {
+            loop {
+                cx.background_executor().timer(TICK).await;
+                if store.update(cx, Self::tick).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        store
+    }
+
+    /// A store that already has results. It does nothing by itself.
+    pub fn with_report(machine: Arc<dyn Machine>, report: Option<Report>) -> Self {
+        let mut store = Self { now: now(), ..Self::default() };
+        if let Some(report) = report {
+            store.take(Scanned::new(report, &*machine), Order::Sort);
+        }
+        store.machine = Some(machine);
+        store.load_settings();
+        store
+    }
+
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        self.now = now();
+        cx.notify();
+        let due = self
+            .last_scan
+            .is_none_or(|last| cx.background_executor().now().duration_since(last) >= RESCAN);
+        let github = self.settings.as_ref().is_some_and(|settings| settings.github);
+        if due && github && !self.scanning && !self.busy_cleaning() && in_tray(cx) {
+            self.scan(Order::Keep, cx);
+        }
+    }
+
+    fn load_settings(&mut self) {
+        let Some(machine) = &self.machine else { return };
+        self.settings_error = None;
+        // A damaged file is reported once and put aside, so ask again.
+        for _ in 0..2 {
+            match machine.load_settings() {
+                Ok(settings) => {
+                    self.settings = Some(settings);
+                    return;
+                }
+                Err(error) => {
+                    self.settings_error.get_or_insert(error);
+                }
+            }
+        }
+    }
+
+    /// Groups that match the search, whatever their status. Cheap.
+    pub fn found(&self) -> Rc<[Group]> {
+        self.found.clone()
+    }
+
+    /// Counts for the filter tabs, after the search. Cheap.
     pub fn counts(&self) -> Counts {
-        count_by_status(&self.found())
+        self.counts
     }
 
-    /// What the list shows.
-    pub fn visible(&self) -> Vec<Group> {
-        filter_by_status(&self.found(), self.filter)
+    /// What the list shows. Cheap.
+    pub fn visible(&self) -> Rc<[Group]> {
+        self.visible.clone()
+    }
+
+    fn update_found(&mut self) {
+        self.found = search(self.groups.as_deref().unwrap_or_default(), &self.query).into();
+        self.counts = count_by_status(&self.found);
+        self.update_visible();
+    }
+
+    fn update_visible(&mut self) {
+        self.visible = match self.filter {
+            Filter::All => self.found.clone(),
+            filter => filter_by_status(&self.found, filter).into(),
+        };
     }
 
     /// Ages in the list count to here, so they agree with the reasons.
@@ -86,24 +248,166 @@ impl Store {
         self.scanned_at.unwrap_or(self.now)
     }
 
-    pub fn scan(&mut self, _order: Order, cx: &mut Context<Self>) {
+    /// Whether there are commands that clean this up. Cheap.
+    pub fn cleanable(&self, item: &Item) -> bool {
+        self.cleanable.contains(&item.target)
+    }
+
+    /// Everything that is probably done and can be cleaned up from here.
+    pub fn all_done_targets(&self) -> Vec<Target> {
+        self.done.clone()
+    }
+
+    /// Quitting now would cut a cleanup short. A running scan can just be left.
+    pub fn busy_cleaning(&self) -> bool {
+        self.cleanup.as_ref().is_some_and(|cleanup| cleanup.running)
+    }
+
+    /// Scans in the background. The old results stay until the new ones are
+    /// there. During a scan, this asks for one more after it.
+    pub fn scan(&mut self, order: Order, cx: &mut Context<Self>) {
+        let Some(machine) = self.machine.clone() else { return };
         cx.notify();
+        if self.scanning {
+            if self.queued != Some(Order::Sort) {
+                self.queued = Some(order);
+            }
+            return;
+        }
+        self.last_scan = Some(cx.background_executor().now());
+        if self.settings.is_none() {
+            self.load_settings();
+        }
+        let Some(settings) = self.settings.clone() else {
+            self.scan_error = self.settings_error.clone();
+            return;
+        };
+        self.scanning = true;
+        let options = Options {
+            roots: settings.roots,
+            limits: Limits {
+                worktree_idle_hours: settings.worktree_idle_hours,
+                process_age_hours: settings.process_age_hours,
+            },
+            github: settings.github,
+        };
+        let asked_github = options.github;
+        let scan = cx.background_executor().spawn(async move {
+            let scan = || machine.scan(&options).map(|report| Scanned::new(report, &*machine));
+            catch_unwind(AssertUnwindSafe(scan)).unwrap_or_else(|panic| {
+                Err(format!("The scan stopped before it finished: {}.", panic_message(&*panic)))
+            })
+        });
+        cx.spawn(async move |store, cx| {
+            let result = scan.await;
+            // An error here only means that the app is closing.
+            let _ =
+                store.update(cx, |store, cx| store.finish_scan(result, order, asked_github, cx));
+        })
+        .detach();
+    }
+
+    fn finish_scan(
+        &mut self,
+        result: Result<Scanned, String>,
+        order: Order,
+        asked_github: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.scanning = false;
+        self.now = now();
+        match result {
+            Ok(scanned) => {
+                let news = self.merged.update(&scanned.report, asked_github, in_tray(cx));
+                if let Some(news) = news {
+                    cx.show_system_notification(SystemNotification {
+                        tag: news.tag.into(),
+                        title: news.title.into(),
+                        body: news.body.into(),
+                        actions: Vec::new(),
+                    });
+                }
+                self.take(scanned, order);
+                self.scan_error = None;
+            }
+            Err(error) => self.scan_error = Some(error),
+        }
+        cx.notify();
+        if let Some(order) = self.queued.take() {
+            self.scan(order, cx);
+        }
+    }
+
+    fn take(&mut self, scanned: Scanned, order: Order) {
+        let Scanned { report, groups, cleanable } = scanned;
+        let groups = match &self.groups {
+            Some(previous) if order == Order::Keep => keep_places(groups, previous),
+            _ => groups,
+        };
+        self.done = items(&groups)
+            .filter(|item| item.status == Status::ProbablyDone && cleanable.contains(&item.target))
+            .map(|item| item.target.clone())
+            .collect();
+        self.cleanable = cleanable;
+        self.groups = Some(groups);
+        self.warnings = report.warnings.clone();
+        self.scanned_at = Some(report.scanned_at);
+        self.report = Some(report);
+        self.update_found();
     }
 
     /// Saves the changed settings, then scans.
     pub fn save(&mut self, settings: Settings, cx: &mut Context<Self>) {
-        self.settings = Some(settings);
+        let Some(machine) = &self.machine else { return };
         cx.notify();
+        match machine.save_settings(settings) {
+            Ok(saved) => {
+                self.settings = Some(saved);
+                self.settings_error = None;
+                self.scan(Order::Sort, cx);
+            }
+            // What was saved before still applies.
+            Err(error) => self.settings_error = Some(error),
+        }
     }
 
     /// Asks for a folder and adds it.
     pub fn add_folder(&mut self, cx: &mut Context<Self>) {
-        drop(cx.prompt_for_paths(PathPromptOptions {
+        let answer = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
-            prompt: None,
-        }));
+            prompt: Some("Choose".into()),
+        });
+        cx.spawn(async move |store, cx| {
+            // The system drops the question when the app closes.
+            let Ok(answer) = answer.await else { return };
+            let _ = store.update(cx, |store, cx| match answer {
+                Ok(folders) => store.add_roots(folders.unwrap_or_default(), cx),
+                Err(error) => {
+                    store.settings_error = Some(format!("Could not ask for a folder: {error}."));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn add_roots(&mut self, folders: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        if self.settings.is_none() {
+            self.load_settings();
+            cx.notify();
+        }
+        let Some(mut settings) = self.settings.clone() else { return };
+        let before = settings.roots.len();
+        for folder in folders {
+            if !settings.roots.contains(&folder) {
+                settings.roots.push(folder);
+            }
+        }
+        if settings.roots.len() > before {
+            self.save(settings, cx);
+        }
     }
 
     pub fn toggle(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -115,26 +419,592 @@ impl Store {
 
     pub fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
         self.filter = filter;
+        self.update_visible();
         cx.notify();
     }
 
     pub fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
         self.query = query;
+        self.update_found();
         cx.notify();
     }
 
+    /// Clears the search and the filter.
+    pub fn show_everything(&mut self, cx: &mut Context<Self>) {
+        self.filter = Filter::All;
+        self.set_query(String::new(), cx);
+    }
+
     /// Shows the exact commands for these. Runs nothing.
-    pub fn review(&mut self, _targets: &[Target], cx: &mut Context<Self>) {
-        cx.notify();
+    pub fn review(&mut self, targets: &[Target], cx: &mut Context<Self>) {
+        if !self.busy_cleaning() {
+            self.cleanup = self.prepare(targets);
+            cx.notify();
+        }
+    }
+
+    /// `None` when there is nothing to show.
+    pub(crate) fn prepare(&self, targets: &[Target]) -> Option<Cleanup> {
+        let (machine, report) = (self.machine.as_ref()?, self.report.as_ref()?);
+        let mut seen = HashSet::new();
+        let mut plans = Vec::new();
+        let mut skipped = Vec::new();
+        for target in targets.iter().filter(|target| seen.insert(*target)) {
+            let item = items(self.groups.as_deref()?).find(|item| item.target == *target);
+            match machine.plan(report, target) {
+                Ok(plan) => plans.push((plan, item)),
+                Err(why) => {
+                    let name = item.map_or("Something that is gone", |item| &item.name);
+                    skipped.push((name.to_owned(), why));
+                }
+            }
+        }
+        let extra: Vec<bool> = plans
+            .iter()
+            .map(|(_, item)| {
+                item.is_some_and(|item| plans.iter().any(|(plan, _)| covers(plan, item)))
+            })
+            .collect();
+        let mut extra = extra.into_iter();
+        plans.retain(|_| !extra.next().unwrap_or(false));
+        // What runs in a worktree goes before it, and a volume after the
+        // containers that use it.
+        plans.sort_by_key(|(plan, _)| match plan.target {
+            Target::Process { .. } => 0,
+            Target::Container(_) => 1,
+            Target::Worktree(_) => 2,
+            Target::Volume(_) => 3,
+        });
+        let plans: Vec<_> =
+            plans.into_iter().map(|(plan, _)| PlannedRun { plan, done: 0, result: None }).collect();
+        (!plans.is_empty() || !skipped.is_empty()).then_some(Cleanup {
+            plans,
+            skipped,
+            running: false,
+        })
     }
 
     /// The person read the commands and clicked to run them.
     pub fn run_cleanup(&mut self, cx: &mut Context<Self>) {
+        let (Some(machine), Some(cleanup)) = (self.machine.clone(), &mut self.cleanup) else {
+            return;
+        };
+        let ran = cleanup.plans.iter().any(|run| run.result.is_some());
+        if cleanup.running || ran || cleanup.plans.is_empty() {
+            return;
+        }
+        cleanup.running = true;
         cx.notify();
+        let plans: Vec<Plan> = cleanup.plans.iter().map(|run| run.plan.clone()).collect();
+        cx.spawn(async move |store, cx| {
+            for (index, plan) in plans.into_iter().enumerate() {
+                let (progress, steps) = async_channel::unbounded();
+                let machine = machine.clone();
+                let run = cx.background_executor().spawn(async move {
+                    let mut done = |steps| {
+                        let _ = progress.try_send(steps);
+                    };
+                    catch_unwind(AssertUnwindSafe(|| machine.run(&plan, &mut done))).unwrap_or_else(
+                        |panic| Err(format!("Something went wrong: {}.", panic_message(&*panic))),
+                    )
+                });
+                // Ends when the run does, which drops the sender.
+                while let Ok(done) = steps.recv().await {
+                    let _ = store.update(cx, |store, cx| {
+                        store.update_run(index, |run| run.done = done, cx);
+                    });
+                }
+                let result = run.await;
+                let _ = store.update(cx, |store, cx| {
+                    store.update_run(index, |run| run.result = Some(result), cx);
+                });
+            }
+            let _ = store.update(cx, |store, cx| {
+                if let Some(cleanup) = &mut store.cleanup {
+                    cleanup.running = false;
+                }
+                store.scan(Order::Keep, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn update_run(
+        &mut self,
+        index: usize,
+        change: impl FnOnce(&mut PlannedRun),
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(run) = self.cleanup.as_mut().and_then(|c| c.plans.get_mut(index)) {
+            change(run);
+            cx.notify();
+        }
     }
 
     /// Closes the commands. Not possible while they run.
     pub fn close_cleanup(&mut self, cx: &mut Context<Self>) {
-        cx.notify();
+        if !self.busy_cleaning() {
+            self.cleanup = None;
+            cx.notify();
+        }
+    }
+}
+
+/// Whether a worktree's plan already takes care of this process or container.
+fn covers(plan: &Plan, item: &Item) -> bool {
+    let Target::Worktree(worktree) = &plan.target else { return false };
+    let (inside, names) = match &item.kind {
+        Kind::Process { process, .. } => (&process.worktree_path, vec![process.pid.to_string()]),
+        Kind::Container(container) => {
+            (&container.worktree_path, vec![container.id.clone(), container.name.clone()])
+        }
+        _ => return false,
+    };
+    let named = || {
+        plan.steps
+            .iter()
+            .flat_map(|step| &step.args)
+            .any(|arg| names.iter().any(|name| name == arg))
+    };
+    // A plan leaves out what is not abandoned, and then it needs its own.
+    inside.as_ref() == Some(worktree) && (item.status == Status::ProbablyDone || named())
+}
+
+fn items(groups: &[Group]) -> impl Iterator<Item = &Item> {
+    groups.iter().flat_map(|group| &group.items)
+}
+
+/// The app is running, but there is no window to look at.
+fn in_tray(cx: &App) -> bool {
+    cx.windows().is_empty()
+}
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as i64)
+}
+
+fn panic_message(panic: &(dyn Any + Send)) -> &str {
+    let text = panic.downcast_ref::<&str>().copied();
+    text.or_else(|| panic.downcast_ref::<String>().map(String::as_str)).unwrap_or("unknown error")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        collections::VecDeque,
+        path::PathBuf,
+        sync::{Mutex, MutexGuard},
+    };
+
+    use Status::{InUse, ProbablyDone, Unknown};
+    use gpui::{AppContext, Entity, TestAppContext};
+    use leftovers::{
+        cleanup::Step,
+        model::{Container, Process, Worktree},
+    };
+
+    use super::*;
+    use crate::fixtures::*;
+
+    type Load = Result<Settings, String>;
+
+    /// Answers from a script and writes down what it was asked.
+    #[derive(Default)]
+    struct Script {
+        /// Reports to give in turn; the last one again and again.
+        reports: Mutex<VecDeque<Report>>,
+        loads: Mutex<VecDeque<Load>>,
+        disk_full: bool,
+        scans: Mutex<Vec<Options>>,
+        ran: Mutex<Vec<Target>>,
+    }
+
+    fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+        mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    impl Script {
+        fn new(reports: impl IntoIterator<Item = Report>) -> Self {
+            Self { reports: Mutex::new(reports.into_iter().collect()), ..Self::default() }
+        }
+
+        fn loading(mut self, loads: impl IntoIterator<Item = Load>) -> Self {
+            self.loads = Mutex::new(loads.into_iter().collect());
+            self
+        }
+
+        fn scan_count(&self) -> usize {
+            lock(&self.scans).len()
+        }
+    }
+
+    impl Machine for Script {
+        fn scan(&self, options: &Options) -> Result<Report, String> {
+            lock(&self.scans).push(options.clone());
+            let mut reports = lock(&self.reports);
+            let next =
+                if reports.len() > 1 { reports.pop_front() } else { reports.front().cloned() };
+            match next {
+                Some(report) if report.warnings == ["panic"] => panic!("git went missing"),
+                Some(report) if report.warnings == ["error"] => Err("No git".into()),
+                Some(report) => Ok(report),
+                None => Ok(report(vec![])),
+            }
+        }
+
+        fn plan(&self, _: &Report, target: &Target) -> Result<Plan, String> {
+            let step = |args: &[&str]| Step {
+                program: "do".into(),
+                args: args.iter().map(|arg| arg.to_string()).collect(),
+            };
+            let steps = match target {
+                Target::Worktree(path) if path.ends_with("dirty") => {
+                    return Err("It has uncommitted files.".into());
+                }
+                Target::Process { pid, .. } => vec![step(&["stop", &pid.to_string()])],
+                // The worktree's own processes come first.
+                Target::Worktree(_) => vec![step(&["stop", "77"]), step(&["remove"])],
+                _ => vec![step(&["one"]), step(&["two"])],
+            };
+            Ok(Plan { target: target.clone(), title: String::new(), steps, warning: None })
+        }
+
+        fn run(&self, plan: &Plan, done: &mut dyn FnMut(usize)) -> Result<(), String> {
+            lock(&self.ran).push(plan.target.clone());
+            done(1);
+            match &plan.target {
+                Target::Container(id) if id.starts_with("fails") => Err("It is back.".into()),
+                Target::Container(id) if id.starts_with("panics") => panic!("oh no"),
+                _ => {
+                    done(plan.steps.len());
+                    Ok(())
+                }
+            }
+        }
+
+        fn load_settings(&self) -> Load {
+            lock(&self.loads).pop_front().unwrap_or_else(|| Ok(stored()))
+        }
+
+        fn save_settings(&self, settings: Settings) -> Load {
+            if self.disk_full { Err("Disk full".into()) } else { Ok(settings) }
+        }
+    }
+
+    fn stored() -> Settings {
+        Settings { roots: vec!["/code".into()], ..Settings::default() }
+    }
+
+    fn open(script: Script, cx: &mut TestAppContext) -> (Arc<Script>, Entity<Store>) {
+        let script = Arc::new(script);
+        let store = cx.new(|cx| Store::on(script.clone(), cx));
+        (script, store)
+    }
+
+    fn one(worktrees: Vec<Worktree>, processes: Vec<Process>) -> Report {
+        report(vec![project("app", worktrees, processes)])
+    }
+
+    fn names(store: &Store) -> Vec<String> {
+        let visible = store.visible();
+        items(&visible).map(|item| item.name.clone()).collect()
+    }
+
+    fn marked(mark: &str) -> Report {
+        Report { warnings: vec![mark.into()], ..report(vec![]) }
+    }
+
+    #[gpui::test]
+    fn scans_with_the_saved_settings(cx: &mut TestAppContext) {
+        let saved = Settings { process_age_hours: 6, github: true, ..stored() };
+        let script = Script::new([one(vec![worktree("a", Unknown)], vec![])]).loading([Ok(saved)]);
+        let (script, store) = open(script, cx);
+        store.read_with(cx, |store, _| {
+            assert!(store.scanning);
+            assert!(store.groups.is_none());
+        });
+        cx.run_until_parked();
+        store.read_with(cx, |store, _| {
+            assert!(!store.scanning);
+            assert_eq!(names(store), ["a"]);
+            assert_eq!(store.listed_at(), crate::fixtures::now());
+        });
+        let scans = lock(&script.scans);
+        assert_eq!(scans.len(), 1);
+        assert_eq!(scans[0].roots, [PathBuf::from("/code")]);
+        assert_eq!((scans[0].limits.process_age_hours, scans[0].github), (6, true));
+    }
+
+    #[gpui::test]
+    fn one_more_scan_waits_for_the_running_one(cx: &mut TestAppContext) {
+        let before = one(vec![worktree("a", Unknown), worktree("b", Unknown)], vec![]);
+        let after = one(vec![worktree("a", Unknown), worktree("b", ProbablyDone)], vec![]);
+        let (script, store) = open(Script::new([before, after]), cx);
+        store.update(cx, |store, cx| {
+            store.scan(Order::Sort, cx);
+            store.scan(Order::Keep, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(script.scan_count(), 2);
+        store.read_with(cx, |store, _| assert_eq!(names(store), ["b", "a"], "sorting wins"));
+    }
+
+    #[gpui::test]
+    fn keeps_rows_in_place(cx: &mut TestAppContext) {
+        let before = one(vec![worktree("a", Unknown), worktree("b", Unknown)], vec![]);
+        let after = one(vec![worktree("a", Unknown), worktree("b", ProbablyDone)], vec![]);
+        let (_, store) = open(Script::new([before, after]), cx);
+        cx.run_until_parked();
+        store.update(cx, |store, cx| store.scan(Order::Keep, cx));
+        cx.run_until_parked();
+        store.read_with(cx, |store, _| {
+            assert_eq!(names(store), ["a", "b"]);
+            assert_eq!(store.counts().probably_done, 1);
+        });
+    }
+
+    #[gpui::test]
+    fn old_results_survive_a_failed_scan(cx: &mut TestAppContext) {
+        let good = one(vec![worktree("a", Unknown)], vec![]);
+        let reports = [good.clone(), marked("panic"), marked("error"), good];
+        let (_, store) = open(Script::new(reports), cx);
+        cx.run_until_parked();
+        for error in
+            [Some("The scan stopped before it finished: git went missing."), Some("No git"), None]
+        {
+            store.update(cx, |store, cx| store.scan(Order::Keep, cx));
+            cx.run_until_parked();
+            store.read_with(cx, |store, _| {
+                assert_eq!(store.scan_error.as_deref(), error);
+                assert_eq!(names(store), ["a"]);
+                assert!(!store.scanning);
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn searches_and_filters(cx: &mut TestAppContext) {
+        let found = one(vec![worktree("a", Unknown), worktree("b", ProbablyDone)], vec![]);
+        let (_, store) = open(Script::new([found]), cx);
+        cx.run_until_parked();
+        store.update(cx, |store, cx| {
+            store.set_filter(Filter::Only(ProbablyDone), cx);
+            assert_eq!(names(store), ["b"]);
+            assert_eq!(store.counts().all, 2, "the tabs count every status");
+            store.set_query("nowhere".into(), cx);
+            assert!(store.found().is_empty() && store.visible().is_empty());
+            assert_eq!(store.counts(), Counts::default());
+            store.show_everything(cx);
+            assert_eq!(names(store), ["b", "a"]);
+        });
+    }
+
+    #[gpui::test]
+    fn settings_go_back_when_they_cannot_be_saved(cx: &mut TestAppContext) {
+        let (script, store) = open(Script { disk_full: true, ..Script::default() }, cx);
+        cx.run_until_parked();
+        store.update(cx, |store, cx| {
+            store.save(Settings { worktree_idle_hours: 24, ..stored() }, cx);
+            store.save(Settings { process_age_hours: 6, ..stored() }, cx);
+            assert_eq!(store.settings, Some(stored()));
+            assert_eq!(store.settings_error.as_deref(), Some("Disk full"));
+        });
+        cx.run_until_parked();
+        assert_eq!(script.scan_count(), 1);
+    }
+
+    #[gpui::test]
+    fn asks_again_after_a_damaged_file_and_still_says_so(cx: &mut TestAppContext) {
+        let (_, store) = open(Script::default().loading([Err("Damaged".into())]), cx);
+        store.read_with(cx, |store, _| {
+            assert_eq!(store.settings, Some(stored()));
+            assert_eq!(store.settings_error.as_deref(), Some("Damaged"));
+        });
+    }
+
+    #[gpui::test]
+    fn adds_a_folder_even_if_the_settings_could_not_be_read_at_first(cx: &mut TestAppContext) {
+        let locked = || Err("Locked".to_owned());
+        let script = Script::default().loading([locked(), locked(), locked(), locked()]);
+        let (script, store) = open(script, cx);
+        cx.run_until_parked();
+        store.update(cx, |store, cx| {
+            assert_eq!(store.scan_error.as_deref(), Some("Locked"));
+            store.add_folder(cx);
+        });
+        cx.simulate_path_prompt_response(|_| Some(vec!["/more".into()]));
+        cx.run_until_parked();
+        store.read_with(cx, |store, _| {
+            let roots = &store.settings.as_ref().unwrap().roots;
+            assert_eq!(roots, &[PathBuf::from("/code"), PathBuf::from("/more")]);
+            assert_eq!((&store.scan_error, &store.settings_error), (&None, &None));
+        });
+        assert_eq!(script.scan_count(), 1);
+
+        // Cancelled, and chosen twice.
+        for answer in [None, Some(vec!["/more".into()])] {
+            store.update(cx, |store, cx| store.add_folder(cx));
+            cx.simulate_path_prompt_response(|_| answer);
+            cx.run_until_parked();
+        }
+        assert_eq!(script.scan_count(), 1);
+    }
+
+    fn merged(status: Status) -> Report {
+        let pr =
+            leftovers::model::PullRequest { merged_at: crate::fixtures::now(), ..pull_request(12) };
+        let inside = |pid| Process {
+            worktree_path: Some(worktree("a", status).path),
+            ..process(pid, ProbablyDone)
+        };
+        one(
+            vec![Worktree { merged_pr: Some(pr), ..worktree("a", status) }],
+            vec![inside(1), inside(2)],
+        )
+    }
+
+    #[gpui::test]
+    fn looks_again_in_the_tray_and_tells_about_a_merge_once(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_app_identity("test", "Leftovers"));
+        let github = Settings { github: true, ..stored() };
+        let reports = [one(vec![worktree("a", Unknown)], vec![]), merged(ProbablyDone)];
+        let (script, _store) = open(Script::new(reports).loading([Ok(github)]), cx);
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(14 * 60));
+        cx.run_until_parked();
+        assert_eq!(script.scan_count(), 1);
+        for (minutes, scans) in [(2, 2), (15, 3)] {
+            cx.executor().advance_clock(Duration::from_secs(minutes * 60));
+            cx.run_until_parked();
+            assert_eq!(script.scan_count(), scans);
+        }
+        let shown = cx.shown_system_notifications();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].title, "Pull request #12 was merged");
+        assert_eq!(shown[0].body, "It left 1 worktree and 2 processes behind.");
+        assert!(lock(&script.ran).is_empty(), "nothing is cleaned up by itself");
+    }
+
+    #[gpui::test]
+    fn does_not_look_again_without_github_or_with_a_window(cx: &mut TestAppContext) {
+        let (script, store) = open(Script::default(), cx);
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(3600));
+        cx.run_until_parked();
+        assert_eq!(script.scan_count(), 1);
+        store.update(cx, |store, cx| store.save(Settings { github: true, ..stored() }, cx));
+        cx.run_until_parked();
+        cx.add_empty_window();
+        cx.executor().advance_clock(Duration::from_secs(3600));
+        cx.run_until_parked();
+        assert_eq!(script.scan_count(), 2);
+    }
+
+    /// Worktree "a" with an abandoned process 1, a live one 77 that its plan
+    /// stops, a live one 78 that it does not, and a container.
+    fn messy() -> Report {
+        let path = worktree("a", ProbablyDone).path;
+        let inside =
+            |pid, status| Process { worktree_path: Some(path.clone()), ..process(pid, status) };
+        let mut report = one(
+            vec![worktree("a", ProbablyDone), worktree("dirty", Unknown)],
+            vec![
+                inside(1, ProbablyDone),
+                inside(77, InUse),
+                inside(78, Unknown),
+                process(2, ProbablyDone),
+            ],
+        );
+        report.projects[0].docker.containers = vec![
+            Container { worktree_path: Some(path), ..container("inside", ProbablyDone) },
+            container("fails", ProbablyDone),
+            container("panics", ProbablyDone),
+        ];
+        report.projects[0].docker.volumes = vec![volume("data", ProbablyDone)];
+        report
+    }
+
+    fn targets(store: &Store) -> Vec<Target> {
+        store.cleanup.iter().flat_map(|c| &c.plans).map(|run| run.plan.target.clone()).collect()
+    }
+
+    #[gpui::test]
+    fn reviews_each_thing_once(cx: &mut TestAppContext) {
+        let (script, store) = open(Script::new([messy()]), cx);
+        cx.run_until_parked();
+        store.update(cx, |store, cx| {
+            let visible = store.visible();
+            let all: Vec<Target> = items(&visible).map(|item| item.target.clone()).collect();
+            store.review(&[all.clone(), all].concat(), cx);
+
+            let process = |pid| {
+                let started_at = process(pid, Unknown).started_at;
+                Target::Process { pid, started_at }
+            };
+            assert_eq!(
+                targets(store),
+                [
+                    process(2),
+                    process(78),
+                    Target::Container("fails-full-id".into()),
+                    Target::Container("panics-full-id".into()),
+                    Target::Worktree(worktree("a", InUse).path),
+                    Target::Volume("data".into()),
+                ]
+            );
+            let cleanup = store.cleanup.as_ref().unwrap();
+            assert_eq!(
+                cleanup.skipped,
+                [("dirty".to_owned(), "It has uncommitted files.".to_owned())]
+            );
+
+            let dirty = items(&visible).find(|item| item.name == "dirty").unwrap();
+            assert!(!store.cleanable(dirty));
+            assert_eq!(store.all_done_targets().len(), 7);
+
+            store.review(&[], cx);
+            assert!(store.cleanup.is_none());
+        });
+        assert!(lock(&script.ran).is_empty(), "reviewing runs nothing");
+    }
+
+    #[gpui::test]
+    fn runs_every_plan_even_if_one_fails(cx: &mut TestAppContext) {
+        let (script, store) = open(Script::new([messy()]), cx);
+        cx.run_until_parked();
+        store.update(cx, |store, cx| {
+            store.review(&store.all_done_targets(), cx);
+            store.run_cleanup(cx);
+            assert!(store.busy_cleaning());
+            // None of these may disturb it.
+            store.run_cleanup(cx);
+            store.close_cleanup(cx);
+            store.review(&[], cx);
+            assert!(store.busy_cleaning());
+        });
+        cx.run_until_parked();
+        store.update(cx, |store, cx| {
+            assert!(!store.busy_cleaning());
+            let runs = &store.cleanup.as_ref().unwrap().plans;
+            let results: Vec<_> = runs.iter().map(|run| (run.done, run.result.clone())).collect();
+            assert_eq!(
+                results,
+                [
+                    (1, Some(Ok(()))),
+                    (1, Some(Err("It is back.".into()))),
+                    (1, Some(Err("Something went wrong: oh no.".into()))),
+                    (2, Some(Ok(()))),
+                    (2, Some(Ok(()))),
+                ]
+            );
+            assert_eq!(*lock(&script.ran), targets(store));
+            assert_eq!(script.scan_count(), 2, "looks again afterwards");
+
+            // Running needs a fresh look at the commands.
+            store.run_cleanup(cx);
+            assert!(!store.busy_cleaning());
+            store.close_cleanup(cx);
+            assert!(store.cleanup.is_none());
+        });
     }
 }

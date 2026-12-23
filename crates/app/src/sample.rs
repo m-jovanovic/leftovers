@@ -2,13 +2,25 @@
 //! Reasons and warnings are worded the way the scanner words them.
 
 use std::{
+    collections::HashSet,
     path::Path,
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use leftovers::model::{
-    Agent, Container, Docker, Limits, Member, Port, Process, Project, PullRequest, Report,
-    SCHEMA_VERSION, Status, Volume, Worktree,
+use gpui::Context;
+use leftovers::{
+    Options,
+    cleanup::{Plan, Step, Target},
+    model::{
+        Agent, Container, Docker, Limits, Member, Port, Process, Project, PullRequest, Report,
+        SCHEMA_VERSION, Status, Volume, Worktree,
+    },
+};
+
+use crate::{
+    settings::Settings,
+    store::{Machine, Store},
 };
 
 /// What `--sample=` takes.
@@ -33,6 +45,216 @@ const MB: u64 = 1 << 20;
 
 const CODE: &str = "/Users/sam/code";
 const WORK: &str = "/Users/sam/work";
+
+/// A store that only pretends: it never scans, saves or runs anything real.
+pub fn store(state: &str, _cx: &mut Context<Store>) -> Store {
+    let settings = Settings {
+        roots: if state == "first-run" { Vec::new() } else { vec![CODE.into(), WORK.into()] },
+        github: !matches!(state, "first-run" | "github-off"),
+        ..Settings::default()
+    };
+    let machine = SampleMachine {
+        state: state.to_owned(),
+        settings: Mutex::new(settings),
+        gone: Mutex::default(),
+    };
+    let report = (!matches!(state, "error" | "loading")).then(|| report(state));
+    let mut store = Store::with_report(Arc::new(machine), report);
+    match state {
+        // Never finishes, so every other scan waits for it.
+        "loading" => store.scanning = true,
+        "error" => store.scan_error = Some(NO_GIT.into()),
+        "cleanup" | "cleanup-running" | "cleanup-done" => {
+            let mut targets = store.all_done_targets();
+            // One that is refused.
+            targets.push(Target::Worktree("/Users/sam/.codex/worktrees/91c4/storefront".into()));
+            store.cleanup = store.prepare(&targets);
+        }
+        _ => {}
+    }
+    if let Some(cleanup) = &mut store.cleanup {
+        let finished = match state {
+            "cleanup-running" => 3,
+            "cleanup-done" => cleanup.plans.len(),
+            _ => 0,
+        };
+        cleanup.running = state == "cleanup-running";
+        for run in &mut cleanup.plans[..finished] {
+            run.done = run.plan.steps.len();
+            run.result = Some(Ok(()));
+        }
+        if state == "cleanup-done" {
+            cleanup.plans[1].done = 0;
+            cleanup.plans[1].result =
+                Some(Err("Something connected to it since the last scan.".into()));
+        }
+    }
+    store
+}
+
+const NO_GIT: &str = "The scan stopped before it finished: git was not found on this computer.";
+
+struct SampleMachine {
+    state: String,
+    settings: Mutex<Settings>,
+    /// What was "cleaned up" so far.
+    gone: Mutex<HashSet<Target>>,
+}
+
+impl Machine for SampleMachine {
+    fn scan(&self, _options: &Options) -> Result<Report, String> {
+        pause(500);
+        if self.state == "error" {
+            return Err(NO_GIT.into());
+        }
+        let mut report = report(&self.state);
+        let gone = self.gone.lock().unwrap();
+        for project in &mut report.projects {
+            project.worktrees.retain(|w| !gone.contains(&Target::Worktree(w.path.clone())));
+            // Pretended start times move along, so go by the id alone.
+            project.processes.retain(|process| {
+                !gone
+                    .iter()
+                    .any(|t| matches!(t, Target::Process { pid, .. } if *pid == process.pid))
+            });
+        }
+        let dockers = report.projects.iter_mut().map(|project| &mut project.docker);
+        for docker in dockers.chain([&mut report.other]) {
+            docker.containers.retain(|c| !gone.contains(&Target::Container(c.id.clone())));
+            docker.volumes.retain(|v| !gone.contains(&Target::Volume(v.name.clone())));
+        }
+        Ok(report)
+    }
+
+    fn plan(&self, report: &Report, target: &Target) -> Result<Plan, String> {
+        plan(report, target)
+    }
+
+    fn run(&self, plan: &Plan, done: &mut dyn FnMut(usize)) -> Result<(), String> {
+        for finished in 1..=plan.steps.len() {
+            pause(700);
+            done(finished);
+        }
+        let mut gone = self.gone.lock().unwrap();
+        gone.insert(plan.target.clone());
+        if let Target::Worktree(path) = &plan.target {
+            gone.extend(inside(&report(&self.state), path).into_iter().map(|(target, _)| target));
+        }
+        Ok(())
+    }
+
+    fn load_settings(&self) -> Result<Settings, String> {
+        Ok(self.settings.lock().unwrap().clone())
+    }
+
+    fn save_settings(&self, settings: Settings) -> Result<Settings, String> {
+        *self.settings.lock().unwrap() = settings.clone();
+        Ok(settings)
+    }
+}
+
+fn pause(ms: u64) {
+    if !cfg!(test) {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
+}
+
+/// Stands in for `leftovers::cleanup::plan`, with the same words whatever
+/// system this runs on.
+fn plan(report: &Report, target: &Target) -> Result<Plan, String> {
+    let gone = "It is no longer there.";
+    let projects = || report.projects.iter();
+    let dockers = || projects().map(|project| &project.docker).chain([&report.other]);
+    let (title, steps, warning) = match target {
+        Target::Worktree(path) => {
+            let (project, worktree) = projects()
+                .flat_map(|project| project.worktrees.iter().map(move |w| (project, w)))
+                .find(|(_, worktree)| worktree.path == *path)
+                .ok_or(gone)?;
+            if worktree.status != Status::ProbablyDone {
+                return Err(format!("Not proven to be done: {}.", worktree.reason));
+            }
+            let mut steps: Vec<Step> =
+                inside(report, path).into_iter().flat_map(|(_, steps)| steps).collect();
+            let (project, path) = (project.path.to_string_lossy(), path.to_string_lossy());
+            steps.push(step("git", &["-C", &project, "worktree", "remove", &path]));
+            (format!("Remove worktree {}", worktree.name), steps, None)
+        }
+        Target::Process { pid, .. } => {
+            let process = projects()
+                .flat_map(|project| &project.processes)
+                .find(|process| process.pid == *pid)
+                .ok_or(gone)?;
+            if process.status == Status::InUse {
+                return Err(format!("It is in use: {}.", process.reason));
+            }
+            (format!("Stop {}", process.name), stop(process), None)
+        }
+        Target::Container(id) => {
+            let container = dockers()
+                .flat_map(|docker| &docker.containers)
+                .find(|container| container.id == *id)
+                .ok_or(gone)?;
+            if container.status == Status::InUse {
+                return Err(format!("It is in use: {}.", container.reason));
+            }
+            let warning = "Anything written inside the container is lost.";
+            (format!("Remove container {}", container.name), remove(container), Some(warning))
+        }
+        Target::Volume(name) => {
+            let volume = dockers()
+                .flat_map(|docker| &docker.volumes)
+                .find(|volume| volume.name == *name)
+                .ok_or(gone)?;
+            if let Some(user) = volume.used_by.first() {
+                return Err(format!("The container {user} uses it."));
+            }
+            let steps = vec![step("docker", &["volume", "rm", name])];
+            (format!("Remove volume {name}"), steps, Some("The data in it is lost."))
+        }
+    };
+    Ok(Plan { target: target.clone(), title, steps, warning: warning.map(String::from) })
+}
+
+/// The abandoned processes and containers in a worktree, and how they go.
+fn inside(report: &Report, worktree: &Path) -> Vec<(Target, Vec<Step>)> {
+    let here = |path: &Option<std::path::PathBuf>, status| {
+        path.as_deref() == Some(worktree) && status == Status::ProbablyDone
+    };
+    let mut found = Vec::new();
+    for project in &report.projects {
+        for process in project.processes.iter().filter(|p| here(&p.worktree_path, p.status)) {
+            let target = Target::Process { pid: process.pid, started_at: process.started_at };
+            found.push((target, stop(process)));
+        }
+        let containers = project.docker.containers.iter();
+        for container in containers.filter(|c| here(&c.worktree_path, c.status)) {
+            found.push((Target::Container(container.id.clone()), remove(container)));
+        }
+    }
+    found
+}
+
+fn stop(process: &Process) -> Vec<Step> {
+    let pids: Vec<String> = std::iter::once(process.pid)
+        .chain(process.children.iter().map(|child| child.pid))
+        .map(|pid| pid.to_string())
+        .collect();
+    vec![step("kill", &pids.iter().map(String::as_str).collect::<Vec<_>>())]
+}
+
+fn remove(container: &Container) -> Vec<Step> {
+    let mut steps = Vec::new();
+    if container.running {
+        steps.push(step("docker", &["stop", &container.name]));
+    }
+    steps.push(step("docker", &["rm", &container.name]));
+    steps
+}
+
+fn step(program: &str, args: &[&str]) -> Step {
+    Step { program: program.into(), args: args.iter().map(|arg| (*arg).to_owned()).collect() }
+}
 
 fn ago(ms: i64) -> Option<i64> {
     Some(now() - ms)
@@ -738,6 +960,8 @@ fn many_projects() -> Vec<Project> {
 mod tests {
     use std::collections::HashSet;
 
+    use gpui::AppContext;
+
     use super::*;
     use crate::items::{count_by_status, group_report};
 
@@ -760,5 +984,39 @@ mod tests {
         let off = report("github-off");
         assert!(off.projects.iter().flat_map(|p| &p.worktrees).all(|w| w.merged_pr.is_none()));
         assert!(report("first-run").projects.iter().all(|p| p.worktrees.is_empty()));
+    }
+
+    #[gpui::test]
+    fn states_open_as_named(cx: &mut gpui::TestAppContext) {
+        for state in STATES {
+            let store = cx.new(|cx| store(state, cx));
+            store.read_with(cx, |store, _| {
+                let settled = !matches!(state, "error" | "loading");
+                assert_eq!(store.groups.is_some(), settled, "{state}");
+                assert_eq!(store.scanning, state == "loading");
+                assert_eq!(store.scan_error.is_some(), state == "error");
+                assert_eq!(store.cleanup.is_some(), state.starts_with("cleanup"), "{state}");
+                assert_eq!(store.busy_cleaning(), state == "cleanup-running");
+                if let Some(cleanup) = &store.cleanup {
+                    assert!(cleanup.plans.len() > 4);
+                    assert_eq!(cleanup.skipped.len(), 1);
+                }
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn pretends_to_clean_up(cx: &mut gpui::TestAppContext) {
+        let store = cx.new(|cx| store("cleanup", cx));
+        store.update(cx, |store, cx| store.run_cleanup(cx));
+        cx.run_until_parked();
+        store.update(cx, |store, cx| {
+            assert!(
+                store.cleanup.iter().all(|c| c.plans.iter().all(|run| run.result == Some(Ok(()))))
+            );
+            store.close_cleanup(cx);
+            assert_eq!(store.all_done_targets(), []);
+            assert!(store.counts().all > 0);
+        });
     }
 }
