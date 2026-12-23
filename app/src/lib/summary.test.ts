@@ -40,7 +40,7 @@ it("says so when nothing is done", () => {
   expect(
     of([worktree({ status: "in_use", name: "a" }), worktree({ status: "in_use", name: "b" }), worktree()])
       .detail,
-  ).toEqual(["2 items are in use and 1 could not be judged."]);
-  expect(of([worktree()]).detail).toEqual(["1 item could not be judged."]);
+  ).toEqual(["2 items are in use and 1 is unknown."]);
+  expect(of([worktree()]).detail).toEqual(["1 item is unknown."]);
   expect(of([]).detail).toEqual([]);
 });

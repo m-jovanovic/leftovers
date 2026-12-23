@@ -67,6 +67,7 @@ export interface Port {
   port: number;
   pid: number;
   exposed: boolean;
+  /** A real count on Linux only. Elsewhere it just says whether there are any. */
   connections: number;
 }
 

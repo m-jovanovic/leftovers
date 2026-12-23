@@ -47,7 +47,9 @@ function describeProcesses(items: ProcessItem[]): string {
 function describeRest(inUse: number, unknown: number): string[] {
   const parts = [
     ...(inUse > 0 ? [`${plural(inUse, "item")} ${inUse === 1 ? "is" : "are"} in use`] : []),
-    ...(unknown > 0 ? [`${inUse > 0 ? unknown : plural(unknown, "item")} could not be judged`] : []),
+    ...(unknown > 0
+      ? [`${inUse > 0 ? unknown : plural(unknown, "item")} ${unknown === 1 ? "is" : "are"} unknown`]
+      : []),
   ];
   return parts.length > 0 ? [`${joinWords(parts)}.`] : [];
 }
