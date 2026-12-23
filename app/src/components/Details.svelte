@@ -86,7 +86,8 @@
             <span class={["select", { code: fact.code }]}
               >{#if fact.term === "Command"}{#each value.split(" ") as word, at (at)}{at > 0 ? " " : ""}<span
                     class="word">{word}</span
-                  >{/each}{:else}{value}{/if}</span
+                  >{/each}{:else if fact.term === "Folder"}{#each value.split(/(?<=[/\\])/) as part, at (at)}{part}<wbr
+                  />{/each}{:else}{value}{/if}</span
             >
             {#if fact.note}<span class="note">{fact.note}</span>{/if}
           </dd>
