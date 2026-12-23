@@ -2,6 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    ffi::OsString,
     io::ErrorKind,
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
@@ -57,16 +58,21 @@ pub fn snapshot() -> Snapshot {
             });
             let mut ports = sockets.ports.remove(&pid).unwrap_or_default();
             ports.sort_by_key(|port| port.port);
+            let (args, moved) = match process.cmd() {
+                cmd if cfg!(target_os = "macos") => cmd.split_at(args_before_environment(cmd)),
+                cmd => (cmd, &[][..]),
+            };
+            let environment = || process.environ().iter().chain(moved);
             RawProcess {
                 pid,
                 parent_pid: process.parent().map(|parent| parent.as_u32()),
                 name: process.name().to_string_lossy().into_owned(),
                 exe: process.exe().filter(|exe| !exe.as_os_str().is_empty()).map(Path::to_owned),
-                args: process.cmd().iter().map(|arg| arg.to_string_lossy().into_owned()).collect(),
+                args: args.iter().map(|arg| arg.to_string_lossy().into_owned()).collect(),
                 // Only processes with a folder can become rows.
                 sockets_known: sockets.known && folder.is_some() && system::shows_sockets(process),
                 service: folder.is_some() && system::is_service(process),
-                agent_mark: agent_mark(process.environ()),
+                agent_mark: agent_mark(environment()),
                 cwd_missing: folder.as_ref().is_some_and(|(_, missing)| *missing),
                 cwd: folder.map(|(path, _)| path),
                 started_at: start_time(process.start_time()),
@@ -125,7 +131,7 @@ fn is_gone(path: &Path) -> bool {
 
 /// Agents mark the environment of the commands they run. Only the names are
 /// looked at, and nothing of the environment is kept.
-fn agent_mark(environment: &[std::ffi::OsString]) -> Option<Agent> {
+fn agent_mark<'a>(environment: impl Iterator<Item = &'a OsString>) -> Option<Agent> {
     let mut found = None;
     for entry in environment {
         let entry = entry.to_string_lossy();
@@ -142,6 +148,28 @@ fn agent_mark(environment: &[std::ffi::OsString]) -> Option<Agent> {
         found = Some(agent);
     }
     found
+}
+
+/// How many of these are really arguments. On macOS the environment follows
+/// them in memory, and `sysinfo` counts only words that are not empty. A
+/// program that blanks its arguments to write a title there, as npm does,
+/// then seems to have its first variables, secrets and all, as arguments.
+/// Dropping a real `CC=gcc` at the end is the lesser evil.
+fn args_before_environment(args: &[OsString]) -> usize {
+    let is_variable = |index: usize, arg: &OsString| {
+        let arg = arg.to_string_lossy();
+        let Some((name, _)) = arg.split_once('=') else { return false };
+        // The first is only one when the whole title is empty.
+        let plain = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        !name.is_empty()
+            && !name.starts_with(['-', '/', '.'])
+            && !name.contains(char::is_whitespace)
+            && !name.contains("://")
+            && (index > 0 || plain)
+    };
+    let variables =
+        args.iter().enumerate().rev().take_while(|(index, arg)| is_variable(*index, arg)).count();
+    args.len() - variables
 }
 
 #[derive(Default)]
@@ -423,11 +451,29 @@ mod tests {
     #[test]
     fn finds_the_mark_of_one_agent() {
         let mark = |entries: &[&str]| {
-            agent_mark(&entries.iter().map(std::ffi::OsString::from).collect::<Vec<_>>())
+            agent_mark(entries.iter().map(OsString::from).collect::<Vec<_>>().iter())
         };
         assert_eq!(mark(&["PATH=/bin", "CLAUDECODE=1"]), Some(Agent::ClaudeCode));
         assert_eq!(mark(&["CLAUDECODE=1", "CODEX_SANDBOX=seatbelt"]), None);
         assert_eq!(mark(&["NOTE=CLAUDECODE=1"]), None);
+    }
+
+    #[test]
+    fn the_environment_is_not_taken_for_arguments() {
+        // What `sysinfo` makes of a macOS process that has written a title.
+        let kept = |args: &[&str]| {
+            args_before_environment(&args.iter().map(OsString::from).collect::<Vec<_>>())
+        };
+        assert_eq!(kept(&["npm run dev", "SHELL=/bin/zsh", "DATABASE=me hunter2"]), 1);
+        assert_eq!(kept(&["claude", "npm_config_//registry.npmjs.org/:_authToken=abc"]), 1);
+        assert_eq!(kept(&["SHELL=/bin/zsh", "HOME=/Users/me"]), 0);
+        // Real arguments.
+        assert_eq!(kept(&["cross-env", "NODE_ENV=dev", "vite"]), 3);
+        assert_eq!(kept(&["api", "--urls=http://localhost:80"]), 2);
+        assert_eq!(kept(&["open", "http://localhost/?a=b"]), 2);
+        assert_eq!(kept(&["psql", "select a = b"]), 2);
+        assert_eq!(kept(&["node", "server.js"]), 2);
+        assert_eq!(kept(&[]), 0);
     }
 
     #[cfg(target_os = "linux")]
