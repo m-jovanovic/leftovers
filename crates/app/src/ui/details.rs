@@ -3,7 +3,7 @@
 use gpui::{
     AnyElement, Context, Div, FontWeight, Role, SharedString, Window, canvas, div, prelude::*, px,
 };
-use leftovers::model::{Agent, Container, Port, Process, PullRequest, Volume, Worktree};
+use leftovers::model::{Agent, Container, Port, Process, PullRequest, Status, Volume, Worktree};
 
 use super::{
     MainView,
@@ -239,7 +239,8 @@ impl MainView {
 
     fn detail_buttons(&mut self, item: &Item, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let mut buttons: Vec<AnyElement> = Vec::new();
-        if self.store.read(cx).cleanable(item) {
+        // Anything less than probably done may still be somebody's work.
+        if item.status == Status::ProbablyDone && self.store.read(cx).cleanable(item) {
             let target = item.target.clone();
             let focus = self.handle(format!("{}:clean", item.id), cx);
             buttons.push(

@@ -19,9 +19,16 @@ use gpui::{App, prelude::*};
 use store::Store;
 
 fn main() {
-    gpui_platform::application().run(|cx: &mut App| {
+    let sample = std::env::args().skip(1).find_map(|argument| {
+        let state = argument.strip_prefix("--sample")?;
+        Some(state.strip_prefix('=').unwrap_or("default").to_owned())
+    });
+    gpui_platform::application().with_assets(ui::Assets).run(move |cx: &mut App| {
         ui::init(cx);
-        let store = cx.new(Store::new);
+        let store = cx.new(|cx| match sample {
+            Some(state) => sample::store(&state, cx),
+            None => Store::new(cx),
+        });
         window::show(&store, cx);
     });
 }

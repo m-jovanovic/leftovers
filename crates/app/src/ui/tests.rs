@@ -1,1 +1,251 @@
 //! What must never go wrong in the window.
+
+use gpui::{
+    AppContext, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+    MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext, point, px, size,
+};
+
+use super::*;
+use crate::{sample, store::Store};
+
+fn open<'a>(
+    state: &str,
+    cx: &'a mut TestAppContext,
+) -> (Entity<MainView>, Entity<Store>, &'a mut VisualTestContext) {
+    cx.update(init);
+    let store = cx.new(|cx| sample::store(state, cx));
+    let (view, cx) = cx.add_window_view({
+        let store = store.clone();
+        |window, cx| MainView::new(store, window, cx)
+    });
+    cx.simulate_resize(size(px(880.), px(640.)));
+    cx.run_until_parked();
+    (view, store, cx)
+}
+
+/// Down and up again, because buttons answer when a key is let go.
+fn press(key: &str, cx: &mut VisualTestContext) {
+    let keystroke = Keystroke { key: key.into(), ..Keystroke::default() };
+    cx.simulate_event(KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(KeyUpEvent { keystroke });
+    cx.run_until_parked();
+}
+
+fn click(name: &'static str, count: usize, cx: &mut VisualTestContext) {
+    let position = cx.debug_bounds(name).expect("it is on screen").center();
+    cx.simulate_event(MouseDownEvent {
+        position,
+        button: MouseButton::Left,
+        modifiers: Modifiers::none(),
+        click_count: count,
+        first_mouse: false,
+    });
+    cx.simulate_event(MouseUpEvent {
+        position,
+        button: MouseButton::Left,
+        modifiers: Modifiers::none(),
+        click_count: count,
+    });
+}
+
+fn focused(name: &str, view: &Entity<MainView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| {
+        view.read(cx).handles.get(name).is_some_and(|handle| handle.is_focused(window))
+    })
+}
+
+fn review_all(store: &Entity<Store>, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        store.update(cx, |store, cx| {
+            let targets = store.all_done_targets();
+            store.review(&targets, cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// Whether anything has run, is running, or could not be told.
+fn untouched(store: &Entity<Store>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| {
+        let store = store.read(cx);
+        store.cleanup.as_ref().is_none_or(|cleanup| {
+            !cleanup.running
+                && cleanup.plans.iter().all(|run| run.done == 0 && run.result.is_none())
+        })
+    })
+}
+
+fn is_open(store: &Entity<Store>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| store.read(cx).cleanup.is_some())
+}
+
+#[gpui::test]
+fn enter_and_space_never_run_what_was_just_opened(cx: &mut TestAppContext) {
+    let (view, store, cx) = open("default", cx);
+    let all = cx.update(|_, cx| store.read(cx).counts().all);
+    for key in ["enter", "space"] {
+        review_all(&store, cx);
+        assert!(focused("cancel-cleanup", &view, cx));
+        press(key, cx);
+        assert!(!is_open(&store, cx), "{key} is Cancel");
+        assert!(untouched(&store, cx));
+    }
+    // A key that was held while the commands opened does not count either.
+    review_all(&store, cx);
+    cx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke { key: "enter".into(), ..Keystroke::default() },
+    });
+    assert!(is_open(&store, cx) && untouched(&store, cx));
+    assert_eq!(cx.update(|_, cx| store.read(cx).counts().all), all);
+}
+
+#[gpui::test]
+fn escape_closes_before_but_not_while_running(cx: &mut TestAppContext) {
+    let (_, store, cx) = open("default", cx);
+    review_all(&store, cx);
+    press("escape", cx);
+    assert!(!is_open(&store, cx) && untouched(&store, cx));
+
+    let (_, store, cx) = open("cleanup-running", cx);
+    press("escape", cx);
+    press("enter", cx);
+    assert!(is_open(&store, cx));
+}
+
+#[gpui::test]
+fn only_a_click_runs_and_only_what_is_ticked(cx: &mut TestAppContext) {
+    let (view, store, cx) = open("default", cx);
+    review_all(&store, cx);
+    let plans = cx.update(|_, cx| store.read(cx).cleanup.as_ref().unwrap().plans.len());
+    assert!(plans > 2);
+
+    // Leaves out the first one with the keyboard.
+    cx.update(|window, cx| {
+        let handle = view.update(cx, |view, cx| view.handle("plan-0", cx));
+        window.focus(&handle, cx);
+    });
+    cx.run_until_parked();
+    press("space", cx);
+    assert!(cx.update(|_, cx| view.read(cx).sheet.left_out.contains(&0)));
+    let kept: Vec<_> = cx.update(|_, cx| {
+        let cleanup = store.read(cx).cleanup.as_ref().unwrap();
+        cleanup.plans[1..].iter().map(|run| run.plan.target.clone()).collect()
+    });
+
+    // The second half of a double click is not a yes.
+    click("run-cleanup", 2, cx);
+    assert!(untouched(&store, cx));
+
+    click("run-cleanup", 1, cx);
+    assert!(!untouched(&store, cx));
+    let ran: Vec<_> = cx.update(|_, cx| {
+        let cleanup = store.read(cx).cleanup.as_ref().unwrap();
+        cleanup.plans.iter().map(|run| run.plan.target.clone()).collect()
+    });
+    assert_eq!(ran, kept);
+}
+
+#[gpui::test]
+fn nothing_can_run_when_everything_is_left_out(cx: &mut TestAppContext) {
+    let (view, store, cx) = open("default", cx);
+    review_all(&store, cx);
+    cx.update(|_, cx| {
+        let plans = store.read(cx).cleanup.as_ref().unwrap().plans.len();
+        view.update(cx, |view, cx| {
+            view.sheet.left_out = (0..plans).collect();
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("run-cleanup").is_none());
+    assert!(untouched(&store, cx));
+}
+
+#[gpui::test]
+fn tab_stays_inside_the_sheet_and_comes_back(cx: &mut TestAppContext) {
+    let (view, store, cx) = open("default", cx);
+    press("down", cx);
+    let first = cx.update(|_, cx| view.read(cx).chosen.clone()).expect("there are rows");
+    assert!(focused(&first, &view, cx));
+
+    review_all(&store, cx);
+    for key in ["tab"; 40] {
+        press(key, cx);
+        assert!(cx.update(|window, cx| {
+            let sheet = view.read(cx).sheet.focus.clone();
+            sheet.contains_focused(window, cx) && !sheet.is_focused(window)
+        }));
+    }
+    press("escape", cx);
+    assert!(focused(&first, &view, cx), "back where it was");
+}
+
+#[gpui::test]
+fn arrows_walk_the_rows(cx: &mut TestAppContext) {
+    let (view, store, cx) = open("huge", cx);
+    let ids: Vec<String> = cx.update(|_, cx| {
+        let groups = store.read(cx).visible();
+        groups.iter().flat_map(|group| &group.items).map(|item| item.id.clone()).collect()
+    });
+    press("down", cx);
+    press("down", cx);
+    assert!(focused(&ids[1], &view, cx));
+    press("up", cx);
+    press("up", cx);
+    assert!(focused(&ids[0], &view, cx));
+    press("end", cx);
+    assert!(focused(&ids[ids.len() - 1], &view, cx), "also a row that was never drawn");
+    press("home", cx);
+    assert!(focused(&ids[0], &view, cx));
+
+    let is_open = |cx: &mut VisualTestContext| cx.update(|_, cx| store.read(cx).open.len() == 1);
+    press("enter", cx);
+    assert!(is_open(cx));
+    press("tab", cx);
+    assert!(!focused(&ids[0], &view, cx), "into the details");
+    press("escape", cx);
+    assert!(!is_open(cx) && focused(&ids[0], &view, cx));
+}
+
+#[gpui::test]
+fn slash_searches_and_escape_clears(cx: &mut TestAppContext) {
+    let (view, store, cx) = open("default", cx);
+    let query = |cx: &mut VisualTestContext| cx.update(|_, cx| store.read(cx).query.clone());
+    cx.simulate_input("/");
+    cx.simulate_input("claude/fix");
+    assert_eq!(query(cx), "claude/fix");
+    assert_eq!(cx.update(|_, cx| view.read(cx).counts.all), 1);
+    press("escape", cx);
+    assert_eq!(query(cx), "");
+    assert_eq!(cx.update(|_, cx| view.read(cx).search.read(cx).text().to_owned()), "");
+}
+
+#[gpui::test]
+fn github_stays_off_until_the_switch_is_pressed(cx: &mut TestAppContext) {
+    let (view, store, cx) = open("github-off", cx);
+    let on = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| store.read(cx).settings.as_ref().is_some_and(|settings| settings.github))
+    };
+    cx.update(|window, cx| view.update(cx, |view, cx| view.open_github_setting(window, cx)));
+    cx.run_until_parked();
+    assert!(!on(cx), "the hint only leads to it");
+    press("space", cx);
+    assert!(on(cx));
+}
+
+#[gpui::test]
+fn draws_every_state_at_every_size(cx: &mut TestAppContext) {
+    for state in sample::STATES {
+        let (_, _, cx) = open(state, cx);
+        for (width, height) in [(420., 480.), (700., 480.), (1600., 1000.)] {
+            cx.simulate_resize(size(px(width), px(height)));
+            cx.run_until_parked();
+            cx.simulate_mouse_move(point(px(200.), px(300.)), None, Modifiers::none());
+            press("tab", cx);
+        }
+    }
+}

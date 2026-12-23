@@ -342,7 +342,7 @@ impl TextInput {
         }
     }
 
-    fn from_utf16(&self, offset: usize) -> usize {
+    fn offset_in_bytes(&self, offset: usize) -> usize {
         let mut units = 0;
         for (at, c) in self.content.char_indices() {
             if units >= offset {
@@ -361,9 +361,9 @@ impl TextInput {
             .sum()
     }
 
-    fn range_from_utf16(&self, range: &Range<usize>) -> Range<usize> {
-        let start = self.from_utf16(range.start);
-        start..self.from_utf16(range.end).max(start)
+    fn range_in_bytes(&self, range: &Range<usize>) -> Range<usize> {
+        let start = self.offset_in_bytes(range.start);
+        start..self.offset_in_bytes(range.end).max(start)
     }
 
     fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
@@ -374,7 +374,7 @@ impl TextInput {
     /// composed, else the selection.
     fn target(&self, range: Option<Range<usize>>) -> Range<usize> {
         range
-            .map(|range| self.range_from_utf16(&range))
+            .map(|range| self.range_in_bytes(&range))
             .or_else(|| self.marked.clone())
             .unwrap_or_else(|| self.selected.clone())
     }
@@ -393,7 +393,7 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let range = self.range_from_utf16(&range);
+        let range = self.range_in_bytes(&range);
         actual.replace(self.range_to_utf16(&range));
         self.content.get(range).map(str::to_owned)
     }
@@ -413,7 +413,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.selected = self.range_from_utf16(&range);
+        self.selected = self.range_in_bytes(&range);
         self.reversed = false;
         window.notify_text_selection_changed(&self.focus);
         cx.notify();
@@ -476,7 +476,7 @@ impl EntityInputHandler for TextInput {
         let start = self.to_utf16(range.start);
         let length = text.encode_utf16().count();
         self.selected = match selected {
-            Some(selected) => self.range_from_utf16(
+            Some(selected) => self.range_in_bytes(
                 &(start + selected.start.min(length)..start + selected.end.min(length)),
             ),
             None => end..end,
@@ -495,7 +495,7 @@ impl EntityInputHandler for TextInput {
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let line = self.line.as_ref()?;
-        let range = self.range_from_utf16(&range);
+        let range = self.range_in_bytes(&range);
         let x = |at| bounds.left() + line.x_for_index(at) - self.scroll;
         Some(Bounds::from_corners(
             point(x(range.start), bounds.top()),
@@ -772,7 +772,7 @@ impl Element for TextLine {
         let focus = self.input.read(cx).focus.clone();
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.input.clone()), cx);
         let line = prepared.line.clone();
-        window.with_content_mask(Some(ContentMask { bounds, ..Default::default() }), |window| {
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
             if let Some(selection) = prepared.selection.take() {
                 window.paint_quad(selection);
             }

@@ -67,12 +67,13 @@ impl MainView {
         let close = self.handle("close-settings", cx);
         let mut sections: Vec<Div> = Vec::new();
         match settings {
-            None => sections.push(div().flex().child(
-                // The file is read again with every scan.
-                button("retry-settings", "Try again", theme, theme.shelf).on_click(cx.listener(
-                    |this, _, _, cx| this.store.update(cx, |store, cx| store.load_settings(cx)),
-                )),
-            )),
+            None => sections.push(
+                div().flex().child(
+                    // The file is read again with every scan.
+                    button("retry-settings", "Try again", theme, theme.shelf)
+                        .on_click(cx.listener(|this, _, _, cx| this.scan(cx))),
+                ),
+            ),
             Some(settings) => {
                 sections.push(self.folders(&settings, theme, cx));
                 sections.push(self.limits(&settings, theme, cx));

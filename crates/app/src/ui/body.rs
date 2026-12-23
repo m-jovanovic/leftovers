@@ -100,10 +100,11 @@ impl MainView {
                     .max_w_full()
                     .child(words),
             )
-            .child(
-                button("show-everything", "Show everything", theme, theme.shelf)
-                    .on_click(cx.listener(|this, _, _, cx| this.show_everything(cx))),
-            )
+            .child(button("show-everything", "Show everything", theme, theme.shelf).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.store.update(cx, crate::store::Store::show_everything)
+                }),
+            ))
     }
 
     fn nothing_found(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {

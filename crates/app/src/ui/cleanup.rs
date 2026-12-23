@@ -243,7 +243,7 @@ impl MainView {
                 let done = finished_steps(&cleanup.plans);
                 let share = done as f32 / commands.max(1) as f32;
                 let label = format!("Running command {} of {commands}", (done + 1).min(commands));
-                bar.justify_start().child(busy_icon(theme.ink_soft, cx)).child(label.clone()).child(
+                bar.justify_start().child(label.clone()).child(
                     div()
                         .id("cleanup-progress")
                         .role(Role::ProgressIndicator)
@@ -315,10 +315,7 @@ impl MainView {
             let (mark, state) = match &run.result {
                 Some(Ok(())) => (mark(Icon::Check, theme.ink), "done"),
                 Some(Err(_)) => (mark(Icon::Close, theme.alarm), "did not finish"),
-                None if current => (
-                    div().flex_none().size(px(18.)).p(px(1.)).child(busy_icon(theme.ink, cx)),
-                    "running",
-                ),
+                None if current => (div().flex_none().size(px(18.)), "running"),
                 None => (div().flex_none().size(px(18.)), "waiting"),
             };
             heading(mark)

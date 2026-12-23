@@ -64,7 +64,7 @@ pub struct MainView {
     search: Entity<TextInput>,
 
     // What the store shows, worked out once for each change.
-    groups: Vec<Group>,
+    groups: Rc<[Group]>,
     counts: Counts,
     /// `None` when nothing was found or nothing was scanned.
     summary: Option<Summary>,
@@ -121,7 +121,7 @@ impl MainView {
         let mut this = Self {
             focus,
             search,
-            groups: Vec::new(),
+            groups: Rc::default(),
             counts: Counts::default(),
             summary: None,
             lines: Vec::new(),
@@ -192,13 +192,6 @@ impl MainView {
         self.copied.as_ref().is_some_and(|(name, _)| name == button)
     }
 
-    fn show_everything(&mut self, cx: &mut Context<Self>) {
-        self.store.update(cx, |store, cx| {
-            store.set_filter(Filter::All, cx);
-            store.set_query(String::new(), cx);
-        });
-    }
-
     fn scan(&mut self, cx: &mut Context<Self>) {
         self.store.update(cx, |store, cx| store.scan(Order::Keep, cx));
     }
@@ -222,7 +215,7 @@ impl MainView {
             self.warnings_open = false;
             cx.notify();
         } else if !store.query.is_empty() || store.filter != Filter::All {
-            self.show_everything(cx);
+            self.store.update(cx, Store::show_everything);
         } else {
             window.focus(&self.focus, cx);
         }
