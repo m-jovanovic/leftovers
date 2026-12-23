@@ -114,8 +114,26 @@
     color: var(--ink);
   }
 
+  dialog[open] {
+    animation: arrive 180ms cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
+
   dialog::backdrop {
     background: rgb(11 21 27 / 45%);
+    animation: dim 180ms;
+  }
+
+  @keyframes arrive {
+    from {
+      transform: translateX(32px);
+      opacity: 0;
+    }
+  }
+
+  @keyframes dim {
+    from {
+      background: rgb(11 21 27 / 0%);
+    }
   }
 
   .sheet {
