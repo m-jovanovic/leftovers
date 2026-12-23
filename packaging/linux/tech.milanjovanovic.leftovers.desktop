@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Leftovers
+Comment=Shows what coding agents leave behind
+Exec=leftovers-app
+Icon=tech.milanjovanovic.leftovers
+StartupWMClass=tech.milanjovanovic.leftovers
+Terminal=false
+Categories=Development;

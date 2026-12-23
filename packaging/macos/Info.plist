@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>tech.milanjovanovic.leftovers</string>
+  <key>CFBundleName</key>
+  <string>Leftovers</string>
+  <key>CFBundleDisplayName</key>
+  <string>Leftovers</string>
+  <key>CFBundleExecutable</key>
+  <string>leftovers-app</string>
+  <key>CFBundleIconFile</key>
+  <string>icon</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <!-- package.sh fills in the two versions. -->
+  <key>CFBundleShortVersionString</key>
+  <string>0</string>
+  <key>CFBundleVersion</key>
+  <string>0</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.developer-tools</string>
+  <!-- The oldest version that GPUI's Metal shaders are made for. -->
+  <key>LSMinimumSystemVersion</key>
+  <string>12.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <!-- A menu bar app: no Dock icon, not even for a moment at launch. -->
+  <key>LSUIElement</key>
+  <true/>
+  <!-- Shown when macOS asks whether the scan may look in these folders. -->
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Leftovers looks for git worktrees here.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Leftovers looks for git worktrees here.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Leftovers looks for git worktrees here.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>Leftovers looks for git worktrees here.</string>
+</dict>
+</plist>
