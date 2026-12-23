@@ -18,7 +18,7 @@
   let { item, store }: { item: Item; store: Store } = $props();
 
   const when = (at: number | null) =>
-    at === null ? "Not known" : `${fullDate(at)} (${timeAgo(at, store.now)})`;
+    at === null ? "Not known" : `${fullDate(at)} (${timeAgo(at, store.listedAt)})`;
 
   const GONE = "no longer there";
 

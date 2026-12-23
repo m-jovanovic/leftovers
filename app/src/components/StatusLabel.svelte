@@ -3,10 +3,11 @@
   import { STATUS_LABEL } from "../lib/items";
   import type { Status } from "../lib/types";
 
-  let { status, at, now }: { status: Status; at: number | null; now: number } = $props();
+  let { status, at, now, written }: { status: Status; at: number | null; now: number; written: string } =
+    $props();
 </script>
 
-<span class="label {status}">
+<span class="label {status}" title={written}>
   <span class="band">{STATUS_LABEL[status]}</span>
   <span class="written">
     {#if at === null}

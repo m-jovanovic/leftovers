@@ -1,6 +1,6 @@
 <script lang="ts">
   import { slide } from "svelte/transition";
-  import { longAge } from "../lib/format";
+  import { fullDate, longAge } from "../lib/format";
   import { AGENT_LABEL, STATUS_LABEL, type Item } from "../lib/items";
   import { motion } from "../lib/motion";
   import type { Store } from "../lib/store.svelte";
@@ -31,11 +31,17 @@
       item.at === null
         ? ""
         : item.kind === "worktree"
-          ? `last changed ${longAge(item.at, store.now)} ago`
-          : `started ${longAge(item.at, store.now)} ago`,
+          ? `last changed ${longAge(item.at, store.listedAt)} ago`
+          : `started ${longAge(item.at, store.listedAt)} ago`,
     ]
       .filter(Boolean)
       .join(", "),
+  );
+
+  const written = $derived(
+    item.at === null
+      ? "The date could not be read"
+      : `${item.kind === "worktree" ? "Last changed" : "Started"} ${fullDate(item.at)}`,
   );
 
   function onkeydown(event: KeyboardEvent) {
@@ -58,7 +64,7 @@
     onclick={() => store.toggle(item.id)}
     {onfocus}
   >
-    <StatusLabel status={item.status} at={item.at} now={store.now} />
+    <StatusLabel status={item.status} at={item.at} now={store.listedAt} {written} />
     <span class="main">
       <span class="name">
         <Icon name={item.kind} />

@@ -30,6 +30,8 @@ export class Store {
   query = $state("");
   open = new SvelteSet<string>();
   now = $state(Date.now());
+  /** Ages in the list are counted to here, so they always agree with the reasons beside them. */
+  listedAt = $derived(this.scannedAt ?? this.now);
 
   found = $derived(search(this.groups ?? [], this.query));
   counts = $derived(countByStatus(this.found));
