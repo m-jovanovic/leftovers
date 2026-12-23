@@ -194,6 +194,15 @@ fn recent_activity_is_in_use() {
         assert_is(&sandbox.only(), Status::InUse, "Changed 3 hours ago");
     }
 
+    // Where git's "reftable" format records commits and checkouts.
+    age(&path, 9);
+    let tables = git_dir.join("reftable");
+    fs::create_dir(&tables).unwrap();
+    fs::write(tables.join("tables.list"), "").unwrap();
+    set_time(&tables.join("tables.list"), hours_ago(3));
+    assert_is(&sandbox.only(), Status::InUse, "Changed 3 hours ago");
+    fs::remove_dir_all(&tables).unwrap();
+
     // The index changes when anyone merely looks.
     age(&path, 9);
     set_time(&git_dir.join("index"), hours_ago(3));

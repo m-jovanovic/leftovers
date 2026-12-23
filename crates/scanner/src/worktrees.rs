@@ -254,14 +254,24 @@ fn last_activity(
 
     let mut newest = modified(folder).map_err(explain)?;
     newest = newest.max(time(fs::metadata(git_dir.join("HEAD"))).map_err(explain)?);
-    match time(fs::metadata(git_dir.join("logs").join("HEAD"))) {
-        Ok(moved) => newest = newest.max(moved),
-        // Nothing was committed or checked out here yet.
-        Err(error) if is_gone(&error) && git.keeps_reflogs() => {}
-        Err(error) if is_gone(&error) => {
-            return Err("git keeps no history of it".into());
+    // Rewritten by every commit and checkout; which one depends on how the
+    // repository stores its branches.
+    let history = [git_dir.join("logs").join("HEAD"), git_dir.join("reftable").join("tables.list")];
+    let mut has_history = false;
+    for file in history {
+        match time(fs::metadata(file)) {
+            Ok(moved) => {
+                newest = newest.max(moved);
+                has_history = true;
+            }
+            Err(error) if is_gone(&error) => {}
+            Err(error) => return Err(explain(error)),
         }
-        Err(error) => return Err(explain(error)),
+    }
+    // With reflogs on, none means that nothing was committed or checked out
+    // here yet.
+    if !has_history && !git.keeps_reflogs() {
+        return Err("git keeps no history of it".into());
     }
     for file in files.iter().take(MAX_TIMES) {
         let file = path.join(file);
