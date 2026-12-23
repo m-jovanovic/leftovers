@@ -18,7 +18,10 @@ A free, open source tray app that shows what coding agents (Claude Code, Codex, 
 | `crates/scanner/src/model.rs` | What a scan finds. Shared by the app and `--json`. |
 | `crates/scanner/src/cleanup.rs` | Turns findings into exact commands and runs them once the person agrees. |
 | `crates/app` | The tray app, all Rust. The window is drawn with [GPUI](https://gpui.rs). |
-| `crates/app/src/store.rs` | The app's state. `ui/` draws it, `tray` and `window.rs` keep it alive. |
+| `crates/app/src/store.rs` | The app's state. `ui/` draws it, `tray/` and `window.rs` keep it alive. |
+| `crates/app/src/quit.rs` | What happens to running commands when the app ends. |
+| `crates/app/icons` | The icons, drawn in `icon.svg` and `tray.svg`. |
+| `packaging` | One script per system that makes its installers. |
 
 ## Status rules
 
@@ -50,7 +53,10 @@ cargo run -- --root ~/code          # scan and print a summary
 cargo run -- --root ~/code --json
 cargo run -p leftovers-app          # the app
 cargo run -p leftovers-app -- --sample   # the window with made-up data
+packaging/linux/package.sh          # installers in target/installers; also macos, windows
 ```
+
+On Linux the app needs `libxcb1-dev` and `libxkbcommon-x11-dev` to build. On macOS the Xcode command line tools are enough. On Windows it needs the Windows SDK.
 
 ## Working here
 

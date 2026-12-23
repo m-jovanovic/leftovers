@@ -97,6 +97,8 @@ cargo test              # the scanner
 cargo test --workspace  # the app too
 ```
 
+To make installers, run `packaging/linux/package.sh`, or the one for macOS or Windows. They end up in `target/installers`.
+
 ## Known limits
 
 - With GitHub switched off, a branch that was squash-merged and then deleted on the remote looks unpushed, because its own commits are on no remote branch.
@@ -107,6 +109,7 @@ cargo test --workspace  # the app too
 - A container is linked to a project by its Compose or dev container labels, or by a folder it mounts. Without those it is listed without a project.
 - If you moved a project, its old containers look as if their folder was deleted.
 - On Windows, worktrees and processes inside WSL are not scanned, and containers started from a folder inside WSL are listed without a project.
+- On some Linux desktops, such as GNOME with the AppIndicator extension, a click on the tray icon opens its menu. Choose Open Leftovers there. Desktops without tray icons get only the window, and closing it quits the app.
 
 ## Licence
 
