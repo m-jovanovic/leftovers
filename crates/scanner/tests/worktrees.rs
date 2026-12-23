@@ -465,6 +465,20 @@ fn submodules_are_unknown() {
 }
 
 #[test]
+fn an_unfinished_patch_is_not_called_a_rebase() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("patched");
+    commit(&path, "x\n");
+    git(&path, &["format-patch", "-1", "-o", ".."]);
+    commit(&path, "y\n");
+    push(&path);
+    let (worked, _) = try_git(&path, &["am", "../0001-Change.patch"]);
+    assert!(!worked);
+    age(&path, 9);
+    assert_is(&sandbox.only(), Status::Unknown, "Unfinished patch, idle 9 days");
+}
+
+#[test]
 fn a_submodule_taken_out_of_the_index_is_a_change() {
     let sandbox = Sandbox::new();
     let path = sandbox.worktree("trimmed");

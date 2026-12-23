@@ -230,6 +230,8 @@ fn own_git_dir(path: &Path, common_dir: &Path) -> Result<PathBuf, String> {
 fn unfinished(git_dir: &Path) -> Option<&'static str> {
     [
         ("rebase-merge", "rebase"),
+        // From "git am".
+        ("rebase-apply/applying", "patch"),
         ("rebase-apply", "rebase"),
         ("MERGE_HEAD", "merge"),
         ("CHERRY_PICK_HEAD", "cherry-pick"),
