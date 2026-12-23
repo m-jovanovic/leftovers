@@ -64,10 +64,9 @@ fn main() -> ExitCode {
 }
 
 fn print_json(report: &Report) -> io::Result<()> {
-    let mut json = serde_json::to_vec(report)?;
-    json.push(b'\n');
+    let json = text::json(report)?;
     let mut out = io::stdout().lock();
-    out.write_all(&json)?;
+    out.write_all(json.as_bytes())?;
     out.flush()
 }
 

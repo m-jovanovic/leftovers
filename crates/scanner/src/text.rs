@@ -173,12 +173,28 @@ fn count(n: usize, one: &str, many: &str) -> String {
 /// Drops characters that could steer the terminal or reorder the text. Branch
 /// and file names come from anyone who can push to a repository.
 pub fn clean(text: &str) -> String {
-    text.chars()
-        .filter(|c| {
-            !c.is_control()
-                && !matches!(c, '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
-        .collect()
+    text.chars().filter(|c| !steers(*c)).collect()
+}
+
+/// The report as one line of JSON, with such characters written as `\u009b`.
+/// JSON itself only asks for that below U+0020.
+pub fn json(report: &Report) -> serde_json::Result<String> {
+    let json = serde_json::to_string(report)?;
+    let mut out = String::with_capacity(json.len() + 1);
+    for c in json.chars() {
+        if steers(c) {
+            out += &format!("\\u{:04x}", u32::from(c));
+        } else {
+            out.push(c);
+        }
+    }
+    out.push('\n');
+    Ok(out)
+}
+
+fn steers(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 fn truncate(text: &str, width: usize) -> String {
@@ -328,7 +344,7 @@ app  {path}
         let project = &mut report.projects[0];
         project.name = "a\x1b]0;title\x07pp".into();
         project.path = "/code/\x1b[2Japp".into();
-        project.worktrees[0].branch = Some("fix\x1b[31m\r\n\u{9b}1m\u{202e}login".into());
+        project.worktrees[0].branch = Some("fix\x1b[31m\r\n\u{9b}1m\u{202e}\u{61c}login".into());
         project.worktrees[0].reason = "Locked: \x1b[8mhidden".into();
         project.worktrees[1].name = "\x1b[5mx".into();
         project.worktrees[1].head = Some("\x1b[5m1".into());
@@ -336,6 +352,12 @@ app  {path}
         let text = render(&report, &[], false);
         assert!(text.chars().all(|c| c == '\n' || !clean(&c.to_string()).is_empty()), "{text:?}");
         assert!(text.contains("fix[31m1mlogin"));
+
+        let text = json(&report).unwrap();
+        assert!(text.trim_end().chars().all(|c| !steers(c)), "{text:?}");
+        let read: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let branch = report.projects[0].worktrees[0].branch.as_deref();
+        assert_eq!(read["projects"][0]["worktrees"][0]["branch"].as_str(), branch);
     }
 
     #[test]
