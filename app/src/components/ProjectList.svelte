@@ -59,10 +59,15 @@
     font-weight: 680;
     font-stretch: 92%;
     line-height: 20px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
+  /* The path gives way before the name does. */
   .path {
+    flex: 0 1000 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -71,6 +76,7 @@
   }
 
   .contents {
+    flex: none;
     margin-left: auto;
     white-space: nowrap;
     color: var(--ink-soft);
