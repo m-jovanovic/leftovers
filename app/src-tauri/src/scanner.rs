@@ -270,9 +270,11 @@ mod tests {
     /// The stub in examples/stub-scanner.rs, which `cargo test` builds. It does
     /// what the first root says.
     fn stub() -> PathBuf {
+        // How deep Cargo puts test programs differs between its versions.
         let tests = std::env::current_exe().unwrap();
-        let name = format!("stub-scanner{}", std::env::consts::EXE_SUFFIX);
-        tests.parent().unwrap().with_file_name("examples").join(name)
+        let name = format!("examples/stub-scanner{}", std::env::consts::EXE_SUFFIX);
+        let found = tests.ancestors().map(|folder| folder.join(&name)).find(|stub| stub.is_file());
+        found.expect("cargo test builds the stub")
     }
 
     fn scanner(seconds: u64) -> Scanner {
@@ -358,6 +360,7 @@ mod tests {
             thread::spawn(move || scanner.scan(&doing(&["hang"])))
         };
         while scanner.child.lock().unwrap().is_none() {
+            assert!(!request.is_finished(), "{:?}", request.join());
             thread::sleep(POLL);
         }
         scanner.stop();
