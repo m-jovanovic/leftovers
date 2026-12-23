@@ -55,8 +55,8 @@ pub struct RawProcess {
     /// Its ports and their connections could be read. Without this, no ports
     /// does not mean that nothing is connected.
     pub sockets_known: bool,
-    /// The system runs it as a service.
-    pub service: bool,
+    /// The system runs it as a service. `None` when it would not say.
+    pub service: Option<bool>,
     /// The agent whose mark is in its environment. Outlives the agent.
     pub agent_mark: Option<Agent>,
 }
@@ -193,8 +193,11 @@ impl Group<'_> {
             Origin::Service(Some(name)) => {
                 return unknown(format!("Runs in the background under {name}"));
             }
-            _ if root.service => return unknown("Runs as a service".to_owned()),
+            _ if root.service == Some(true) => return unknown("Runs as a service".to_owned()),
             Origin::Unclear => return unknown("Could not tell what started it".to_owned()),
+            _ if root.service.is_none() => {
+                return unknown("Could not tell whether it runs as a service".to_owned());
+            }
             _ => {}
         }
         // An agent may outlive the shell it started something with.

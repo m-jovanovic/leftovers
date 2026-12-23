@@ -71,7 +71,7 @@ pub fn snapshot() -> Snapshot {
                 args: args.iter().map(|arg| arg.to_string_lossy().into_owned()).collect(),
                 // Only processes with a folder can become rows.
                 sockets_known: sockets.known && folder.is_some() && system::shows_sockets(process),
-                service: folder.is_some() && system::is_service(process),
+                service: system::is_service(process.pid().as_u32(), environment()),
                 agent_mark: agent_mark(environment()),
                 cwd_missing: folder.as_ref().is_some_and(|(_, missing)| *missing),
                 cwd: folder.map(|(path, _)| path),
@@ -148,6 +148,22 @@ fn agent_mark<'a>(environment: impl Iterator<Item = &'a OsString>) -> Option<Age
         found = Some(agent);
     }
     found
+}
+
+/// launchd names the job in its environment. Apps get `application.<name>`
+/// and terminals pass on `0`. `None` when the environment is hidden, as it is
+/// for programs that come with macOS, such as `/bin/bash`.
+#[cfg_attr(all(target_os = "linux", not(test)), expect(dead_code))]
+fn is_launchd_job<'a>(environment: impl Iterator<Item = &'a OsString>) -> Option<bool> {
+    let mut readable = false;
+    for entry in environment {
+        let entry = entry.to_string_lossy();
+        if let Some(name) = entry.strip_prefix("XPC_SERVICE_NAME=") {
+            return Some(!name.is_empty() && name != "0" && !name.starts_with("application."));
+        }
+        readable |= entry.starts_with("PATH=");
+    }
+    readable.then_some(false)
 }
 
 /// How many of these are really arguments. On macOS the environment follows
@@ -265,7 +281,7 @@ fn ports(listening: &[(u32, SocketAddr)], established: &[SocketAddr]) -> HashMap
 #[cfg(target_os = "linux")]
 mod system {
     use std::{
-        ffi::OsStr,
+        ffi::{OsStr, OsString},
         fs,
         net::{Ipv4Addr, Ipv6Addr, SocketAddr},
         os::unix::ffi::OsStrExt,
@@ -288,9 +304,9 @@ mod system {
             && network(&process.pid().to_string()).is_some_and(|own| Some(own) == network("self"))
     }
 
-    pub fn is_service(process: &sysinfo::Process) -> bool {
-        fs::read_to_string(format!("/proc/{}/cgroup", process.pid()))
-            .is_ok_and(|groups| groups.lines().any(is_service_group))
+    pub fn is_service<'a>(pid: u32, _: impl Iterator<Item = &'a OsString>) -> Option<bool> {
+        let groups = fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+        Some(groups.lines().any(is_service_group))
     }
 
     /// `0::/system.slice/app.service`. A login session is
@@ -360,6 +376,7 @@ mod system {
 #[cfg(not(target_os = "linux"))]
 mod system {
     use std::{
+        ffi::OsString,
         net::SocketAddr,
         path::{Path, PathBuf},
     };
@@ -376,15 +393,12 @@ mod system {
         cfg!(windows) || process.open_files().is_some_and(|count| count > 0)
     }
 
-    /// launchd names the job in its environment. Apps get
-    /// `application.<name>` and terminals pass on `0`.
-    pub fn is_service(process: &sysinfo::Process) -> bool {
-        cfg!(target_os = "macos")
-            && process.environ().iter().any(|entry| {
-                entry.to_string_lossy().strip_prefix("XPC_SERVICE_NAME=").is_some_and(|name| {
-                    !name.is_empty() && name != "0" && !name.starts_with("application.")
-                })
-            })
+    pub fn is_service<'a>(
+        _pid: u32,
+        environment: impl Iterator<Item = &'a OsString>,
+    ) -> Option<bool> {
+        // On Windows a service has a living parent that says so.
+        if cfg!(windows) { Some(false) } else { super::is_launchd_job(environment) }
     }
 
     pub fn established() -> Option<Result<Vec<SocketAddr>, std::io::Error>> {
@@ -456,6 +470,21 @@ mod tests {
         assert_eq!(mark(&["PATH=/bin", "CLAUDECODE=1"]), Some(Agent::ClaudeCode));
         assert_eq!(mark(&["CLAUDECODE=1", "CODEX_SANDBOX=seatbelt"]), None);
         assert_eq!(mark(&["NOTE=CLAUDECODE=1"]), None);
+    }
+
+    #[test]
+    fn a_hidden_environment_may_be_that_of_a_service() {
+        let job = |entries: &[&str]| {
+            is_launchd_job(entries.iter().map(OsString::from).collect::<Vec<_>>().iter())
+        };
+        assert_eq!(job(&["PATH=/bin", "XPC_SERVICE_NAME=homebrew.mxcl.redis"]), Some(true));
+        assert_eq!(job(&["PATH=/bin", "XPC_SERVICE_NAME=0"]), Some(false));
+        let app = "XPC_SERVICE_NAME=application.com.googlecode.iterm2.1.2";
+        assert_eq!(job(&[app, "PATH=/bin"]), Some(false));
+        // Over SSH there is no name.
+        assert_eq!(job(&["PATH=/bin"]), Some(false));
+        assert_eq!(job(&[]), None);
+        assert_eq!(job(&["ptr_munge=", "main_stack="]), None);
     }
 
     #[test]

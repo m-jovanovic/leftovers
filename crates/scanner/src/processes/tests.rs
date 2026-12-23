@@ -26,6 +26,7 @@ fn process(pid: u32, parent: u32, args: &[&str]) -> RawProcess {
         started_at: Some(NOW - 3 * DAY),
         memory_bytes: 10,
         sockets_known: true,
+        service: Some(false),
         ..RawProcess::default()
     }
 }
@@ -385,8 +386,13 @@ fn doubt_is_never_probably_done() {
         ),
         (
             "a systemd service",
-            snapshot_of(vec![init(), vite(1).with(|p| p.service = true)]),
+            snapshot_of(vec![init(), vite(1).with(|p| p.service = Some(true))]),
             "Runs as a service",
+        ),
+        (
+            "its environment is hidden, as Apple's own programs do",
+            snapshot_of(vec![init(), vite(1).with(|p| p.service = None)]),
+            "Could not tell whether it runs as a service",
         ),
     ];
     for (case, snapshot, reason) in cases {
@@ -858,6 +864,7 @@ fn starts_and_finds_a_real_server() {
     assert_eq!(found.cwd.as_ref(), Some(&expected_cwd));
     assert!(!found.cwd_missing);
     assert!(found.sockets_known);
+    assert!(found.service.is_some());
     assert_eq!(found.parent_pid, Some(std::process::id()));
     assert_eq!(found.agent_mark, Some(Agent::ClaudeCode));
     assert!(found.args.iter().any(|arg| arg == "processes::tests::helper_server"));
