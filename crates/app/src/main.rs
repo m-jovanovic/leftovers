@@ -3,6 +3,8 @@
 // Until every part of the skeleton is filled in.
 #![allow(dead_code)]
 
+#[cfg(test)]
+mod fixtures;
 mod format;
 mod items;
 mod settings;

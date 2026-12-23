@@ -3008,8 +3008,11 @@ dependencies = [
 name = "leftovers-app"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
+ "dirs",
  "gpui",
  "gpui_platform",
+ "jiff",
  "leftovers",
  "serde",
  "serde_json",
