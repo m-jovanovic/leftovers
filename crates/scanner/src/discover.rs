@@ -304,8 +304,10 @@ fn may_exist(path: &Path) -> bool {
     path.try_exists().unwrap_or(true)
 }
 
-/// Git's pointer files hold one path, so a long one is something else.
+/// Git's pointer files hold one path, so a long one is something else. So is
+/// a pipe, which would keep us waiting.
 fn read_short(path: &Path) -> Option<String> {
+    fs::metadata(path).ok().filter(fs::Metadata::is_file)?;
     let mut text = String::new();
     File::open(path).ok()?.take(64 * 1024).read_to_string(&mut text).ok()?;
     Some(text)
@@ -555,6 +557,19 @@ mod tests {
         std::os::unix::fs::symlink(tree.path("elsewhere"), code.join("link")).unwrap();
         std::os::unix::fs::symlink(&code, code.join("loop")).unwrap();
         assert_found(&tree.roots(&["code"]), &[]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn does_not_wait_for_a_pipe() {
+        let tree = Tree::new();
+        let app = tree.git_file("code/app", Path::new("../elsewhere"));
+        let pipe = tree.folder("code/elsewhere").join("commondir");
+        assert!(std::process::Command::new("mkfifo").arg(pipe).status().unwrap().success());
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sender.send(tree.roots(&["code"])));
+        let found = receiver.recv_timeout(std::time::Duration::from_secs(20)).expect("it hangs");
+        assert_found(&found, &[&app]);
     }
 
     #[test]
