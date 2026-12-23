@@ -7,6 +7,7 @@
 mod fixtures;
 mod format;
 mod items;
+mod sample;
 mod settings;
 mod store;
 mod summary;
