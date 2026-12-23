@@ -3,8 +3,11 @@
 //! network.
 
 pub mod agents;
+pub mod cleanup;
 pub mod discover;
+pub mod docker;
 pub mod git;
+pub mod github;
 pub mod model;
 pub mod paths;
 pub mod processes;
@@ -28,6 +31,8 @@ pub struct Options {
     /// Folders to search for repositories.
     pub roots: Vec<PathBuf>,
     pub limits: Limits,
+    /// Ask GitHub which pull requests were merged. Uses the network.
+    pub github: bool,
 }
 
 /// What the status rules need to know besides the item itself.
@@ -36,18 +41,24 @@ pub struct Context {
     /// Milliseconds since the Unix epoch.
     pub now: i64,
     pub limits: Limits,
+    /// Whether GitHub may be asked about merged pull requests.
+    pub github: bool,
 }
 
 pub fn scan(options: &Options) -> Report {
     let started = Instant::now();
-    let ctx = Context { now: now_ms(), limits: options.limits };
+    let ctx = Context { now: now_ms(), limits: options.limits, github: options.github };
 
-    let snapshot = processes::snapshot();
+    let (snapshot, containers) = std::thread::scope(|scope| {
+        let containers = scope.spawn(docker::snapshot);
+        (processes::snapshot(), containers.join().unwrap_or_default())
+    });
     let mut warnings = snapshot.warnings.clone();
 
-    let process_dirs: Vec<PathBuf> =
+    let mut dirs: Vec<PathBuf> =
         snapshot.processes.iter().filter_map(|process| process.cwd.clone()).collect();
-    let found = discover::find_repos(&options.roots, &process_dirs);
+    dirs.extend(containers.folders());
+    let found = discover::find_repos(&options.roots, &dirs);
     warnings.extend(found.warnings);
 
     let mut seen = HashSet::new();
@@ -83,11 +94,14 @@ pub fn scan(options: &Options) -> Report {
         })
         .collect();
     let rows = processes::rows(&snapshot, &places, &ctx);
+    let docker = docker::assign(containers, &places, &ctx);
+    warnings.extend(docker.warnings);
 
     let projects = repos
         .into_iter()
         .zip(rows)
-        .map(|(repo, processes)| Project {
+        .zip(docker.projects)
+        .map(|((repo, processes), docker)| Project {
             name: repo
                 .path
                 .file_name()
@@ -96,8 +110,13 @@ pub fn scan(options: &Options) -> Report {
             path: repo.path,
             worktrees: repo.worktrees,
             processes,
+            docker,
         })
-        .filter(|project| !project.worktrees.is_empty() || !project.processes.is_empty())
+        .filter(|project| {
+            !project.worktrees.is_empty()
+                || !project.processes.is_empty()
+                || !project.docker.is_empty()
+        })
         .collect();
 
     Report {
@@ -106,6 +125,7 @@ pub fn scan(options: &Options) -> Report {
         duration_ms: started.elapsed().as_millis() as u64,
         limits: options.limits,
         projects,
+        other: docker.other,
         warnings,
     }
 }

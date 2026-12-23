@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use crate::{
     Context, agents,
-    model::{Agent, Port, Process, Status},
+    model::{Agent, Member, Port, Process, Status},
     paths,
 };
 use kind::agent_name;
@@ -115,7 +115,12 @@ pub fn rows(snapshot: &Snapshot, places: &[Place], ctx: &Context) -> Vec<Vec<Pro
                 Origin::Living(name) | Origin::Service(Some(name)) => Some(name),
                 _ => None,
             },
-            child_count: members.len() as u32 - 1,
+            children: members
+                .iter()
+                .filter(|&&member| member != root)
+                .map(|&member| &snapshot.processes[member])
+                .map(|member| Member { pid: member.pid, started_at: member.started_at })
+                .collect(),
             memory_bytes: members.iter().map(|&i| snapshot.processes[i].memory_bytes).sum(),
             folder_missing: process.cwd_missing,
             ports,

@@ -77,7 +77,8 @@ fn windows(processes: Vec<RawProcess>) -> Snapshot {
 
 fn rows_of(snapshot: &Snapshot) -> Vec<Process> {
     let places = [Place { project: APP.into(), worktrees: vec![FIX.into()] }];
-    rows(snapshot, &places, &Context { now: NOW, limits: Limits::default() }).remove(0)
+    rows(snapshot, &places, &Context { now: NOW, limits: Limits::default(), github: false })
+        .remove(0)
 }
 
 fn one(processes: Vec<RawProcess>) -> Process {
@@ -116,7 +117,7 @@ fn npm_and_everything_under_it_is_one_row() {
             &["/code/app/node_modules/@esbuild/linux-x64/bin/esbuild", "--service=0.25"],
         ),
     ]);
-    assert_eq!((row.pid, row.name.as_str(), row.child_count), (20, "npm run dev", 3));
+    assert_eq!((row.pid, row.name.as_str(), row.children.len()), (20, "npm run dev", 3));
     assert_eq!(row.memory_bytes, 40);
     assert_eq!(
         row.ports.iter().map(|port| (port.port, port.pid)).collect::<Vec<_>>(),
@@ -143,7 +144,7 @@ fn aspire_and_its_services_are_one_row() {
         ]
     };
     let row = one(aspire(5));
-    assert_eq!((row.pid, row.name.as_str(), row.child_count), (20, "dotnet run", 5));
+    assert_eq!((row.pid, row.name.as_str(), row.children.len()), (20, "dotnet run", 5));
     assert_eq!(row.ports[0].pid, 25);
     check(&row, Status::InUse, "Started by tmux, still open", Some("tmux"));
 
@@ -596,7 +597,7 @@ fn a_controlled_browser_is_one_row() {
         process(6, 5, &[chromium, "--type=renderer"]).cwd("/"),
         process(7, 1, &["/x/chrome_crashpad_handler"]),
     ]);
-    assert_eq!((row.pid, row.name.as_str(), row.child_count), (5, "Chromium", 1));
+    assert_eq!((row.pid, row.name.as_str(), row.children.len()), (5, "Chromium", 1));
     assert_eq!(row.status, Status::ProbablyDone);
 }
 
@@ -640,7 +641,7 @@ fn agents_editors_and_folders_end_a_row() {
         // In no project at all, so it stays with its parent.
         process(10, 9, &["postgres"]).cwd("/var/lib").port(5432, 0),
     ]));
-    let mut found: Vec<_> = rows.iter().map(|row| (row.pid, row.child_count)).collect();
+    let mut found: Vec<_> = rows.iter().map(|row| (row.pid, row.children.len())).collect();
     found.sort();
     assert_eq!(found, [(5, 0), (8, 0), (9, 1)]);
 }

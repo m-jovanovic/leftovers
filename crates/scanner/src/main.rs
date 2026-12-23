@@ -39,6 +39,10 @@ struct Args {
     /// Hours an abandoned process must have run before it is probably done
     #[arg(long, value_name = "HOURS", default_value_t = Limits::default().process_age_hours)]
     process_age_hours: u32,
+
+    /// Ask GitHub, through `gh`, which pull requests were merged
+    #[arg(long)]
+    github: bool,
 }
 
 fn main() -> ExitCode {
@@ -49,6 +53,7 @@ fn main() -> ExitCode {
             worktree_idle_hours: args.worktree_idle_hours,
             process_age_hours: args.process_age_hours,
         },
+        github: args.github,
     };
     let report = scan(&options);
 

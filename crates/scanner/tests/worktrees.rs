@@ -73,7 +73,7 @@ impl Sandbox {
 
 fn scan(dir: &Path, snapshot: &Snapshot) -> Repo {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;
-    scan_repo(dir, snapshot, &Context { now, limits: Limits::default() }).unwrap()
+    scan_repo(dir, snapshot, &Context { now, limits: Limits::default(), github: false }).unwrap()
 }
 
 fn try_git(dir: &Path, args: &[&str]) -> (bool, String) {

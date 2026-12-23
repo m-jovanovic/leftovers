@@ -231,6 +231,7 @@ mod tests {
             duration_ms: 0,
             limits: Limits::default(),
             projects,
+            other: Default::default(),
             warnings: Vec::new(),
         }
     }
@@ -251,6 +252,7 @@ mod tests {
             locked: false,
             lock_reason: None,
             folder_missing: false,
+            merged_pr: None,
         }
     }
 
@@ -270,7 +272,7 @@ mod tests {
                 .iter()
                 .map(|&port| Port { port, pid: 42, exposed: false, connections: 0 })
                 .collect(),
-            child_count: 0,
+            children: Vec::new(),
             memory_bytes: 0,
             folder_missing: false,
         }
@@ -286,6 +288,7 @@ mod tests {
                 worktree(None, Agent::Codex, Status::InUse, "Changed 5 minutes ago"),
             ],
             processes: vec![process("vite", &[5173, 5173])],
+            docker: Default::default(),
         }])
     }
 

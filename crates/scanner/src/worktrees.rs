@@ -331,6 +331,7 @@ fn describe(entry: &Entry, project: &Path, facts: Facts, ctx: &Context) -> Workt
         locked: facts.locked,
         lock_reason: facts.lock_reason,
         folder_missing: facts.folder_missing,
+        merged_pr: None,
     }
 }
 
@@ -518,7 +519,7 @@ mod tests {
     }
 
     fn judge(facts: Facts) -> (Status, String) {
-        decide(&facts, &Context { now: NOW, limits: Limits::default() })
+        decide(&facts, &Context { now: NOW, limits: Limits::default(), github: false })
     }
 
     #[track_caller]
@@ -552,7 +553,7 @@ mod tests {
 
         // The 24 hours stay when the limit is lower.
         let limits = Limits { worktree_idle_hours: 1, ..Limits::default() };
-        let ctx = Context { now: NOW, limits };
+        let ctx = Context { now: NOW, limits, github: false };
         assert_eq!(decide(&clean(DAY - 1), &ctx).0, Status::InUse);
         assert_eq!(decide(&clean(DAY), &ctx).0, Status::ProbablyDone);
     }

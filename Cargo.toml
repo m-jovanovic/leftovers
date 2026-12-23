@@ -1,7 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/scanner"]
-exclude = ["app/src-tauri"]
+members = ["crates/scanner", "crates/app"]
+# Plain `cargo run` and `cargo test` stay with the quick command-line tool.
+default-members = ["crates/scanner"]
 
 [workspace.package]
 version = "0.1.0"

@@ -1,0 +1,19 @@
+[package]
+name = "leftovers-app"
+description = "Tray app that shows what coding agents leave behind."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["x11", "wayland"] }
+leftovers = { path = "../scanner" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+gpui = { version = "0.3", features = ["test-support"] }
+tempfile = "3"

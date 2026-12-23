@@ -42,7 +42,7 @@ fn json_is_one_line_and_holds_the_warnings() {
     assert_eq!(stdout(&output).trim_end().lines().count(), 1);
 
     let report: Value = serde_json::from_str(stdout(&output)).unwrap();
-    assert_eq!(report["schemaVersion"], 1);
+    assert_eq!(report["schemaVersion"], 2);
     assert_eq!(report["limits"]["worktreeIdleHours"], 5);
     assert_eq!(report["limits"]["processAgeHours"], 24);
     assert!(report["projects"].is_array());
