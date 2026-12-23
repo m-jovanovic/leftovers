@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { timeAgo } from "../lib/format";
+  import { joinWords, shortPath, timeAgo } from "../lib/format";
   import type { Store } from "../lib/store.svelte";
   import { summarise } from "../lib/summary";
   import Icon from "./Icon.svelte";
@@ -20,13 +20,13 @@
       </p>
       <button class="button strong" onclick={() => store.addFolder()}>Add a folder</button>
     {:else if summary}
-      <h1>{summary.lead} <mark>probably done</mark></h1>
+      <h1>{summary.lead} <mark class={{ none: store.groups?.every((g) => g.items.every((i) => i.status !== "probably_done")) }}>probably done</mark></h1>
       <p>
         {#each summary.detail as sentence (sentence)}<span class="fact">{sentence} </span>{/each}
       </p>
     {:else if store.groups}
       <h1>Nothing left behind</h1>
-      <p>No linked worktrees or running dev servers in the folders Leftovers looks in.</p>
+      <p>No linked worktrees or running dev servers in {joinWords((store.settings?.roots ?? []).map(shortPath)) || "the folders Leftovers looks in"}.</p>
     {:else if store.scanError}
       <h1>The scan did not finish</h1>
       <p>Nothing on this computer was changed.</p>
@@ -79,7 +79,7 @@
     font-size: var(--size-headline);
     font-stretch: 92%;
     font-weight: 650;
-    line-height: 1.25;
+    line-height: 32px;
     letter-spacing: -0.012em;
     text-wrap: balance;
   }
@@ -93,6 +93,12 @@
     font-stretch: 80%;
     font-weight: 700;
     letter-spacing: 0;
+  }
+
+  /* Nothing to act on: the label stays blank. */
+  .none {
+    background: var(--blank);
+    color: var(--blank-ink);
   }
 
   p {
@@ -147,6 +153,10 @@
       gap: 10px;
       padding-top: 16px;
       padding-bottom: 14px;
+    }
+
+    h1 {
+      line-height: 28px;
     }
 
     .when {
