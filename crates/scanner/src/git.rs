@@ -535,7 +535,7 @@ mod tests {
 
     #[test]
     fn reads_large_output_on_both_pipes() {
-        let script = "yes | head -c 2000000 >&2; yes | head -c 2000000; :";
+        let script = "head -c 2000000 /dev/zero >&2; head -c 2000000 /dev/zero; :";
         let output = run_command(shell(script), Duration::from_secs(60)).unwrap();
         assert_eq!((output.stdout.len(), output.stderr.len()), (2_000_000, 2_000_000));
     }
