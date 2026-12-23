@@ -126,7 +126,11 @@ fn is_gone(path: &Path) -> bool {
     let missing = |path: &Path| {
         path.symlink_metadata().is_err_and(|error| error.kind() == ErrorKind::NotFound)
     };
-    missing(path) && path.ancestors().last().is_some_and(|root| root.symlink_metadata().is_ok())
+    let mut above: Vec<&Path> = path.ancestors().collect();
+    above.reverse();
+    // macOS mounts other drives at `/Volumes/<name>`.
+    let drive = if path.starts_with("/Volumes") { above.get(2) } else { above.first() };
+    missing(path) && drive.is_some_and(|drive| drive.symlink_metadata().is_ok())
 }
 
 /// Agents mark the environment of the commands they run. Only the names are
@@ -460,6 +464,7 @@ mod tests {
         assert!(!is_gone(dir.path()));
         assert!(is_gone(&dir.path().join("gone")));
         assert!(!is_gone(Path::new("no-root/gone")));
+        assert!(!is_gone(Path::new("/Volumes/not-connected/app")));
     }
 
     #[test]
