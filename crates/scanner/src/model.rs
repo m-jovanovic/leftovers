@@ -126,7 +126,8 @@ pub struct Port {
     pub pid: u32,
     /// Reachable from other machines, not only this one.
     pub exposed: bool,
-    /// Open connections to it right now.
+    /// Open connections to it right now. Only Linux gives a real count; on
+    /// macOS and Windows, any number above zero means "at least one".
     pub connections: u32,
 }
 
