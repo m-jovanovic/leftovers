@@ -42,6 +42,7 @@ cd app && pnpm install
 pnpm dev                            # the window in a browser, with sample data
 pnpm check && pnpm test             # type check and unit tests
 pnpm tauri dev                      # the real app
+node scripts/prepare-sidecar.mjs    # needed once before running cargo in app/src-tauri
 ```
 
 ## Working here
