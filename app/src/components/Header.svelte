@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { joinWords, shortPath, timeAgo } from "../lib/format";
+  import { timeAgo } from "../lib/format";
   import type { Store } from "../lib/store.svelte";
   import { summarise } from "../lib/summary";
   import Icon from "./Icon.svelte";
@@ -25,8 +25,13 @@
         {#each summary.detail as sentence (sentence)}<span class="fact">{sentence} </span>{/each}
       </p>
     {:else if store.groups}
-      <h1>Nothing left behind</h1>
-      <p>No linked worktrees or running dev servers in {joinWords((store.settings?.roots ?? []).map(shortPath)) || "the folders Leftovers looks in"}.</p>
+      {#if store.warnings.length === 0}
+        <h1>Nothing left behind</h1>
+        <p>No linked worktrees and no running dev servers.</p>
+      {:else}
+        <h1>Nothing found so far</h1>
+        <p>Not everything could be read, so there may be more.</p>
+      {/if}
     {:else if store.scanError}
       <h1>The scan did not finish</h1>
       <p class="select">{store.scanError}</p>

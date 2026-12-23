@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import { slide } from "svelte/transition";
   import Header from "./components/Header.svelte";
+  import NothingFound from "./components/NothingFound.svelte";
   import ProjectList from "./components/ProjectList.svelte";
   import Settings from "./components/Settings.svelte";
   import Toolbar from "./components/Toolbar.svelte";
@@ -107,7 +108,9 @@
         </p>
         <button class="button" onclick={() => store.showEverything()}>Show everything</button>
       </div>
-    {:else if !store.groups && !store.scanError}
+    {:else if store.groups}
+      <NothingFound {store} />
+    {:else if !store.scanError}
       <!-- Blank labels, waiting to be written on. -->
       <div class="waiting" aria-hidden="true">
         {#each [46, 62, 38, 54, 30] as width (width)}

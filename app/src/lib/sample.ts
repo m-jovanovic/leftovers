@@ -1,6 +1,7 @@
 // A believable machine for working on the window without the shell.
 // ?state=empty|first-run|error|loading|clean|huge forces a situation.
 // ?state=flaky scans once, then fails every scan and every change of settings.
+// &warnings adds things that could not be read.
 // Reasons and warnings are worded the way the scanner words them.
 
 import type { Backend } from "./backend";
@@ -343,7 +344,8 @@ function manyProjects(): Project[] {
   });
 }
 
-function reportFor(state: string | null, settings: Settings): Report {
+function reportFor(params: URLSearchParams, settings: Settings): Report {
+  const state = params.get("state");
   let found = state === "huge" ? manyProjects() : state === "empty" ? [] : projects();
   if (settings.roots.length === 0) {
     found = found.map((p) => ({ ...p, worktrees: [] })).filter((p) => p.processes.length > 0);
@@ -359,10 +361,10 @@ function reportFor(state: string | null, settings: Settings): Report {
     limits: { worktreeIdleHours: settings.worktreeIdleHours, processAgeHours: settings.processAgeHours },
     projects: found,
     warnings:
-      state === null
+      state === null || state === "flaky" || params.has("warnings")
         ? [
-            "Could not read /Users/sam/code/archive: permission denied",
-            "3 processes belong to another user, so their folders could not be read",
+            "Could not read /Users/sam/code/archive: Permission denied (os error 13)",
+            "Could not read the remote branches of /Users/sam/code/atlas: Permission denied (os error 13)",
           ]
         : [],
   };
@@ -383,7 +385,7 @@ export function sampleBackend(params: URLSearchParams): Backend {
       if (state === "loading") return new Promise<never>(() => {});
       await wait(500);
       if (state === "error" || (state === "flaky" && ++scans > 1)) throw "The scanner stopped before it finished: git was not found on this computer.";
-      return reportFor(state, settings);
+      return reportFor(params, settings);
     },
     async getSettings() {
       return structuredClone(settings);
