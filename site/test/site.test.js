@@ -91,6 +91,12 @@ test("the install box works without its script, and loads the current one", () =
   }
 });
 
+test("the version is the one that the install scripts install", () => {
+  const script = readFileSync(new URL("../../install.sh", import.meta.url), "utf8");
+  const version = /^version=(.+)$/m.exec(script)[1];
+  assert.ok(read("index.html").includes(`"softwareVersion": "${version}"`), `index.html needs ${version}`);
+});
+
 test("Markdown has to be asked for", async () => {
   assert.equal(prefersMarkdown("text/markdown"), true);
   assert.equal(prefersMarkdown("text/html, text/markdown;q=0.5"), false);

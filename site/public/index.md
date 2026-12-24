@@ -30,7 +30,7 @@ A clean worktree whose commits are all in a merged pull request is probably done
 | Status | Container | Volume |
 | --- | --- | --- |
 | In use | Running, and its folder was not deleted | A running container mounts it |
-| Probably done | Its folder was deleted, or Compose made it and it stopped 3 days ago | It has no name of its own, and no container mounts it |
+| Probably done | Its folder was deleted, or Compose made it and it stopped 3 days ago | It has no name of its own, no container mounts it, and it was made at least 3 days ago |
 | Unknown | Everything else | Everything else, because a named volume may hold data |
 
 A container that Compose did not make stays unknown after it stops, because changes inside it would be lost. So do dev containers, and containers that belong to a tool such as Kubernetes, Testcontainers or Aspire.
@@ -38,6 +38,8 @@ A container that Compose did not make stays unknown after it stops, because chan
 If something cannot be read or proven, the item is unknown. "Probably done" is a hint, so look before you remove anything. The 3 days, and the 24 hours for processes, can be changed.
 
 ## Choosing and handing off
+
+The window says how much disk space, how many ports and how much memory you get back by clearing what is probably done. The disk space is that of worktrees and volumes.
 
 The window filters by status, type, agent and project, and has a search. You can select many items at once, to clean them up together or to hand the list to Claude Code, Codex or Cursor. Handing off opens the agent with a prompt filled in. Nothing is sent until you press Enter there. The prompt tells the agent not to remove or stop anything before you say yes.
 

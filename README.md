@@ -158,7 +158,7 @@ A clean worktree whose commits are all in a merged pull request is probably done
 | Status | Container | Volume |
 | --- | --- | --- |
 | In use | Running, and its folder was not deleted | A running container mounts it |
-| Probably done | Its folder was deleted, or Compose made it and it stopped 3 days ago | It has no name of its own, and no container mounts it |
+| Probably done | Its folder was deleted, or Compose made it and it stopped 3 days ago | It has no name of its own, no container mounts it, and it was made at least 3 days ago |
 | Unknown | Everything else | Everything else, because a named volume may hold data |
 
 A container that Compose did not make stays unknown after it stops, because changes inside it would be lost. So do dev containers, and containers that belong to a tool such as Kubernetes, Testcontainers or Aspire.
