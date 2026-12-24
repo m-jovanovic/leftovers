@@ -4,6 +4,7 @@
 #[cfg(test)]
 mod fixtures;
 mod format;
+mod handoff;
 mod items;
 mod merged;
 mod quit;

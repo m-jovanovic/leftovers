@@ -19,8 +19,8 @@ use leftovers::{
 
 use crate::{
     items::{
-        Counts, Filter, Group, Item, Kind, count_by_status, filter_by_status, group_report,
-        keep_places, search,
+        Choices, Counts, Filter, Group, Item, Kind, Narrow, choices, count_by_status,
+        filter_by_status, group_report, keep_places, narrow_down, search,
     },
     merged::MergedPullRequests,
     settings::{Settings, SettingsFile},
@@ -93,6 +93,62 @@ pub struct PlannedRun {
     pub done: usize,
     /// `None` until this plan has run.
     pub result: Option<Result<(), String>>,
+    pub frees: Frees,
+}
+
+/// What is gone once a plan has run.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Frees {
+    pub worktrees: usize,
+    pub processes: usize,
+    pub containers: usize,
+    pub volumes: usize,
+    /// Only those that are open right now.
+    pub ports: Vec<u16>,
+    /// Of the processes. What a container uses is not known.
+    pub memory: u64,
+}
+
+impl Frees {
+    fn add(&mut self, item: &Item) {
+        match &item.kind {
+            Kind::Worktree(_) => self.worktrees += 1,
+            Kind::Process { process, .. } => {
+                self.processes += 1;
+                self.memory += process.memory_bytes;
+                self.ports.extend(&item.ports);
+            }
+            Kind::Container(container) => {
+                self.containers += 1;
+                if container.running {
+                    self.ports.extend(&item.ports);
+                }
+            }
+            Kind::Volume(_) => self.volumes += 1,
+        }
+    }
+
+    fn join(&mut self, other: &Self) {
+        self.worktrees += other.worktrees;
+        self.processes += other.processes;
+        self.containers += other.containers;
+        self.volumes += other.volumes;
+        self.ports.extend(&other.ports);
+        self.memory += other.memory;
+    }
+}
+
+impl Cleanup {
+    /// What the plans that finished without an error got rid of.
+    pub fn freed(&self) -> Frees {
+        let mut freed = Frees::default();
+        for run in self.plans.iter().filter(|run| matches!(run.result, Some(Ok(())))) {
+            freed.join(&run.frees);
+        }
+        freed.ports.sort_unstable();
+        freed.ports.dedup();
+        freed
+    }
 }
 
 /// A finished scan with everything that is worked out from it once.
@@ -132,6 +188,11 @@ pub struct Store {
     pub filter: Filter,
     /// Change it with `set_query`, which also updates the list.
     pub query: String,
+    /// Change it with `set_narrow`, which also updates the list.
+    pub narrow: Narrow,
+    /// Ids of the ticked rows, also those that a filter hides. Change it with
+    /// `select`.
+    pub selected: HashSet<String>,
     /// Ids of the expanded rows.
     pub open: HashSet<String>,
     /// Set while the commands are on screen.
@@ -146,6 +207,7 @@ pub struct Store {
     merged: MergedPullRequests,
 
     // Worked out when something changes, because the window asks on every frame.
+    choices: Choices,
     found: Rc<[Group]>,
     counts: Counts,
     visible: Rc<[Group]>,
@@ -215,7 +277,12 @@ impl Store {
         }
     }
 
-    /// Counts for the filter tabs, after the search. Cheap.
+    /// What can be chosen besides a status. Cheap.
+    pub fn choices(&self) -> &Choices {
+        &self.choices
+    }
+
+    /// Counts for the filter tabs, after the search and `narrow`. Cheap.
     pub fn counts(&self) -> Counts {
         self.counts
     }
@@ -226,7 +293,16 @@ impl Store {
     }
 
     fn update_found(&mut self) {
-        self.found = search(self.groups.as_deref().unwrap_or_default(), &self.query).into();
+        let all = self.groups.as_deref().unwrap_or_default();
+        // A project that is gone would leave the list empty for no visible reason.
+        if let Some(project) = &self.narrow.project
+            && !all.iter().any(|group| group.path == *project)
+        {
+            self.narrow.project = None;
+        }
+        let matching = search(all, &self.query);
+        self.choices = choices(all, &matching, &self.narrow);
+        self.found = narrow_down(&matching, &self.narrow).into();
         self.counts = count_by_status(&self.found);
         self.update_visible();
     }
@@ -344,6 +420,8 @@ impl Store {
             .map(|item| item.target.clone())
             .collect();
         self.cleanable = cleanable;
+        let mut there: HashSet<&str> = items(&groups).map(|item| item.id.as_str()).collect();
+        self.selected.retain(|id| there.remove(id.as_str()));
         self.groups = Some(groups);
         self.warnings = report.warnings.clone();
         self.scanned_at = Some(report.scanned_at);
@@ -424,9 +502,55 @@ impl Store {
         cx.notify();
     }
 
-    /// Clears the search and the filter.
+    pub fn set_narrow(&mut self, narrow: Narrow, cx: &mut Context<Self>) {
+        self.narrow = narrow;
+        self.update_found();
+        cx.notify();
+    }
+
+    /// Ticks rows, or takes the ticks away.
+    pub fn select<'a>(
+        &mut self,
+        ids: impl IntoIterator<Item = &'a str>,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
+        for id in ids {
+            if on {
+                self.selected.insert(id.to_owned());
+            } else {
+                self.selected.remove(id);
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.selected.clear();
+        cx.notify();
+    }
+
+    /// The ticked rows in the order of the list, each with its project. Also
+    /// those that a filter hides.
+    pub fn selection(&self) -> Vec<(&Group, &Item)> {
+        let groups = self.groups.as_deref().unwrap_or_default();
+        groups
+            .iter()
+            .flat_map(|group| group.items.iter().map(move |item| (group, item)))
+            .filter(|(_, item)| self.selected.contains(&item.id))
+            .collect()
+    }
+
+    /// How many ticked rows a filter or the search hides.
+    pub fn selected_out_of_sight(&self) -> usize {
+        let seen = items(&self.visible).filter(|item| self.selected.contains(&item.id)).count();
+        self.selected.len() - seen
+    }
+
+    /// Clears the search and every filter.
     pub fn show_everything(&mut self, cx: &mut Context<Self>) {
         self.filter = Filter::All;
+        self.narrow = Narrow::default();
         self.set_query(String::new(), cx);
     }
 
@@ -470,8 +594,16 @@ impl Store {
             Target::Worktree(_) => 2,
             Target::Volume(_) => 3,
         });
-        let plans: Vec<_> =
-            plans.into_iter().map(|(plan, _)| PlannedRun { plan, done: 0, result: None }).collect();
+        let plans: Vec<_> = plans
+            .into_iter()
+            .map(|(plan, item)| {
+                let mut frees = Frees::default();
+                let inside = items(self.groups.as_deref().unwrap_or_default())
+                    .filter(|item| covers(&plan, item));
+                item.into_iter().chain(inside).for_each(|item| frees.add(item));
+                PlannedRun { plan, done: 0, result: None, frees }
+            })
+            .collect();
         (!plans.is_empty() || !skipped.is_empty()).then_some(Cleanup {
             plans,
             skipped,
@@ -595,11 +727,11 @@ mod tests {
     use gpui::{AppContext, Entity, TestAppContext};
     use leftovers::{
         cleanup::Step,
-        model::{Container, Process, Worktree},
+        model::{Agent, Container, Process, Worktree},
     };
 
     use super::*;
-    use crate::fixtures::*;
+    use crate::{fixtures::*, items::Sort};
 
     type Load = Result<Settings, String>;
 
@@ -775,6 +907,90 @@ mod tests {
                 assert!(!store.scanning);
             });
         }
+    }
+
+    #[gpui::test]
+    fn narrows_down(cx: &mut TestAppContext) {
+        let mut done = worktree("b", ProbablyDone);
+        done.agent = Agent::Codex;
+        let found = one(vec![worktree("a", Unknown), done], vec![process(7, Unknown)]);
+        let gone = report(vec![project("other", vec![worktree("c", Unknown)], vec![])]);
+        let (_, store) = open(Script::new([found, gone]), cx);
+        cx.run_until_parked();
+        store.update(cx, |store, cx| {
+            let project = store.choices().projects[0].0.clone();
+            store.set_narrow(Narrow { sort: Some(Sort::Worktree), ..Narrow::default() }, cx);
+            assert_eq!(names(store), ["b", "a"]);
+            assert_eq!(store.counts().all, 2);
+            assert_eq!(store.choices().sorts, [(Sort::Worktree, 2), (Sort::Process, 1)]);
+            let agents = [(Agent::ClaudeCode, 1), (Agent::Codex, 1), (Agent::Unknown, 0)];
+            assert_eq!(store.choices().agents, agents, "with only worktrees");
+            let narrow = Narrow { agent: Some(Agent::Codex), project: Some(project), sort: None };
+            store.set_narrow(narrow, cx);
+            assert_eq!(names(store), ["b"]);
+            store.scan(Order::Keep, cx);
+        });
+        cx.run_until_parked();
+        store.update(cx, |store, cx| {
+            assert_eq!(store.narrow.project, None, "a project that is gone hides nothing");
+            store.show_everything(cx);
+            assert!(store.narrow.is_empty());
+            assert_eq!(names(store), ["c"]);
+        });
+    }
+
+    #[gpui::test]
+    fn ticks_stay_until_the_row_is_gone(cx: &mut TestAppContext) {
+        let before = one(vec![worktree("a", Unknown), worktree("b", ProbablyDone)], vec![]);
+        let after = one(vec![worktree("a", Unknown)], vec![]);
+        let (_, store) = open(Script::new([before, after]), cx);
+        cx.run_until_parked();
+        store.update(cx, |store, cx| {
+            let ids: Vec<String> = items(&store.visible()).map(|item| item.id.clone()).collect();
+            store.select(ids.iter().map(String::as_str), true, cx);
+            store.set_filter(Filter::Only(ProbablyDone), cx);
+            assert_eq!(store.selection().len(), 2);
+            assert_eq!(store.selected_out_of_sight(), 1);
+            store.scan(Order::Keep, cx);
+        });
+        cx.run_until_parked();
+        store.update(cx, |store, cx| {
+            let left: Vec<_> = store.selection().iter().map(|(_, item)| &item.name).collect();
+            assert_eq!(left, ["a"]);
+            store.clear_selection(cx);
+            assert!(store.selection().is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn says_what_a_cleanup_freed(cx: &mut TestAppContext) {
+        let tree = worktree("a", ProbablyDone);
+        let mut inside = process(77, ProbablyDone);
+        inside.worktree_path = Some(tree.path.clone());
+        inside.ports = vec![port(5173), port(5173)];
+        let targets = [
+            Target::Worktree(tree.path.clone()),
+            Target::Process { pid: 77, started_at: inside.started_at },
+        ];
+        let (_, store) = open(Script::new([one(vec![tree], vec![inside])]), cx);
+        cx.run_until_parked();
+        store.update(cx, |store, cx| {
+            store.review(&targets, cx);
+            assert_eq!(store.cleanup.as_ref().unwrap().freed(), Frees::default());
+            store.run_cleanup(cx);
+        });
+        cx.run_until_parked();
+        store.read_with(cx, |store, _| {
+            let freed = store.cleanup.as_ref().unwrap().freed();
+            let expected = Frees {
+                worktrees: 1,
+                processes: 1,
+                ports: vec![5173],
+                memory: 200 << 20,
+                ..Frees::default()
+            };
+            assert_eq!(freed, expected, "each thing once");
+        });
     }
 
     #[gpui::test]

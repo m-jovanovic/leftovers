@@ -40,6 +40,7 @@ use input::TextInput;
 use keys::{CloseWindow, Dismiss, Down, Find, FocusNext, FocusPrevious, OpenSettings, Scan};
 use list::Line;
 use long_list::LongList;
+pub use text::visible;
 use theme::{LINE, SIZE_BODY, TEXT, Theme};
 
 use crate::{

@@ -51,6 +51,118 @@ pub enum Kind {
     Volume(Volume),
 }
 
+impl Kind {
+    pub fn sort(&self) -> Sort {
+        match self {
+            Self::Worktree(_) => Sort::Worktree,
+            Self::Process { .. } => Sort::Process,
+            Self::Container(_) => Sort::Container,
+            Self::Volume(_) => Sort::Volume,
+        }
+    }
+}
+
+/// What kind of thing it is, without the thing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Sort {
+    Worktree,
+    Process,
+    Container,
+    Volume,
+}
+
+impl Sort {
+    pub const ALL: [Self; 4] = [Self::Worktree, Self::Process, Self::Container, Self::Volume];
+
+    pub fn one(self) -> &'static str {
+        match self {
+            Self::Worktree => "worktree",
+            Self::Process => "process",
+            Self::Container => "container",
+            Self::Volume => "volume",
+        }
+    }
+
+    pub fn many(self) -> &'static str {
+        match self {
+            Self::Worktree => "worktrees",
+            Self::Process => "processes",
+            Self::Container => "containers",
+            Self::Volume => "volumes",
+        }
+    }
+}
+
+/// What to show, besides the status and the search. `None` shows every one.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Narrow {
+    pub sort: Option<Sort>,
+    pub agent: Option<Agent>,
+    /// A group's path. `Some(None)` is Docker without a known project.
+    pub project: Option<Option<PathBuf>>,
+}
+
+impl Narrow {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn keeps(&self, item: &Item, group: &Group) -> bool {
+        self.sort.is_none_or(|sort| item.kind.sort() == sort)
+            && self.agent.is_none_or(|agent| item.agent == agent)
+            && self.project.as_ref().is_none_or(|project| group.path == *project)
+    }
+}
+
+/// What there is to choose from in `Narrow`, and how many items each choice
+/// would show with the search and the other two choices as they are.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Choices {
+    pub sorts: Vec<(Sort, usize)>,
+    pub agents: Vec<(Agent, usize)>,
+    /// Path, name and count, in the order of the list.
+    pub projects: Vec<(Option<PathBuf>, String, usize)>,
+}
+
+/// `all` decides which choices there are, `found` how many each one shows.
+pub fn choices(all: &[Group], found: &[Group], narrow: &Narrow) -> Choices {
+    let count = |narrow: Narrow| -> usize {
+        found
+            .iter()
+            .map(|group| group.items.iter().filter(|item| narrow.keeps(item, group)).count())
+            .sum()
+    };
+    let exists = |test: &dyn Fn(&Item) -> bool| all.iter().flat_map(|group| &group.items).any(test);
+    let agents = [Agent::ClaudeCode, Agent::Codex, Agent::Cursor, Agent::Unknown];
+    Choices {
+        sorts: Sort::ALL
+            .into_iter()
+            .filter(|sort| exists(&|item| item.kind.sort() == *sort))
+            .map(|sort| (sort, count(Narrow { sort: Some(sort), ..narrow.clone() })))
+            .collect(),
+        agents: agents
+            .into_iter()
+            .filter(|agent| exists(&|item| item.agent == *agent))
+            .map(|agent| (agent, count(Narrow { agent: Some(agent), ..narrow.clone() })))
+            .collect(),
+        projects: all
+            .iter()
+            .map(|group| {
+                let project = Some(group.path.clone());
+                let count = count(Narrow { project, ..narrow.clone() });
+                (group.path.clone(), group.name.clone(), count)
+            })
+            .collect(),
+    }
+}
+
+pub fn narrow_down(groups: &[Group], narrow: &Narrow) -> Vec<Group> {
+    if narrow.is_empty() {
+        return groups.to_vec();
+    }
+    keep_matching(groups, |item, group| narrow.keeps(item, group))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Filter {
     #[default]
@@ -117,7 +229,7 @@ fn group(path: Option<PathBuf>, name: &str, mut items: Vec<Item>) -> Group {
     items.sort_by_cached_key(|item| {
         (
             status_rank(item.status),
-            kind_rank(&item.kind),
+            item.kind.sort(),
             item.at.unwrap_or(i64::MAX),
             item.name.to_lowercase(),
             item.id.clone(),
@@ -131,15 +243,6 @@ fn status_rank(status: Status) -> u8 {
         Status::ProbablyDone => 0,
         Status::Unknown => 1,
         Status::InUse => 2,
-    }
-}
-
-fn kind_rank(kind: &Kind) -> u8 {
-    match kind {
-        Kind::Worktree(_) => 0,
-        Kind::Process { .. } => 1,
-        Kind::Container(_) => 2,
-        Kind::Volume(_) => 3,
     }
 }
 
