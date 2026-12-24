@@ -43,7 +43,11 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 1
 .top a { text-decoration: none; }
 .brand { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 700; font-size: 20px; letter-spacing: -.02em; }
 .top nav { display: flex; gap: 6px; }
-.top nav a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 14px; font-weight: 600; }
+.top nav a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 14px; font-weight: 600; }
+.stars { padding: 1px 9px; border-radius: 99px; background: #2b200018; font-size: 15px; }
+.top svg, .top img { flex: none; }
+.top nav a { white-space: nowrap; }
+.stars[hidden] { display: none; }
 .top nav a:hover { background: #2b200018; }
 
 .hero { position: relative; isolation: isolate; overflow: clip; padding: clamp(36px, 6vw, 76px) var(--gutter) clamp(210px, 24vw, 290px); background: linear-gradient(155deg, #ffd93f, #ffb21c); color: var(--on-yellow); text-align: center; }
@@ -116,10 +120,14 @@ section:not(.hero, .demo) { padding: clamp(64px, 9vw, 116px) var(--gutter) 0; }
 .shots h2 { grid-column: 1 / -1; }
 figure { margin: 0; }
 img { max-width: 100%; }
-picture img, video { display: block; width: 100%; height: auto; border-radius: 18px; box-shadow: 0 0 0 1px var(--line), 0 24px 60px -24px #14232b59; }
+picture img { display: block; width: 100%; height: auto; border-radius: 18px; box-shadow: 0 0 0 1px var(--line), 0 24px 60px -24px #14232b59; }
 figcaption { margin-top: 14px; font-size: 15px; color: var(--soft); }
-video.dark { display: none; }
-@media (prefers-color-scheme: dark) { video.light { display: none; } video.dark { display: block; } }
+.still, figure:has(#stop:checked) .moving { display: none; }
+figure:has(#stop:checked) .still { display: block; }
+figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 20px; }
+figcaption label { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; }
+figcaption input { width: 18px; height: 18px; margin: 0; accent-color: var(--ink); }
+@media (prefers-reduced-motion: reduce) { figcaption label { display: none; } }
 .shots ul { list-style: none; }
 .shots li { padding: 20px 0; color: var(--soft); }
 .shots li + li { border-top: 1px solid var(--line); }
@@ -188,6 +196,8 @@ details p { padding: 0 32px 22px 0; color: var(--soft); }
   .row :has(> .port) .tile, .row :has(> .port) .what { grid-row: 1 / span 2; }
 }
 @media (max-width: 600px) {
+  /* The icon and the count say enough here. The word stays for screen readers. */
+  a:has(> .stars:not([hidden])) .name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .top nav a { padding: 0 11px; }
   .btn { width: 100%; justify-content: center; }
   .tabs { width: 100%; justify-content: space-between; }

@@ -11,7 +11,7 @@ const TWINS = {
 // repeat public/_headers. Change both together.
 const SECURITY_HEADERS = {
   "Content-Security-Policy":
-    "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "strict-origin-when-cross-origin",
   "Permissions-Policy": "camera=(), geolocation=(), microphone=(), payment=(), usb=()",
@@ -33,12 +33,23 @@ export async function onRequest({ request, env, next }) {
     return finish(page, { markdown: true, negotiated: true });
   }
 
-  if (url.pathname.startsWith("/video/")) return video(request, await next());
-
-  const response = await next();
+  // The count changes while the file does not, so a page is always sent whole.
+  const whole = new Headers(request.headers);
+  if (twin) for (const name of ["If-None-Match", "If-Modified-Since"]) whole.delete(name);
+  const [response, count] = await Promise.all([next(new Request(request, { headers: whole })), twin ? stars() : ""]);
   // Pages serves 404.html at /404 with status 200.
   const missing = response.status === 404 || url.pathname === "/404";
-  if (!missing) return finish(response, { negotiated: twin !== null });
+  if (!missing) {
+    const page = finish(response, { negotiated: twin !== null });
+    if (!count) return page;
+    page.headers.delete("ETag");
+    return new HTMLRewriter().on(".stars", {
+      element(element) {
+        element.removeAttribute("hidden");
+        element.setInnerContent(`${count} ${count === "1" ? "star" : "stars"}`);
+      },
+    }).transform(page);
+  }
 
   if (!markdown) return finish(response, { status: 404, negotiated: true });
   // Without the client's headers, so that a conditional request gets a body.
@@ -46,29 +57,21 @@ export async function onRequest({ request, env, next }) {
   return finish(page, { status: 404, markdown: true, negotiated: true });
 }
 
-// Pages ignores Range, and Safari does not play a video without it.
-async function video(request, response) {
-  const wanted = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("Range") ?? "");
-  if (response.status !== 200 || !response.headers.get("Content-Type")?.startsWith("video/")) {
-    return finish(response);
-  }
-  const headers = new Headers(response.headers);
-  headers.set("Accept-Ranges", "bytes");
-  if (request.method !== "GET" || !wanted || (!wanted[1] && !wanted[2])) {
-    return finish(new Response(response.body, { headers }));
-  }
+// GitHub's own API turns away most requests from Cloudflare's shared addresses.
+const STARS = "https://img.shields.io/github/stars/m-jovanovic/leftovers.json";
 
-  const file = await response.arrayBuffer();
-  const size = file.byteLength;
-  // "bytes=-500" means the last 500.
-  const start = wanted[1] ? Number(wanted[1]) : Math.max(size - Number(wanted[2]), 0);
-  const end = wanted[1] && wanted[2] ? Math.min(Number(wanted[2]), size - 1) : size - 1;
-  if (start > end) {
-    return finish(new Response(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } }));
+// Such as "12" or "1.2k". Empty when there are none, or when nobody answers.
+async function stars() {
+  try {
+    const response = await fetch(STARS, {
+      cf: { cacheTtlByStatus: { "200-299": 3600, "300-599": 60 } },
+      signal: AbortSignal.timeout(1000),
+    });
+    const { message } = await response.json();
+    return /^[1-9][\d.]*[kM]?$/.test(message) ? message : "";
+  } catch {
+    return "";
   }
-  headers.set("Content-Range", `bytes ${start}-${end}/${size}`);
-  headers.set("Content-Length", String(end - start + 1));
-  return finish(new Response(file.slice(start, end + 1), { status: 206, headers }));
 }
 
 function finish(response, { status = response.status, markdown = false, negotiated = false } = {}) {
