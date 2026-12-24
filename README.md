@@ -9,7 +9,9 @@
 Claude Code, Codex and Cursor create git worktrees, start dev servers and bring up containers.<br>
 Leftovers finds the ones that are still there, and tells you which are probably done, and why.
 
-[![CI](https://github.com/m-jovanovic/leftovers/actions/workflows/ci.yml/badge.svg)](https://github.com/m-jovanovic/leftovers/actions/workflows/ci.yml)
+[![Latest version](https://img.shields.io/github/v/release/m-jovanovic/leftovers?label=version&color=ffcb1f)](https://github.com/m-jovanovic/leftovers/releases/latest)
+[![Build](https://img.shields.io/github/actions/workflow/status/m-jovanovic/leftovers/ci.yml?branch=main&label=build)](https://github.com/m-jovanovic/leftovers/actions/workflows/ci.yml?query=branch%3Amain)
+[![Test coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fm-jovanovic%2Fleftovers%2Fbadges%2Fcoverage.json)](AGENTS.md#test-coverage)
 [![MIT licence](https://img.shields.io/badge/licence-MIT-ffcb1f)](LICENSE)
 ![Windows, macOS and Linux](https://img.shields.io/badge/runs%20on-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-1f3642)
 ![100% Rust](https://img.shields.io/badge/100%25-Rust-b7410e)
