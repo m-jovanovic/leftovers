@@ -14,7 +14,7 @@ Leftovers finds the ones that are still there, and tells you which are probably 
 ![Windows, macOS and Linux](https://img.shields.io/badge/runs%20on-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-1f3642)
 ![100% Rust](https://img.shields.io/badge/100%25-Rust-b7410e)
 
-[Try it](#try-it) · [What it finds](#what-it-finds) · [Safety](#it-never-surprises-you) · [Command line](#command-line) · [Known limits](#known-limits)
+[Website](https://leftovers-app.pages.dev) · [Try it](#try-it) · [What it finds](#what-it-finds) · [Safety](#it-never-surprises-you) · [Command line](#command-line) · [Known limits](#known-limits)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.gif">
