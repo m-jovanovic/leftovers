@@ -278,4 +278,16 @@ mod tests {
         assert_eq!(folder(&chosen, &roots[..1]), None);
         assert_eq!(folder(&[], &roots), None);
     }
+
+    #[test]
+    fn names_the_containers_that_use_a_volume() {
+        let mut data = fixtures::volume("data", Unknown);
+        data.used_by = vec!["db".into(), "web".into()];
+        let mut report = report(Vec::new());
+        report.other.volumes.push(data);
+        let groups = group_report(&report);
+        let text = prompt(&all(&groups), fixtures::now());
+        assert!(text.contains("Volume: \"data\""), "{text}");
+        assert!(text.contains("Used by: \"db\", \"web\""), "{text}");
+    }
 }

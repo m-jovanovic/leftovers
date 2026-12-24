@@ -279,6 +279,58 @@ mod tests {
         assert!(store.read_with(cx, |store, _| store.cleanup.is_none()));
     }
 
+    #[gpui::test]
+    fn the_tray_opens_the_window_and_puts_it_away(cx: &mut gpui::TestAppContext) {
+        let store = cx.new(|cx| crate::sample::store("default", cx));
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            init(&store, cx);
+        });
+        let click = |cx: &mut gpui::TestAppContext| {
+            // As if the last click was a while ago.
+            cx.update(|cx| cx.global_mut::<Shell>().clicks.last = None);
+            cx.update(toggle);
+            cx.run_until_parked();
+            cx.update(|cx| cx.global::<Shell>().window)
+        };
+        let window = click(cx).expect("it opens");
+        // One that is still opening is left to it.
+        cx.update(|cx| cx.global_mut::<Shell>().opening = true);
+        assert_eq!(click(cx), Some(window));
+        cx.update(show);
+        assert_eq!(cx.windows().len(), 1);
+        cx.update(|cx| cx.global_mut::<Shell>().opening = false);
+
+        let bounds = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| cx.global::<Shell>().bounds.map(|bounds| bounds.get_bounds().size))
+        };
+        let visual = gpui::VisualTestContext::from_window(window, cx);
+        visual.simulate_resize(size(px(700.), px(500.)));
+        assert_eq!(bounds(cx), Some(size(px(700.), px(500.))));
+        // A click brings it to the front, and the next one closes it.
+        assert_eq!(click(cx), Some(window));
+        assert!(click(cx).is_none(), "it was in front");
+
+        cx.update(show);
+        cx.run_until_parked();
+        let window = cx.update(|cx| cx.global::<Shell>().window).expect("it is back");
+        let now = cx.update(|cx| window.update(cx, |_, window, _| window.bounds().size).unwrap());
+        assert_eq!(now, size(px(700.), px(500.)));
+
+        // Another window closes without a trace.
+        let other = cx.add_empty_window();
+        other.update(|window, _| window.remove_window());
+        assert_eq!(cx.update(|cx| cx.global::<Shell>().window), Some(window));
+
+        // Behind something else for a while, so a click brings it to the front.
+        gpui::VisualTestContext::from_window(window, cx).deactivate_window();
+        cx.update(|cx| cx.global_mut::<Shell>().clicks.lost_focus = None);
+        assert_eq!(click(cx), Some(window));
+        // The click itself took the focus.
+        gpui::VisualTestContext::from_window(window, cx).deactivate_window();
+        assert!(click(cx).is_none());
+    }
+
     #[test]
     fn a_click_opens_and_closes() {
         let start = Instant::now();

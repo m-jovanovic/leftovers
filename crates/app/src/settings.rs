@@ -236,4 +236,15 @@ mod tests {
             assert_eq!(file.load().unwrap(), Settings::default());
         }
     }
+
+    #[test]
+    fn says_what_it_could_not_read_or_save() {
+        let (dir, file) = file();
+        fs::create_dir_all(file.dir.join(FILE_NAME)).unwrap();
+        assert!(file.load().unwrap_err().starts_with("Could not read "));
+        let blocked = SettingsFile::in_folder(dir.path().join("file").join("config"));
+        fs::write(dir.path().join("file"), "").unwrap();
+        let error = blocked.save(Settings::default()).unwrap_err();
+        assert!(error.starts_with("Could not save the settings: "), "{error}");
+    }
 }

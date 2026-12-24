@@ -104,3 +104,21 @@ impl ksni::Tray for Item {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use ksni::Tray as _;
+
+    use super::*;
+
+    #[test]
+    fn knows_whether_the_desktop_shows_it() {
+        let (requests, _) = async_channel::unbounded();
+        let has_place = Arc::new(AtomicBool::new(true));
+        let item = Item { requests, has_place: Arc::clone(&has_place) };
+        assert!(item.watcher_offline(OfflineReason::No), "it waits for a place");
+        assert!(!has_place.load(Ordering::Relaxed));
+        item.watcher_online();
+        assert!(has_place.load(Ordering::Relaxed));
+    }
+}

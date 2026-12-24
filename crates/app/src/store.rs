@@ -1744,4 +1744,47 @@ mod tests {
             assert!(store.cleanup.is_none());
         });
     }
+
+    #[test]
+    fn this_machine_does_what_it_is_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = SettingsFile::in_folder(dir.path().join("config"));
+        let machine = ThisMachine { settings: Ok(file), saved: None };
+        let saved = Settings { github: true, ..Settings::default() };
+        assert_eq!(machine.save_settings(saved.clone()), Ok(saved.clone()));
+        assert_eq!(machine.load_settings(), Ok(saved.clone()));
+
+        std::fs::write(dir.path().join("file"), "x").unwrap();
+        let folder = Target::Worktree(dir.path().into());
+        let found = Mutex::new(Vec::new());
+        machine.measure(std::slice::from_ref(&folder), &AtomicBool::new(false), &|some| {
+            found.lock().unwrap().extend(some);
+        });
+        assert_eq!(found.into_inner().unwrap()[0].0, folder);
+
+        // A plan that was made up has nothing behind it.
+        let step = Step { program: "leftovers-no-such-program".into(), args: Vec::new() };
+        let plan = Plan::example(folder, "Example".into(), vec![step], None);
+        assert!(machine.run(&plan, &mut |_| panic!("nothing may run")).is_err());
+
+        // Nowhere to keep it, which only makes the next start slower.
+        machine.keep_results(b"x");
+        assert!(machine.last_results().is_none());
+        assert_eq!(machine.update_command(), None, "a test is not an installed app");
+
+        let homeless =
+            ThisMachine { settings: Err("There is no home folder.".into()), saved: None };
+        assert!(homeless.load_settings().is_err() && homeless.save_settings(saved).is_err());
+    }
+
+    #[test]
+    fn room_inside_docker_is_told_apart() {
+        let size = |bytes| Size { bytes, at_least: false };
+        let room = Room { worktrees: size(5 << 20), volumes: size(3 << 20) };
+        assert_eq!(room.parts(false), [(size(8 << 20), "of disk space")]);
+        let apart = [(size(5 << 20), "of disk space"), (size(3 << 20), "inside Docker")];
+        assert_eq!(room.parts(true), apart);
+        let little = Room { worktrees: size(1000), volumes: size(0) };
+        assert!(little.parts(true).is_empty());
+    }
 }

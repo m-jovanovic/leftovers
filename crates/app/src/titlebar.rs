@@ -113,3 +113,37 @@ fn edge(edge: ResizeEdge) -> impl IntoElement {
         window.start_window_resize(edge);
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Modifiers, TestAppContext, Tiling, point, size};
+
+    use super::*;
+    use crate::sample;
+
+    #[gpui::test]
+    fn draws_a_bar_only_where_the_desktop_does_not(cx: &mut TestAppContext) {
+        cx.update(crate::ui::init);
+        let store = cx.new(|cx| sample::store("default", cx));
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let main = cx.new(|cx| MainView::new(store, window, cx));
+            Frame::new(main)
+        });
+        cx.simulate_resize(size(px(880.), px(640.)));
+        cx.run_until_parked();
+        let top = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.debug_bounds("review-all").expect("it is on screen").top()
+        };
+        let before = top(cx);
+        let window = cx.windows()[0];
+        for tiling in [Tiling::tiled(), Tiling::default()] {
+            cx.simulate_window_decorations_change(window, Decorations::Client { tiling });
+            assert_eq!(top(cx), before + px(32.));
+        }
+        // The very corner resizes, right below it is the button.
+        cx.simulate_click(point(px(862.), px(16.)), Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.windows().is_empty(), "it is closed");
+    }
+}
