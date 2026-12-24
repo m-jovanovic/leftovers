@@ -1,24 +1,31 @@
-//! Projects and what was left in them. Only the lines in view are drawn.
+//! Projects, each with a card of rows for what was left in them. The cards
+//! are drawn line by line, so only the rows in view cost anything.
 
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
 use gpui::{
-    AnyElement, Context, FontWeight, Pixels, Role, SharedString, Window, div, list, prelude::*, px,
+    AnyElement, Context, FontWeight, Hsla, ListOffset, Pixels, Role, Window, div,
+    linear_color_stop, linear_gradient, list, prelude::*, px,
 };
 
 use super::{
     MainView,
-    controls::{Scroll, link, scrollbar},
+    controls::{Scroll, link, quiet, scrollbar},
+    motion::{ease_out, progress},
+    row::{self, Joined},
     text::visible,
-    theme::{CODE, HEADING, SIZE_PROJECT, SIZE_SMALL, Theme},
+    theme::{RADIUS_CARD, SIZE_BODY, SIZE_PROJECT, SIZE_SMALL, Theme},
 };
 use crate::{
     format::{plural, short_path},
     items::{Filter, Group, Item, Kind},
 };
 
-/// One line of the list; project and item by their place in `MainView::groups`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One line of the list; projects and items by their place in `MainView::groups`.
+#[derive(Debug, Clone)]
 pub enum Line {
     /// Says that GitHub can be asked about merged pull requests.
     Hint,
@@ -31,10 +38,18 @@ pub enum Line {
         item: usize,
         id: String,
     },
-    /// Room under a project.
-    Gap {
-        key: String,
+    /// What was just cleaned up, while the list closes over it.
+    Gone(Gone),
+    /// Room under the last card, so that nothing floats over it for good.
+    Room {
+        selecting: bool,
     },
+}
+
+#[derive(Debug, Clone)]
+pub enum Gone {
+    Heading(String),
+    Row(Box<Item>),
 }
 
 impl Line {
@@ -44,27 +59,51 @@ impl Line {
             Self::Hint => (0, ""),
             Self::Heading { key, .. } => (1, key),
             Self::Row { id, .. } => (2, id),
-            Self::Gap { key } => (3, key),
+            Self::Gone(Gone::Heading(name)) => (3, name),
+            Self::Gone(Gone::Row(item)) => (4, &item.id),
+            Self::Room { .. } => (5, ""),
         }
     }
 
     /// Before it is drawn, most likely.
-    fn height(&self) -> Pixels {
+    fn height(&self, theme: &Theme) -> Pixels {
         match self {
             Self::Hint => px(28.),
-            Self::Heading { .. } => HEADING_HEIGHT,
-            Self::Row { .. } => px(53.),
-            Self::Gap { .. } => GAP_HEIGHT,
+            Self::Heading { .. } | Self::Gone(Gone::Heading(_)) => HEADING_HEIGHT,
+            Self::Row { .. } | Self::Gone(Gone::Row(_)) => row::height(theme),
+            Self::Room { selecting: false } => px(8.),
+            Self::Room { selecting: true } => px(76.),
         }
+    }
+
+    pub(super) fn id(&self) -> Option<&String> {
+        if let Self::Row { id, .. } = self { Some(id) } else { None }
+    }
+
+    fn in_card(&self) -> bool {
+        matches!(self, Self::Row { .. } | Self::Gone(Gone::Row(_)))
     }
 }
 
-const HEADING_HEIGHT: Pixels = px(43.);
-const GAP_HEIGHT: Pixels = px(22.);
+pub(super) const HEADING_HEIGHT: Pixels = px(44.);
+/// Around the rows of a card.
+pub(super) const CARD_INSET: Pixels = px(4.);
+/// Under a card, where its shadow falls.
+const UNDER_CARD: Pixels = px(8.);
+
+/// The list closes over what was cleaned up.
+const CLOSE_UP: Duration = Duration::from_millis(300);
+
+/// Rows that are gone, while they go.
+pub struct Leaving {
+    start: Instant,
+    /// What was before each of them, and what they were.
+    gone: Vec<(Option<(u8, String)>, Gone)>,
+}
 
 impl MainView {
-    /// Brings the lines up to date. Lines that were there keep their place on screen.
-    pub(super) fn update_lines(&mut self, cx: &mut Context<Self>) {
+    /// Brings the lines up to date. What is at the top of the window stays there.
+    pub(super) fn update_lines(&mut self, theme: &Theme, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
         let mut lines = Vec::new();
         let worktrees = store
@@ -91,17 +130,33 @@ impl MainView {
                 .as_ref()
                 .map(|path| path.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            lines.push(Line::Heading { group: at, key: key.clone() });
+            lines.push(Line::Heading { group: at, key });
             lines.extend(group.items.iter().enumerate().map(|(item, it)| Line::Row {
                 group: at,
                 item,
                 id: it.id.clone(),
             }));
-            lines.push(Line::Gap { key });
+        }
+        if !lines.is_empty() {
+            lines.push(Line::Room { selecting: !store.selected.is_empty() });
+        }
+
+        for (before, gone) in self.leaving.iter().flat_map(|leaving| &leaving.gone) {
+            let at = match before {
+                None => Some(0),
+                Some((sort, key)) => {
+                    lines.iter().position(|line| line.key() == (*sort, key)).map(|at| at + 1)
+                }
+            };
+            if let Some(at) = at {
+                lines.insert(at, Line::Gone(gone.clone()));
+            }
         }
 
         let shown_for = (store.filter, store.narrow.clone(), store.query.clone());
         if shown_for == self.shown_for {
+            let top = self.list.state.logical_scroll_top();
+            let stays = self.find_again(top, &lines);
             let same = self
                 .lines
                 .iter()
@@ -117,30 +172,101 @@ impl MainView {
                 .take(rest)
                 .take_while(|(old, new)| old.key() == new.key())
                 .count();
-            let new = lines[same..lines.len() - after].iter().map(Line::height).collect();
-            self.list.splice(same, self.lines.len() - after - same, new);
-            // Any row may have changed its height.
+            let new = lines[same..lines.len() - after].iter().map(|line| line.height(theme));
+            self.list.splice(same, self.lines.len() - after - same, new.collect());
+            if let Some(stays) = stays {
+                self.list.state.scroll_to(stays);
+            }
+            // Any line may have changed its height.
             self.list.state.remeasure();
         } else {
             // A new filter or search starts at the top, not somewhere in the middle.
-            self.list.reset(lines.iter().map(Line::height).collect());
+            self.list.reset(lines.iter().map(|line| line.height(theme)).collect());
             self.shown_for = shown_for;
         }
         self.lines = lines;
 
-        let ids: HashSet<&str> = self
-            .groups
-            .iter()
-            .flat_map(|group| &group.items)
-            .map(|item| item.id.as_str())
-            .collect();
-        if self.chosen.as_deref().is_none_or(|id| !ids.contains(id)) {
-            self.chosen = self
-                .groups
-                .first()
-                .and_then(|group| group.items.first())
-                .map(|item| item.id.clone());
+        let mut ids = self.lines.iter().filter_map(Line::id);
+        if self.chosen.as_ref().is_none_or(|chosen| !ids.any(|id| id == chosen)) {
+            self.chosen = self.lines.iter().filter_map(Line::id).next().cloned();
         }
+    }
+
+    /// Where the line at the top of the list is among the new ones. If it is
+    /// gone, the next one that is still there.
+    fn find_again(&self, top: ListOffset, lines: &[Line]) -> Option<ListOffset> {
+        if top.item_ix == 0 {
+            // At the very top, new things may push the rest down.
+            return None;
+        }
+        self.lines.iter().enumerate().skip(top.item_ix).find_map(|(at, old)| {
+            let item_ix = lines.iter().position(|new| new.key() == old.key())?;
+            let offset_in_item = if at == top.item_ix { top.offset_in_item } else { px(0.) };
+            Some(ListOffset { item_ix, offset_in_item })
+        })
+    }
+
+    /// Before the lines change after a scan: notes what is going, so that it
+    /// can be seen to go.
+    pub(super) fn note_leaving(&mut self, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        // A process whose start is read a little differently is still the same one.
+        fn stem(item: &Item) -> &str {
+            match item.kind {
+                Kind::Process { .. } => item.id.rsplit_once(':').map_or(&item.id, |(stem, _)| stem),
+                _ => &item.id,
+            }
+        }
+        let left: HashSet<&str> =
+            store.groups.iter().flatten().flat_map(|group| &group.items).map(stem).collect();
+        let stays = |item: &Item| left.contains(stem(item));
+        let mut before: Option<(u8, String)> = None;
+        let mut gone = Vec::new();
+        for line in &self.lines {
+            let going = match line {
+                Line::Heading { group, .. } => self
+                    .groups
+                    .get(*group)
+                    .filter(|group| !group.items.iter().any(stays))
+                    .map(|group| Gone::Heading(visible(&group.name))),
+                Line::Row { group, item, .. } => {
+                    let item = self.item(*group, *item).filter(|item| !stays(item));
+                    item.map(|item| Gone::Row(Box::new(item.clone())))
+                }
+                _ => None,
+            };
+            let last = match going {
+                Some(going) => {
+                    gone.push((before.take(), going.clone()));
+                    Line::Gone(going)
+                }
+                None => line.clone(),
+            };
+            let (sort, key) = last.key();
+            before = Some((sort, key.to_owned()));
+        }
+        // Few enough to follow with the eye.
+        let some = (1..=60).contains(&gone.len()) && !cx.reduce_motion();
+        let start = cx.background_executor().now();
+        self.leaving = some.then_some(Leaving { start, gone });
+    }
+
+    /// Once the list has closed over what is gone, forgets it.
+    pub(super) fn finish_leaving(
+        &mut self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.leaving.is_some() && self.closed_up(window, cx) >= 1. {
+            self.leaving = None;
+            self.update_lines(theme, cx);
+        }
+    }
+
+    fn closed_up(&self, window: &Window, cx: &Context<Self>) -> f32 {
+        let start = self.leaving.as_ref().map(|leaving| leaving.start);
+        progress(start, CLOSE_UP, window, cx)
     }
 
     pub(super) fn item(&self, group: usize, item: usize) -> Option<&Item> {
@@ -152,7 +278,9 @@ impl MainView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let sticky = self.sticky_heading(theme);
+        // The list cannot be asked while it draws its lines.
+        self.top_line = self.list.state.logical_scroll_top().item_ix;
+        let sticky = self.sticky_heading(theme, cx);
         let grab = self.grab("list");
         div()
             .id("projects")
@@ -163,6 +291,8 @@ impl MainView {
             .overflow_hidden()
             .child(list(self.list.state.clone(), cx.processor(Self::line)).size_full())
             .children(sticky)
+            // What goes on below fades out instead of being cut off.
+            .child(fade(theme.ground, false).absolute().bottom_0().left_0().right_0().h(px(18.)))
             .child(scrollbar(Scroll::List(self.list.clone()), grab, theme))
     }
 
@@ -170,22 +300,108 @@ impl MainView {
         let theme = Theme::of(window);
         match self.lines.get(at).cloned() {
             Some(Line::Hint) => self.hint(&theme, cx).into_any_element(),
-            Some(Line::Heading { group, .. }) => match self.groups.get(group) {
-                Some(group) => {
-                    let spoken = format!("{}, {}", visible(&group.name), contents(group));
-                    heading(group, &theme)
-                        .id(("project", at))
-                        .role(Role::Heading)
-                        .aria_level(2)
-                        .aria_label(spoken)
-                        .into_any_element()
-                }
-                None => div().into_any_element(),
-            },
-            Some(Line::Row { group, item, .. }) => self.row(group, item, &theme, window, cx),
-            Some(Line::Gap { .. }) => div().h(GAP_HEIGHT).into_any_element(),
+            Some(Line::Heading { group, .. }) => {
+                self.heading(group, ("project", at), true, &theme, cx)
+            }
+            Some(Line::Row { group, item, .. }) => {
+                let above = self.lines.iter().take(at).skip(self.top_line);
+                let place = above.filter(|line| line.id().is_some()).count();
+                let joined = self.joined(at, cx);
+                let row = self.row(group, item, place, joined, &theme, window, cx);
+                self.in_card(at, row, &theme).into_any_element()
+            }
+            Some(Line::Gone(gone)) => {
+                let along = self.closed_up(window, cx);
+                let (row, height) = match &gone {
+                    Gone::Heading(name) => {
+                        let name = div()
+                            .px(theme.size.gutter + px(6.))
+                            .pt(px(12.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(SIZE_PROJECT)
+                            .child(name.clone());
+                        (name.into_any_element(), HEADING_HEIGHT)
+                    }
+                    Gone::Row(item) => {
+                        let now = self.store.read(cx).listed_at();
+                        let row = row::leaving(item, now, &theme)
+                            .relative()
+                            .left(px(28.) * ease_out(along))
+                            .into_any_element();
+                        let mut height = row::height(&theme);
+                        let (first, last) = self.ends_card(at);
+                        height += if first { CARD_INSET } else { px(0.) };
+                        height += if last { CARD_INSET + UNDER_CARD } else { px(0.) };
+                        (row, height)
+                    }
+                };
+                let fading = div().opacity((1. - along * 1.6).max(0.)).child(row);
+                let inside = match gone {
+                    Gone::Heading(_) => fading.into_any_element(),
+                    Gone::Row(_) => {
+                        self.in_card(at, fading.into_any_element(), &theme).into_any_element()
+                    }
+                };
+                // First it fades, then the others close the gap.
+                let closing = ((along - 0.25) / 0.75).clamp(0., 1.);
+                let left = 1. - closing * closing * (3. - 2. * closing);
+                div().h(height * left).overflow_hidden().child(inside).into_any_element()
+            }
+            Some(line @ Line::Room { .. }) => div().h(line.height(&theme)).into_any_element(),
             None => div().into_any_element(),
         }
+    }
+
+    /// Whether a row is the first and the last one of its card.
+    fn ends_card(&self, at: usize) -> (bool, bool) {
+        let in_card = |line: Option<&Line>| line.is_some_and(Line::in_card);
+        let above = at.checked_sub(1).and_then(|above| self.lines.get(above));
+        (!in_card(above), !in_card(self.lines.get(at + 1)))
+    }
+
+    /// Whether the rows around this one are selected as well.
+    fn joined(&self, at: usize, cx: &Context<Self>) -> Joined {
+        let store = self.store.read(cx);
+        let id = |at: Option<usize>| at.and_then(|at| self.lines.get(at)).and_then(Line::id);
+        let selected = |id: Option<&String>| id.is_some_and(|id| store.selected.contains(id));
+        let (above, below) = (id(at.checked_sub(1)), id(Some(at + 1)));
+        Joined {
+            // Not across the details of the one above.
+            above: selected(above) && !above.is_some_and(|id| store.open.contains(id)),
+            below: selected(below),
+        }
+    }
+
+    /// A row on its piece of the card. The piece is cut out of a longer card,
+    /// so the round corners and the shadow only show at both ends.
+    fn in_card(&self, at: usize, row: AnyElement, theme: &Theme) -> impl IntoElement + use<> {
+        let (first, last) = self.ends_card(at);
+        let beyond = px(-40.);
+        div()
+            .relative()
+            .w_full()
+            .overflow_hidden()
+            .px(theme.size.gutter)
+            .when(last, |line| line.pb(UNDER_CARD))
+            .child(
+                div()
+                    .absolute()
+                    .left(theme.size.gutter)
+                    .right(theme.size.gutter)
+                    .top(if first { px(0.) } else { beyond })
+                    .bottom(if last { UNDER_CARD } else { beyond })
+                    .rounded(RADIUS_CARD)
+                    .bg(theme.card)
+                    .shadow(theme.soft_shadow()),
+            )
+            .child(
+                div()
+                    .relative()
+                    .px(CARD_INSET)
+                    .when(first, |rows| rows.pt(CARD_INSET))
+                    .when(last, |rows| rows.pb(CARD_INSET))
+                    .child(row),
+            )
     }
 
     fn hint(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -193,13 +409,13 @@ impl MainView {
             .flex()
             .flex_wrap()
             .gap_x(px(6.))
-            .px(theme.size.gutter)
-            .pt(px(10.))
+            .px(theme.size.gutter + px(6.))
+            .pt(px(8.))
             .text_size(SIZE_SMALL)
             .text_color(theme.ink_soft)
             .child("Some of these may be merged already.")
             .child(
-                link("github-hint", "Check GitHub for merged pull requests", theme, theme.shelf)
+                link("github-hint", "Check GitHub for merged pull requests", theme, theme.ground)
                     .on_click(
                         cx.listener(|this, _, window, cx| this.open_github_setting(window, cx)),
                     ),
@@ -208,7 +424,11 @@ impl MainView {
 
     /// The heading of the project at the top of the list stays there while
     /// its rows go by, until the next heading pushes it out.
-    fn sticky_heading(&self, theme: &Theme) -> Option<impl IntoElement + use<>> {
+    fn sticky_heading(
+        &mut self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         let top = self.list.state.logical_scroll_top();
         let heading_at = |line: &Line| matches!(line, Line::Heading { .. });
         let at = self.lines.get(..=top.item_ix)?.iter().rposition(heading_at)?;
@@ -216,40 +436,136 @@ impl MainView {
             return None;
         }
         let Some(Line::Heading { group, .. }) = self.lines.get(at) else { return None };
+        let group = *group;
         let next = self.lines.iter().skip(at + 1).position(heading_at).map(|after| at + 1 + after);
         let view = self.list.state.viewport_bounds();
         let pushed = next
             .and_then(|next| self.list.state.bounds_for_item(next))
             .map_or(px(0.), |bounds| (bounds.top() - view.top() - HEADING_HEIGHT).min(px(0.)));
-        Some(heading(self.groups.get(*group)?, theme).absolute().left_0().right_0().top(pushed))
+        Some(
+            div()
+                .id("sticky")
+                .occlude()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(pushed)
+                .bg(theme.ground)
+                .child(self.heading(group, ("sticky", at), false, theme, cx))
+                .child(
+                    fade(theme.ground, true)
+                        .absolute()
+                        .top(HEADING_HEIGHT)
+                        .left_0()
+                        .right_0()
+                        .h(px(14.)),
+                ),
+        )
     }
 
-    /// Moves the keyboard to a row and makes sure all of its first lines can be seen.
+    /// `spoken` for the one in the list; its copy at the top is only seen.
+    fn heading(
+        &self,
+        at: usize,
+        id: (&'static str, usize),
+        spoken: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(group) = self.groups.get(at) else { return div().into_any_element() };
+        let name = visible(&group.name);
+        let selected = &self.store.read(cx).selected;
+        let all = group.items.iter().all(|item| selected.contains(&item.id));
+        let words = if all { "Select none" } else { "Select all" };
+        div()
+            .id(id)
+            .when(spoken, |heading| {
+                heading
+                    .role(Role::Heading)
+                    .aria_level(2)
+                    .aria_label(format!("{name}, {}", contents(group)))
+            })
+            .flex()
+            .items_baseline()
+            .gap(px(9.))
+            .w_full()
+            .h(HEADING_HEIGHT)
+            .pt(px(12.))
+            .pl(theme.size.gutter + px(6.))
+            .pr(theme.size.gutter + px(11.))
+            .whitespace_nowrap()
+            .line_height(px(24.))
+            .child(
+                div()
+                    .min_w_0()
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(SIZE_PROJECT)
+                    .truncate()
+                    .child(name.clone()),
+            )
+            // The path gives way before the name does.
+            .children(group.path.as_ref().map(|path| {
+                div()
+                    .min_w_0()
+                    .flex_shrink(1000.)
+                    .text_size(SIZE_BODY)
+                    .text_color(theme.ink_soft)
+                    .truncate()
+                    .child(visible(&short_path(path)))
+            }))
+            .child(
+                div().flex_none().ml_auto().pl(px(8.)).text_size(SIZE_SMALL).child(
+                    quiet(("select-all", at), words, theme)
+                        .aria_label(format!("{words} in {name}"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.sheet_open(cx) {
+                                this.tick_shown(Some(at), cx);
+                            }
+                        })),
+                ),
+            )
+            .into_any_element()
+    }
+
+    /// How much of the list the bar at the bottom covers.
+    fn floating(&self, cx: &Context<Self>) -> Pixels {
+        if self.store.read(cx).selected.is_empty() { px(0.) } else { px(72.) }
+    }
+
+    /// Which line an item is on.
+    fn place(&self, id: &str) -> Option<usize> {
+        self.lines.iter().position(|line| line.id().is_some_and(|other| other == id))
+    }
+
+    /// Moves the keyboard to a row and makes sure it can be seen.
     pub(super) fn focus_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let is_it = |line: &Line| matches!(line, Line::Row { id: other, .. } if other == id);
-        let Some(at) = self.lines.iter().position(is_it) else { return };
+        let Some(at) = self.place(id) else { return };
         self.chosen = Some(id.to_owned());
-        let handle = self.handle(SharedString::from(id.to_owned()), cx);
+        let handle = self.handle(gpui::SharedString::from(id.to_owned()), cx);
         window.focus(&handle, cx);
 
-        let first = !self.lines.iter().take(at).any(|line| matches!(line, Line::Row { .. }));
+        let first = !self.lines.iter().take(at).any(|line| line.id().is_some());
         // Not under the heading that stays at the top.
-        self.list.show(at, if first { Pixels::MAX } else { HEADING_HEIGHT });
+        let over = self.floating(cx);
+        self.list.show(at, if first { Pixels::MAX } else { HEADING_HEIGHT }, over);
         cx.notify();
     }
 
-    /// Once the details have been drawn and measured, scrolls them into view.
+    /// Once the details have unfolded, scrolls them into view.
     pub(super) fn show_opened(&self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        cx.on_next_frame(window, move |_, window, cx| {
-            cx.on_next_frame(window, move |this, _, cx| {
-                let is_it =
-                    |line: &Line| matches!(line, Line::Row { id: other, .. } if *other == id);
-                if let Some(at) = this.lines.iter().position(is_it) {
-                    this.list.show(at, HEADING_HEIGHT);
+        let wait = if cx.reduce_motion() { Duration::ZERO } else { row::UNFOLD };
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(wait + Duration::from_millis(30)).await;
+            // The window may have closed.
+            let _ = this.update(cx, |this, cx| {
+                if let Some(at) = this.place(&id).filter(|_| this.store.read(cx).open.contains(&id))
+                {
+                    this.list.show(at, HEADING_HEIGHT, this.floating(cx));
                     cx.notify();
                 }
             });
-        });
+        })
+        .detach();
     }
 
     /// From anywhere else, the down arrow goes to the list.
@@ -262,27 +578,22 @@ impl MainView {
         }
     }
 
-    /// `by` rows further, or to the first or last one.
-    pub(super) fn step_row(
+    /// One further up or down, or to the first or last one.
+    pub(super) fn step_from(
         &mut self,
         from: &str,
         step: Step,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ids: Vec<&String> = self
-            .lines
-            .iter()
-            .filter_map(|line| if let Line::Row { id, .. } = line { Some(id) } else { None })
-            .collect();
-        let Some(at) = ids.iter().position(|id| *id == from) else { return };
+        let Some(at) = self.place(from) else { return };
         let to = match step {
-            Step::Up => at.saturating_sub(1),
-            Step::Down => at + 1,
-            Step::First => 0,
-            Step::Last => ids.len() - 1,
+            Step::Up => self.lines[..at].iter().rev().find_map(Line::id),
+            Step::Down => self.lines[at + 1..].iter().find_map(Line::id),
+            Step::First => self.lines.iter().find_map(Line::id),
+            Step::Last => self.lines.iter().rev().find_map(Line::id),
         };
-        if let Some(id) = ids.get(to).map(|id| (*id).clone()) {
+        if let Some(id) = to.cloned() {
             self.focus_row(&id, window, cx);
         }
     }
@@ -296,52 +607,13 @@ pub enum Step {
     Last,
 }
 
-fn heading(group: &Group, theme: &Theme) -> gpui::Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .w_full()
-        .h(HEADING_HEIGHT)
-        .pt(px(14.))
-        .pb(px(8.))
-        .px(theme.size.gutter)
-        .bg(theme.shelf)
-        .border_b_1()
-        .border_color(theme.line)
-        .whitespace_nowrap()
-        .line_height(px(20.))
-        .child(
-            div()
-                .min_w_0()
-                .font_family(HEADING)
-                .font_weight(FontWeight::BOLD)
-                .text_size(SIZE_PROJECT)
-                .truncate()
-                .child(visible(&group.name)),
-        )
-        // The path gives way before the name does.
-        .children(group.path.as_ref().filter(|_| theme.size.width > px(460.)).map(|path| {
-            div()
-                .min_w_0()
-                .flex_shrink(1000.)
-                .font_family(CODE)
-                .text_size(SIZE_SMALL)
-                .text_color(theme.ink_soft)
-                .truncate()
-                .child(visible(&short_path(path)))
-        }))
-        .child(
-            div()
-                .flex_none()
-                .ml_auto()
-                .text_size(SIZE_SMALL)
-                .text_color(theme.ink_soft)
-                .child(contents(group)),
-        )
+/// From the colour of the ground to nothing, or the other way around.
+fn fade(ground: Hsla, down: bool) -> gpui::Div {
+    let (solid, none) = (linear_color_stop(ground, 0.), linear_color_stop(ground.opacity(0.), 1.));
+    div().bg(linear_gradient(if down { 180. } else { 0. }, solid, none))
 }
 
-/// "2 worktrees, 1 process".
+/// "2 worktrees, 1 process", for who cannot see the rows.
 fn contents(group: &Group) -> String {
     let count =
         |test: fn(&Kind) -> bool| group.items.iter().filter(|item| test(&item.kind)).count();

@@ -55,18 +55,6 @@ pub fn time_ago(at: i64, now: i64) -> String {
     }
 }
 
-/// "Today", "14 Dec", or "Mar 2024" once a day no longer helps. Local time.
-pub fn short_date(at: i64, now: i64) -> String {
-    let date = local(at);
-    if date.date() == local(now).date() {
-        "Today".into()
-    } else if now.saturating_sub(at) < YEAR {
-        format!("{} {}", date.day(), month(&date))
-    } else {
-        format!("{} {}", month(&date), date.year())
-    }
-}
-
 /// "14 Dec 2026, 09:05". Local time.
 pub fn full_date(at: i64) -> String {
     let date = local(at);
@@ -172,14 +160,10 @@ mod tests {
     }
 
     #[test]
-    fn dates_fit_a_label() {
-        assert_eq!(short_date(now() - HOUR, now()), "Today");
-        assert_eq!(short_date(now() - 9 * DAY, now()), "14 Dec");
-        assert_eq!(short_date(at(2024, 3, 5, 0, 0), now()), "Mar 2024");
+    fn dates_in_full() {
         assert_eq!(full_date(at(2026, 1, 2, 9, 5)), "2 Jan 2026, 09:05");
         // Out of range must not panic.
         full_date(i64::MAX);
-        short_date(i64::MIN, i64::MAX);
     }
 
     #[test]

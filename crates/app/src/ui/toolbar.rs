@@ -1,12 +1,15 @@
-//! Filters with their counts, and the search.
+//! Filters with their counts, and the search and the other tools.
 
-use gpui::{Anchor, Context, FontWeight, Role, Toggled, Window, div, prelude::*, px};
+use gpui::{
+    Anchor, AnyElement, Context, Div, Role, Stateful, Toggled, Window, div, prelude::*, px,
+};
 use leftovers::model::Status;
 
 use super::{
     MainView,
     assets::Icon,
-    controls::{button, icon, ring},
+    controls::{busy_icon, chip, icon, icon_chip, ring, segment, tip},
+    keys::Find,
     menu::Which,
     theme::{CODE, RADIUS, SIZE_SMALL, Theme},
 };
@@ -23,12 +26,53 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let size = theme.size;
-        let stacked = size.stacked();
-        let review = self.review_button(theme, cx).filter(|_| stacked);
+        let narrow = size.narrow();
+        let listed = self.searchable(cx);
+        let segments = listed.then(|| self.segments(theme, cx));
+        let searching = self.searching(theme, window, cx);
+        let tight = searching && !size.stacked() && !size.roomy();
+        let menus = if listed { self.narrowing(tight, theme, cx) } else { Vec::new() };
+        let field = self.search_field(theme, window, cx).filter(|_| searching);
+        // On a narrow window the open field has a line of its own.
+        let (below, field) = if narrow { (field, None) } else { (None, field) };
+        let search = if searching { None } else { self.search_button(theme, cx) };
+
+        let tools = div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .min_w_0()
+            .when(!size.stacked(), |tools| tools.flex_1())
+            .gap(px(if narrow { 6. } else { 8. }))
+            .children(menus)
+            .when(size.stacked(), |tools| tools.child(div().flex_1()))
+            .children(field.map(|field| field.flex_1().min_w(px(120.)).max_w(px(230.))))
+            .children(search)
+            .child(self.scan_button(theme, cx))
+            .child(
+                icon_chip("settings", "Settings", icon(Icon::Settings, theme.ink_soft), theme)
+                    .when(narrow, |button| button.size(px(32.)))
+                    .when(!self.sheet_open(cx), |button| button.tooltip(tip("Settings")))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
+            );
+        div()
+            .flex()
+            .flex_none()
+            .gap(px(if size.stacked() { 8. } else { 16. }))
+            .px(size.gutter)
+            .pb(px(6.))
+            .when(size.stacked(), |bar| bar.flex_col())
+            .children(segments)
+            .child(tools)
+            .children(below)
+    }
+
+    /// All, or only one status, with how many there are.
+    fn segments(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let narrow = theme.size.narrow();
         let chosen = self.store.read(cx).filter;
         let counts = self.counts;
-
-        let filters = [
+        let segments = [
             (Filter::All, "All", counts.all),
             (
                 Filter::Only(Status::ProbablyDone),
@@ -40,57 +84,116 @@ impl MainView {
         ]
         .map(|(filter, name, count)| {
             let on = filter == chosen;
-            let ink = theme.ink;
-            let mark = match filter {
-                Filter::All => None,
-                Filter::Only(Status::ProbablyDone) => Some((theme.done, theme.done)),
-                Filter::Only(Status::InUse) => Some((theme.in_use_mark, theme.in_use_mark)),
-                Filter::Only(Status::Unknown) => Some((theme.stock, theme.edge)),
-            };
-            div()
-                .id(name)
-                .role(Role::Button)
-                .aria_label(format!("{name}, {}", plural(count, "item", "items")))
+            segment(name, format!("{name}, {}", plural(count, "item", "items")), on, theme)
                 .aria_toggled(if on { Toggled::True } else { Toggled::False })
-                .tab_index(0)
-                .relative()
-                .flex()
-                .items_center()
-                .gap(px(if size.width <= px(460.) { 5. } else { 6. }))
-                .h(px(36.))
-                .whitespace_nowrap()
-                .text_color(if on { theme.ink } else { theme.ink_soft })
-                .when(size.width <= px(460.), |tab| tab.text_size(SIZE_SMALL))
-                .hover(move |style| style.text_color(ink))
-                .focus_visible(ring(theme, theme.steel))
+                .when(narrow, |part| part.h(px(28.)).px(px(10.)).text_size(SIZE_SMALL))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let next = if on { Filter::All } else { filter };
                     this.store.update(cx, |store, cx| store.set_filter(next, cx));
                 }))
-                .children(mark.map(|(fill, edge)| {
-                    div().size(px(10.)).rounded(px(2.)).bg(fill).border_1().border_color(edge)
-                }))
-                .child(
-                    // Room for the bold cut, so choosing a filter does not push the others along.
-                    div()
-                        .relative()
-                        .child(div().invisible().font_weight(FontWeight::SEMIBOLD).child(name))
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .when(on, |word| word.font_weight(FontWeight::SEMIBOLD))
-                                .child(name),
-                        ),
-                )
-                .child(div().text_color(theme.ink_soft).child(count.to_string()))
-                .when(on, |tab| {
-                    tab.child(
-                        div().absolute().left_0().right_0().bottom_0().h(px(3.)).bg(theme.ink),
-                    )
-                })
+                .child(name)
+                .child(count.to_string())
+                .gap(px(4.))
         });
+        div()
+            .id("filters")
+            .role(Role::Group)
+            .aria_label("Show")
+            .flex()
+            .flex_none()
+            .self_start()
+            .p(px(3.))
+            .rounded(RADIUS)
+            .bg(theme.chip)
+            .shadow(theme.soft_shadow())
+            .children(segments)
+    }
 
+    /// The menus. When it is `tight` beside the open search, only those that
+    /// hold something back.
+    fn narrowing(&mut self, tight: bool, theme: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let narrow = theme.size.narrow();
+        [Which::Sort, Which::Agent, Which::Project]
+            .into_iter()
+            .filter(|which| !tight || self.narrowed_to(*which, cx).1)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|which| {
+                let (words, on) = self.narrowed_to(which, cx);
+                let corner = if theme.size.stacked() { Anchor::TopLeft } else { Anchor::TopRight };
+                let menu = self.menu(which, corner, theme, cx);
+                let open = menu.is_some();
+                let ink = if on { theme.ground } else { theme.ink_soft };
+                chip(("narrow", which as usize), words.clone(), on, theme)
+                    .debug_selector(move || format!("narrow-{}", which as usize))
+                    .aria_expanded(open)
+                    // A long name does not push the others away.
+                    .flex_shrink(1.)
+                    .min_w(px(44.))
+                    .when(open && !on, |pill| pill.bg(theme.chip_hover).text_color(theme.ink))
+                    .when(narrow, |pill| {
+                        pill.h(px(32.)).px(px(10.)).gap(px(3.)).text_size(SIZE_SMALL)
+                    })
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.open_menu(which, window, cx)),
+                    )
+                    .child(div().min_w_0().max_w(px(110.)).truncate().child(words))
+                    .child(icon(Icon::Down, ink).mr(px(-3.)))
+                    .children(menu)
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    fn scan_button(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let scanning = self.store.read(cx).scanning;
+        let (label, shape) = if scanning {
+            ("Scanning", busy_icon(theme.ink_soft, cx))
+        } else {
+            ("Scan again", icon(Icon::Refresh, theme.ink_soft))
+        };
+        icon_chip("scan", label, shape, theme)
+            .when(theme.size.narrow(), |button| button.size(px(32.)))
+            .when(!scanning && !self.sheet_open(cx), |button| button.tooltip(tip("Scan again")))
+            .on_click(cx.listener(|this, _, _, cx| this.scan(cx)))
+    }
+
+    /// Whether the search is a field right now, and not only a button.
+    pub(super) fn searching(&self, theme: &Theme, window: &Window, cx: &Context<Self>) -> bool {
+        let search = self.search.read(cx);
+        theme.size.roomy()
+            || !search.text().is_empty()
+            || search.focus_handle(cx).is_focused(window)
+    }
+
+    fn searchable(&self, cx: &Context<Self>) -> bool {
+        self.store.read(cx).groups.as_ref().is_some_and(|groups| !groups.is_empty())
+    }
+
+    pub(super) fn search_button(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        self.searchable(cx).then(|| {
+            icon_chip("open-search", "Search", icon(Icon::Search, theme.ink_soft), theme)
+                .when(theme.size.narrow(), |button| button.size(px(32.)))
+                .when(!self.sheet_open(cx), |button| button.tooltip(tip("Search")))
+                .on_click(cx.listener(|this, _, window, cx| this.find(&Find, window, cx)))
+        })
+    }
+
+    pub(super) fn search_field(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        if !self.searchable(cx) {
+            return None;
+        }
+        let chosen = self.store.read(cx).filter;
+        let counts = self.counts;
         let query = self.search.read(cx).text().to_owned();
         let found = match chosen {
             Filter::All => counts.all,
@@ -99,7 +202,7 @@ impl MainView {
             Filter::Only(Status::InUse) => counts.in_use,
         };
         let focused = self.search.focus_handle(cx).is_focused(window);
-        let search = div()
+        let field = div()
             .id("search")
             .role(Role::Search)
             .aria_label(if query.is_empty() {
@@ -109,29 +212,29 @@ impl MainView {
             })
             .flex()
             .items_center()
-            .gap(px(6.))
-            .h(px(28.))
-            .px(px(7.))
-            .border_1()
-            .border_color(if focused { theme.ink } else { theme.edge })
+            .gap(px(7.))
+            .h(px(36.))
+            .pl(px(12.))
+            .pr(px(9.))
             .rounded(RADIUS)
-            .bg(theme.field)
+            .bg(theme.chip)
+            .shadow(theme.soft_shadow())
             .when(focused, |field| {
                 field.shadow(vec![
-                    gpui::BoxShadow::new(px(0.), px(0.), theme.ink).spread_radius(px(1.)),
+                    gpui::BoxShadow::new(px(0.), px(0.), theme.ink).spread_radius(px(2.)),
                 ])
             })
             .child(icon(Icon::Search, theme.ink_soft))
             .child(self.search.clone())
             .child(if query.is_empty() {
                 div()
-                    .px(px(5.))
-                    .border_1()
-                    .border_color(theme.line)
-                    .rounded(px(2.))
+                    .w(px(18.))
+                    .text_center()
+                    .rounded(px(5.))
+                    .bg(theme.press)
                     .font_family(CODE)
                     .text_size(px(11.))
-                    .line_height(px(16.))
+                    .line_height(px(18.))
                     .text_color(theme.ink_soft)
                     .child("/")
                     .into_any_element()
@@ -141,7 +244,8 @@ impl MainView {
                     .role(Role::Button)
                     .aria_label("Clear search")
                     .tab_index(0)
-                    .rounded(px(2.))
+                    .rounded_full()
+                    .cursor_pointer()
                     .focus_visible(ring(theme, theme.field))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.store.update(cx, |store, cx| store.set_query(String::new(), cx));
@@ -150,49 +254,7 @@ impl MainView {
                     .child(icon(Icon::Close, theme.ink_soft))
                     .into_any_element()
             });
-
-        let narrowing = [Which::Sort, Which::Agent, Which::Project].map(|which| {
-            let (words, on) = self.narrowed_to(which, cx);
-            let menu = self.menu(which, Anchor::TopLeft, theme, cx);
-            button(("narrow", which as usize), words, theme, theme.steel)
-                .debug_selector(move || format!("narrow-{}", which as usize))
-                .when(on, |button| button.border_color(theme.ink))
-                .on_click(cx.listener(move |this, _, window, cx| this.open_menu(which, window, cx)))
-                .child(icon(Icon::Down, theme.ink_soft))
-                .children(menu)
-        });
-
-        let filters = div()
-            .id("filters")
-            .role(Role::Group)
-            .aria_label("Show")
-            .flex()
-            .when(stacked, |row| row.justify_between().gap(px(8.)))
-            .when(!stacked, |row| row.gap(px(22.)))
-            .children(filters);
-
-        div()
-            .flex()
-            .flex_none()
-            .px(size.gutter)
-            .bg(theme.steel)
-            .border_b_1()
-            .border_color(theme.line)
-            .map(|bar| {
-                if stacked {
-                    let search = search.flex_1().min_w_0();
-                    bar.flex_col()
-                        .child(div().flex().gap(px(8.)).child(search).children(review))
-                        .child(filters)
-                } else {
-                    bar.items_end()
-                        .justify_between()
-                        .gap(px(16.))
-                        .child(filters)
-                        .child(div().flex().gap(px(6.)).mb(px(8.)).children(narrowing))
-                        .child(search.flex_none().w(px(220.)).mb(px(8.)))
-                }
-            })
+        Some(field)
     }
 }
 

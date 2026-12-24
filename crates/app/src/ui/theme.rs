@@ -1,41 +1,34 @@
 //! Leftovers: design notes and tokens.
 //!
-//! In a professional kitchen every container in the walk-in carries a printed
-//! label: a solid colour band that says what to do with it, and a write-in
-//! field with the date. That label is the one idea here. Each row starts with
-//! one: the word in the band, the date and age written underneath. "Unknown"
-//! is a blank label, because nobody wrote on it. The same yellow band marks
-//! the words "probably done" in the opening sentence, so the sentence teaches
-//! the label. Everything around the labels stays cold and quiet, like steel
-//! shelving: blue-grey surfaces, hairlines, no cards, no shadows on the page.
-//! Archivo sets the text, and its condensed bold cut, drawn for print, sets
-//! the labels. Spline Sans Mono is only for what a terminal would show: paths,
-//! ports, commands.
+//! A soft, roomy list. Each project is a white card with round corners on a
+//! cool grey ground, and each leftover is a row: a tile in the colour of its
+//! type, its name and why it is there, and a pill with its status and age.
+//! One strong yellow marks what is probably done: the banner on top, the
+//! pills, the button that opens the commands. Everything else stays quiet, so
+//! yellow always means "this can go". Colour never stands alone: status and
+//! type are always words or shapes too.
+//!
+//! Onest sets all text, Spline Sans Mono only what a terminal would show:
+//! paths and commands.
 
-use gpui::{Hsla, Pixels, Window, WindowAppearance, px, rgb, rgba};
+use gpui::{BoxShadow, Hsla, Pixels, Window, WindowAppearance, px, rgb, rgba};
 
-/// Archivo in 400, 500 and 600, with tabular figures.
-pub const TEXT: &str = "Leftovers Archivo";
-/// Slightly narrowed bold, for headings.
-pub const HEADING: &str = "Leftovers Archivo Heading";
-/// Condensed bold, for the band of a label.
-pub const LABEL: &str = "Leftovers Archivo Label";
+/// In 400, 500, 600 and 700. Headlines are the same in bold.
+pub const TEXT: &str = "Leftovers Onest";
 pub const CODE: &str = "Leftovers Spline Sans Mono";
 
 pub const SIZE_LABEL: Pixels = px(11.);
 pub const SIZE_SMALL: Pixels = px(12.);
 pub const SIZE_BODY: Pixels = px(13.);
-pub const SIZE_PROJECT: Pixels = px(15.);
-pub const SIZE_TITLE: Pixels = px(19.);
+pub const SIZE_PROJECT: Pixels = px(16.);
 pub const LINE: Pixels = px(18.);
-pub const RADIUS: Pixels = px(3.);
-
-/// Between an icon and the text after it: the icon's width and a gap.
-pub const INDENT: Pixels = px(23.);
+/// Of buttons and fields.
+pub const RADIUS: Pixels = px(12.);
+/// Of cards.
+pub const RADIUS_CARD: Pixels = px(18.);
 
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
-    pub steel: Hsla,
     pub shelf: Hsla,
     pub press: Hsla,
     pub field: Hsla,
@@ -45,16 +38,29 @@ pub struct Theme {
     pub ink: Hsla,
     pub ink_soft: Hsla,
 
-    /// The band of a label and the text on it, then the write-in stock.
+    /// Yellow, and the text on it.
     pub done: Hsla,
     pub done_ink: Hsla,
-    pub in_use: Hsla,
-    pub in_use_ink: Hsla,
-    /// The small square in the filter, without text on it.
-    pub in_use_mark: Hsla,
-    pub stock: Hsla,
-    pub stock_ink: Hsla,
-    pub stock_edge: Hsla,
+    /// The banner on top, from left to right.
+    pub hero: [Hsla; 2],
+    /// The pills: ground and text.
+    pub pill_done: [Hsla; 2],
+    pub pill_unknown: [Hsla; 2],
+    pub pill_in_use: [Hsla; 2],
+
+    /// The ground of the window.
+    pub ground: Hsla,
+    pub card: Hsla,
+    /// A row that is selected.
+    pub chosen: Hsla,
+    /// Behind quiet buttons and filters.
+    pub chip: Hsla,
+    pub chip_hover: Hsla,
+    /// The tiles: ground and icon.
+    pub worktree: [Hsla; 2],
+    pub process: [Hsla; 2],
+    pub container: [Hsla; 2],
+    pub volume: [Hsla; 2],
 
     pub alarm: Hsla,
     pub alarm_ground: Hsla,
@@ -72,8 +78,6 @@ pub struct Theme {
 pub struct Sizes {
     pub width: Pixels,
     pub gutter: Pixels,
-    pub gap: Pixels,
-    pub label: Pixels,
     pub headline: Pixels,
     pub headline_line: Pixels,
 }
@@ -81,34 +85,25 @@ pub struct Sizes {
 impl Sizes {
     fn new(width: Pixels) -> Self {
         if width <= px(640.) {
-            Self {
-                width,
-                gutter: px(14.),
-                gap: px(12.),
-                label: px(98.),
-                headline: px(21.),
-                headline_line: px(28.),
-            }
+            Self { width, gutter: px(12.), headline: px(21.), headline_line: px(27.) }
         } else {
-            Self {
-                width,
-                gutter: px(24.),
-                gap: px(16.),
-                label: px(104.),
-                headline: px(25.),
-                headline_line: px(32.),
-            }
+            Self { width, gutter: px(20.), headline: px(27.), headline_line: px(33.) }
         }
     }
 
-    /// Too narrow for the filters and the search side by side.
+    /// Too narrow for the filters and the menus side by side.
     pub fn stacked(&self) -> bool {
-        self.width <= px(760.)
+        self.width <= px(800.)
     }
 
     /// Too narrow for columns.
     pub fn narrow(&self) -> bool {
         self.width <= px(640.)
+    }
+
+    /// Room for the search without folding it up.
+    pub fn roomy(&self) -> bool {
+        self.width >= px(1000.)
     }
 }
 
@@ -125,51 +120,80 @@ impl Theme {
         if dark { Self::dark(size) } else { Self::light(size) }
     }
 
+    pub fn is_dark(&self) -> bool {
+        self.ground.l < 0.5
+    }
+
+    /// Under cards and the controls that stand on the ground.
+    pub fn soft_shadow(&self) -> Vec<BoxShadow> {
+        let shadow = |y, blur, alpha| {
+            let color = if self.is_dark() { gpui::black() } else { rgb(0x1a3542).into() };
+            BoxShadow::new(px(0.), px(y), color.opacity(alpha)).blur_radius(px(blur))
+        };
+        if self.is_dark() {
+            vec![shadow(1., 2., 0.4)]
+        } else {
+            vec![shadow(1., 2., 0.1), shadow(4., 14., 0.05)]
+        }
+    }
+
     fn light(size: Sizes) -> Self {
         Self {
-            steel: rgb(0xdbe4e9).into(),
-            shelf: rgb(0xf3f6f8).into(),
-            press: rgb(0xe6edf0).into(),
+            shelf: rgb(0xffffff).into(),
+            press: rgb(0xedf2f5).into(),
             field: rgb(0xffffff).into(),
-            line: rgb(0xc9d5db).into(),
-            edge: rgb(0x6b7f8a).into(),
-            ink: rgb(0x14242d).into(),
-            ink_soft: rgb(0x435660).into(),
+            line: rgb(0xe3eaee).into(),
+            edge: rgb(0x6f838e).into(),
+            ink: rgb(0x14232b).into(),
+            ink_soft: rgb(0x566974).into(),
             done: rgb(0xffcb1f).into(),
-            done_ink: rgb(0x14242d).into(),
-            in_use: rgb(0x245f8f).into(),
-            in_use_ink: rgb(0xffffff).into(),
-            in_use_mark: rgb(0x245f8f).into(),
-            stock: rgb(0xffffff).into(),
-            stock_ink: rgb(0x2b3f49).into(),
-            stock_edge: rgb(0xa9b9c2).into(),
+            done_ink: rgb(0x2a2000).into(),
+            hero: [rgb(0xffd93f).into(), rgb(0xffb21c).into()],
+            pill_done: [rgb(0xfff0b3).into(), rgb(0x5c4100).into()],
+            pill_unknown: [rgb(0xe9eef1).into(), rgb(0x465963).into()],
+            pill_in_use: [rgb(0xdcecfa).into(), rgb(0x195b91).into()],
+            ground: rgb(0xeef2f4).into(),
+            card: rgb(0xffffff).into(),
+            chosen: rgb(0xfff6d6).into(),
+            chip: rgb(0xffffff).into(),
+            chip_hover: rgb(0xf7fafb).into(),
+            worktree: [rgb(0xddf4e4).into(), rgb(0x1c7a45).into()],
+            process: [rgb(0xffe6da).into(), rgb(0xb0441a).into()],
+            container: [rgb(0xdcedfb).into(), rgb(0x1f69a6).into()],
+            volume: [rgb(0xece5fb).into(), rgb(0x6b45b8).into()],
             alarm: rgb(0xa3231b).into(),
-            alarm_ground: rgb(0xf8dfdc).into(),
+            alarm_ground: rgb(0xfbe3e0).into(),
             selection: rgba(0x245f8f40).into(),
-            scrim: rgba(0x0b151b73).into(),
+            scrim: rgba(0x0b151b66).into(),
             size,
         }
     }
 
     fn dark(size: Sizes) -> Self {
         Self {
-            steel: rgb(0x2a3a44).into(),
-            shelf: rgb(0x1c2830).into(),
-            press: rgb(0x24333c).into(),
-            field: rgb(0x1c2830).into(),
-            line: rgb(0x35474f).into(),
-            edge: rgb(0x8299a5).into(),
-            ink: rgb(0xe9f0f3).into(),
-            ink_soft: rgb(0xa9bbc5).into(),
-            // Still paper, seen in less light.
-            in_use: rgb(0x2f74ad).into(),
-            in_use_mark: rgb(0x5b9fd6).into(),
-            stock: rgb(0xc6d2d9).into(),
-            stock_ink: rgb(0x22343e).into(),
-            stock_edge: rgb(0x93a5af).into(),
+            shelf: rgb(0x1d2a31).into(),
+            press: rgb(0x27373f).into(),
+            field: rgb(0x16222a).into(),
+            line: rgb(0x2c3c44).into(),
+            edge: rgb(0x8298a4).into(),
+            ink: rgb(0xeef5f8).into(),
+            ink_soft: rgb(0xa5b8c2).into(),
+            pill_done: [rgb(0x57470f).into(), rgb(0xffe183).into()],
+            pill_unknown: [rgb(0x2f3f47).into(), rgb(0xc3d2d9).into()],
+            pill_in_use: [rgb(0x1d4364).into(), rgb(0xb9defc).into()],
+            ground: rgb(0x121b20).into(),
+            card: rgb(0x1d2a31).into(),
+            chosen: rgb(0x383620).into(),
+            chip: rgb(0x1d2a31).into(),
+            chip_hover: rgb(0x27373f).into(),
+            worktree: [rgb(0x1f4a35).into(), rgb(0x8fe0ad).into()],
+            process: [rgb(0x573324).into(), rgb(0xffb692).into()],
+            container: [rgb(0x1d4364).into(), rgb(0x9fd3ff).into()],
+            volume: [rgb(0x40315f).into(), rgb(0xd0bcff).into()],
             alarm: rgb(0xffaea6).into(),
             alarm_ground: rgb(0x4a2a2b).into(),
             selection: rgba(0x5b9fd660).into(),
+            scrim: rgba(0x04090caa).into(),
             ..Self::light(size)
         }
     }

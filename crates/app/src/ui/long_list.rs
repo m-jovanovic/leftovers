@@ -65,15 +65,16 @@ impl LongList {
         self.state.scroll_to(ListOffset { item_ix: heights.len(), offset_in_item: px(0.) });
     }
 
-    /// Scrolls as little as needed to show a line, `below` from the top.
-    pub fn show(&self, line: usize, below: Pixels) {
+    /// Scrolls as little as needed to show a line, `below` from the top and
+    /// `over` whatever floats at the bottom.
+    pub fn show(&self, line: usize, below: Pixels, over: Pixels) {
         let (at, _) = self.position();
         let (top, height) = {
             let heights = self.heights.borrow();
             let Some(height) = heights.get(line).copied() else { return };
             (heights.iter().take(line).copied().sum::<Pixels>(), height)
         };
-        let view = self.state.viewport_bounds().size.height;
+        let view = self.state.viewport_bounds().size.height - over;
         if top - below < at {
             self.scroll_to(top - below);
         } else if top + height > at + view {

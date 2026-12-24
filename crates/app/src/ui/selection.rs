@@ -1,4 +1,4 @@
-//! Ticked rows, and the bar that says what can be done with them.
+//! Selected rows, and the bar that says what can be done with them.
 
 use std::{rc::Rc, time::Duration};
 
@@ -12,6 +12,7 @@ use super::{
     assets::Icon,
     controls::{icon, ring},
     menu::{Choice, Which},
+    motion::{land, progress},
     theme::{SIZE_SMALL, Theme},
 };
 use crate::{
@@ -19,6 +20,9 @@ use crate::{
     handoff::{self, Assistant},
     items::Item,
 };
+
+/// How long the bar takes to come up.
+const SLIDE: Duration = Duration::from_millis(240);
 
 impl MainView {
     /// Ticks a row, or takes the tick away. With Shift, everything between it
@@ -127,11 +131,13 @@ impl MainView {
     pub(super) fn selection_bar(
         &mut self,
         theme: &Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
         let count = store.selected.len();
         if count == 0 {
+            self.bar_since = None;
             return None;
         }
         let hidden = store.selected_out_of_sight();
@@ -155,9 +161,11 @@ impl MainView {
                 .flex_none()
                 .items_center()
                 .gap(px(7.))
-                .h(px(34.))
-                .px(px(13.))
-                .rounded(px(11.))
+                .h(px(36.))
+                .px(px(14.))
+                .rounded(px(12.))
+                .cursor_pointer()
+                .active(|style| style.top(px(1.)))
                 .focus_visible(ring(theme, bar))
         };
         let clean_up = part(
@@ -174,6 +182,7 @@ impl MainView {
             .bg(quiet)
             .hover(move |style| style.bg(on_bar.opacity(0.24)))
             .on_click(cx.listener(|this, _, window, cx| this.open_menu(Which::HandOff, window, cx)))
+            .child(icon(Icon::Send, on_bar))
             .child("Hand off")
             .child(icon(Icon::Down, on_bar))
             .children(menu);
@@ -184,10 +193,13 @@ impl MainView {
                 this.store.update(cx, |store, cx| store.clear_selection(cx))
             }))
             .child(icon(Icon::Close, on_bar));
+        let since = *self.bar_since.get_or_insert(cx.background_executor().now());
+        let along = progress(Some(since), SLIDE, window, cx);
         Some(
             div()
                 .absolute()
-                .bottom(px(16.))
+                .bottom(px(14. - 56. * (1. - land(along))))
+                .opacity((along * 2.).min(1.))
                 .left_0()
                 .right_0()
                 .flex()
@@ -200,8 +212,8 @@ impl MainView {
                         .occlude()
                         .max_w_full()
                         .mx(px(12.))
-                        .p(px(7.))
-                        .pl(px(17.))
+                        .p(px(8.))
+                        .pl(px(18.))
                         .rounded(px(18.))
                         .bg(bar)
                         .text_color(on_bar)

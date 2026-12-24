@@ -184,31 +184,105 @@ fn tab_stays_inside_the_sheet_and_comes_back(cx: &mut TestAppContext) {
     assert!(focused(&first, &view, cx), "back where it was");
 }
 
+/// The ids of all rows, from the top.
+fn rows(view: &Entity<MainView>, cx: &mut VisualTestContext) -> Vec<String> {
+    cx.update(|_, cx| view.read(cx).lines.iter().filter_map(Line::id).cloned().collect())
+}
+
 #[gpui::test]
 fn arrows_walk_the_rows(cx: &mut TestAppContext) {
     let (view, store, cx) = open("huge", cx);
-    let ids: Vec<String> = cx.update(|_, cx| {
-        let groups = store.read(cx).visible();
-        groups.iter().flat_map(|group| &group.items).map(|item| item.id.clone()).collect()
-    });
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let rows = rows(&view, cx);
+    press("down", cx);
+    assert!(focused(&rows[0], &view, cx));
     press("down", cx);
     press("down", cx);
-    assert!(focused(&ids[1], &view, cx));
+    assert!(focused(&rows[2], &view, cx));
     press("up", cx);
-    press("up", cx);
-    assert!(focused(&ids[0], &view, cx));
+    assert!(focused(&rows[1], &view, cx));
     press("end", cx);
-    assert!(focused(&ids[ids.len() - 1], &view, cx), "also a row that was never drawn");
+    let last = rows.last().expect("it is not empty");
+    assert!(focused(last, &view, cx), "also one that was never drawn");
     press("home", cx);
-    assert!(focused(&ids[0], &view, cx));
+    let first = &rows[0];
+    assert!(focused(first, &view, cx));
 
     let is_open = |cx: &mut VisualTestContext| cx.update(|_, cx| store.read(cx).open.len() == 1);
     press("enter", cx);
     assert!(is_open(cx));
     press("tab", cx);
-    assert!(!focused(&ids[0], &view, cx), "into the details");
+    assert!(!focused(first, &view, cx), "into the details");
+    press("up", cx);
+    assert!(focused(first, &view, cx) && is_open(cx), "back to their row");
     press("escape", cx);
-    assert!(!is_open(cx) && focused(&ids[0], &view, cx));
+    assert!(!is_open(cx) && focused(first, &view, cx));
+}
+
+#[gpui::test]
+fn a_tile_selects_and_a_row_opens(cx: &mut TestAppContext) {
+    let (view, store, cx) = open("default", cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let first = rows(&view, cx)[0].clone();
+    let state = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| (store.read(cx).selected.len(), store.read(cx).open.len()))
+    };
+    let name =
+        |part: &str| -> &'static str { Box::leak(format!("{part}-{first}").into_boxed_str()) };
+    click(name("tile"), 1, cx);
+    cx.run_until_parked();
+    assert_eq!(state(cx), (1, 0));
+    click(name("row"), 1, cx);
+    cx.run_until_parked();
+    assert_eq!(state(cx), (1, 1));
+    assert!(untouched(&store, cx));
+}
+
+#[gpui::test]
+fn what_is_gone_leaves_the_list(cx: &mut TestAppContext) {
+    let (view, store, cx) = open("default", cx);
+    let before = rows(&view, cx);
+    cx.update(|_, cx| {
+        store.update(cx, |store, cx| {
+            let groups = store.groups.as_mut().expect("there is a list");
+            groups[0].items.remove(1);
+            groups.remove(1);
+            // Works out again what is shown.
+            store.set_query(String::new(), cx);
+        });
+    });
+    let gone = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let lines = view.read(cx).lines.iter();
+            lines.filter(|line| matches!(line, Line::Gone(_))).count()
+        })
+    };
+    cx.update(|_, cx| view.update(cx, |view, _| assert!(view.leaving.is_some())));
+    let left = rows(&view, cx).len();
+    assert_eq!(gone(cx), before.len() - left + 1, "with the heading of its project");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert_eq!(gone(cx), 0);
+    assert_eq!(rows(&view, cx).len(), left);
+}
+
+#[gpui::test]
+fn a_new_width_keeps_the_place_in_the_list(cx: &mut TestAppContext) {
+    let (view, _, cx) = open("huge", cx);
+    let middle = rows(&view, cx)[120].clone();
+    cx.update(|window, cx| view.update(cx, |view, cx| view.focus_row(&middle, window, cx)));
+    cx.run_until_parked();
+    let top = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| view.read(cx).list.state.logical_scroll_top().item_ix)
+    };
+    let at = top(cx);
+    assert!(at > 0);
+    for width in [420., 700., 1300., 1700., 880.] {
+        cx.simulate_resize(size(px(width), px(640.)));
+        cx.run_until_parked();
+        assert_eq!(top(cx), at);
+    }
 }
 
 #[gpui::test]

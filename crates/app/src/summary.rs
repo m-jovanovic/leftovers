@@ -6,22 +6,25 @@ use leftovers::model::{Container, Process, Status, Volume, Worktree};
 
 use crate::{
     format::{bytes, join_words, plural},
-    items::{Group, Kind, count_by_status},
+    items::{Group, Kind, Sort, count_by_status},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Summary {
     /// The headline up to the words "probably done", which are set as a label.
     pub lead: String,
-    /// One sentence for each kind of thing.
+    /// What there is to see under it: what clearing them gives back, then what
+    /// they are.
+    pub shown: Vec<String>,
+    /// All that is known, one sentence for each kind of thing.
     pub detail: Vec<String>,
 }
 
 pub fn summarise(groups: &[Group]) -> Summary {
     let counts = count_by_status(groups);
     if counts.probably_done == 0 {
-        let detail = describe_rest(counts.in_use, counts.unknown);
-        return Summary { lead: "Nothing is".into(), detail: detail.into_iter().collect() };
+        let detail: Vec<_> = describe_rest(counts.in_use, counts.unknown).into_iter().collect();
+        return Summary { lead: "Nothing is".into(), shown: detail.clone(), detail };
     }
 
     let mut worktrees = Vec::new();
@@ -38,19 +41,62 @@ pub fn summarise(groups: &[Group]) -> Summary {
             }
         }
     }
-    let detail = [
+    let detail: Vec<String> = [
         describe_worktrees(&worktrees),
         describe_processes(&processes),
         describe_containers(&containers),
         describe_volumes(&volumes),
-    ];
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let kinds: Vec<String> = [
+        (worktrees.len(), Sort::Worktree),
+        (processes.len(), Sort::Process),
+        (containers.len(), Sort::Container),
+        (volumes.len(), Sort::Volume),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, sort)| plural(count, sort.one(), sort.many()))
+    .collect();
+    let shown = match describe_gain(counts.probably_done, &processes, &containers) {
+        Some(gain) => vec![gain, format!("{}.", join_words(&kinds))],
+        // Then what they are is all there is to say.
+        None if detail.len() == 1 => detail.clone(),
+        None => vec![format!("{}.", join_words(&kinds))],
+    };
     Summary {
         lead: match counts.probably_done {
             1 => "1 leftover is".into(),
             many => format!("{many} leftovers are"),
         },
-        detail: detail.into_iter().flatten().collect(),
+        shown,
+        detail,
     }
+}
+
+/// What is free again once all of them are gone. Memory is only that of the
+/// processes, and disk space is not known, so neither is guessed at.
+fn describe_gain(
+    count: usize,
+    processes: &[&Process],
+    containers: &[&Container],
+) -> Option<String> {
+    let of_processes = processes.iter().flat_map(|process| &process.ports).map(|port| port.port);
+    let running = containers.iter().filter(|container| container.running);
+    let ports: HashSet<u16> =
+        of_processes.chain(running.flat_map(|container| container.ports.iter().copied())).collect();
+    let memory: u64 = processes.iter().map(|process| process.memory_bytes).sum();
+    let mut gain = Vec::new();
+    if !ports.is_empty() {
+        gain.push(plural(ports.len(), "port", "ports"));
+    }
+    if memory > 0 {
+        gain.push(format!("{} of memory", bytes(memory)));
+    }
+    let them = if count == 1 { "it" } else { "them" };
+    (!gain.is_empty()).then(|| format!("Clearing {them} frees {}.", join_words(&gain)))
 }
 
 // Only claim what the numbers show for every one of them.
@@ -179,6 +225,34 @@ mod tests {
             of(vec![], vec![holding(1, &[5173])]).detail,
             ["1 process with nothing connected, holding 1 port and 200 MB of memory."]
         );
+    }
+
+    #[test]
+    fn says_what_clearing_gives_back() {
+        let shown = |worktrees, processes| of(worktrees, processes).shown;
+        assert_eq!(
+            shown(
+                vec![worktree("a", ProbablyDone), worktree("b", Unknown)],
+                // The same port twice is one port.
+                vec![holding(1, &[1, 2]), holding(2, &[2])]
+            ),
+            ["Clearing them frees 2 ports and 400 MB of memory.", "1 worktree and 2 processes.",]
+        );
+        assert_eq!(
+            shown(vec![], vec![holding(1, &[])]),
+            ["Clearing it frees 200 MB of memory.", "1 process."]
+        );
+        // How much disk they take is not known, so nothing is promised.
+        assert_eq!(
+            shown(vec![worktree("a", ProbablyDone)], vec![]),
+            ["1 worktree with everything committed and pushed."]
+        );
+        // A stopped container holds no port.
+        let mut report = report(vec![]);
+        report.other.containers =
+            vec![Container { running: false, ports: vec![1], ..container("a", ProbablyDone) }];
+        report.other.volumes = vec![volume("v", ProbablyDone)];
+        assert_eq!(summarise(&group_report(&report)).shown, ["1 container and 1 volume."]);
     }
 
     #[test]

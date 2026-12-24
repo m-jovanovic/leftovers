@@ -2,22 +2,26 @@
 //! knows, such as the focus; everything else is in the store. Each part of
 //! the window draws itself in a file of its own.
 
+mod art;
 mod assets;
 mod body;
 mod cleanup;
 mod controls;
 mod details;
+mod empty;
 mod footer;
 mod header;
 mod input;
 mod keys;
-mod label;
 mod list;
 mod long_list;
 mod menu;
+mod motion;
+mod result;
 mod row;
 mod selection;
 mod settings;
+mod shapes;
 mod text;
 mod theme;
 mod toolbar;
@@ -29,7 +33,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui::{
@@ -43,7 +47,7 @@ use keys::{
     CloseWindow, Dismiss, Down, Find, FocusNext, FocusPrevious, OpenSettings, Scan, SelectShown,
     Tick,
 };
-use list::Line;
+use list::{Leaving, Line};
 use long_list::LongList;
 pub use text::visible;
 use theme::{LINE, SIZE_BODY, TEXT, Theme};
@@ -76,6 +80,8 @@ pub struct MainView {
     /// `None` when nothing was found or nothing was scanned.
     summary: Option<Summary>,
     lines: Vec<Line>,
+    /// The first line in view.
+    top_line: usize,
     list: LongList,
     shown_for: (Filter, Narrow, String),
     /// The one row that Tab reaches; arrow keys move it.
@@ -101,6 +107,18 @@ pub struct MainView {
     said: Option<(SharedString, Task<()>)>,
     /// The copy button that was just pressed.
     copied: Option<(SharedString, Task<()>)>,
+
+    /// The row under the mouse.
+    hovered: Option<String>,
+    over_banner: bool,
+    // When something began to move.
+    /// The first list.
+    arrived: Option<Instant>,
+    /// The details that were opened or closed last.
+    unfolding: Option<(String, Instant)>,
+    /// The bar at the bottom.
+    bar_since: Option<Instant>,
+    leaving: Option<Leaving>,
 }
 
 /// The panel that lies over the window: the settings or the commands.
@@ -139,6 +157,7 @@ impl MainView {
             counts: Counts::default(),
             summary: None,
             lines: Vec::new(),
+            top_line: 0,
             list: LongList::new(),
             shown_for: Default::default(),
             chosen: None,
@@ -160,6 +179,12 @@ impl MainView {
             last_ticked: None,
             said: None,
             copied: None,
+            hovered: None,
+            over_banner: false,
+            arrived: None,
+            unfolding: None,
+            bar_since: None,
+            leaving: None,
             store: store.clone(),
         };
         this.store_changed(store, window, cx);
@@ -169,10 +194,18 @@ impl MainView {
     fn store_changed(&mut self, _: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
         self.counts = store.counts();
-        self.groups = store.visible();
         self.summary = store.groups.as_deref().filter(|groups| !groups.is_empty()).map(summarise);
         let query = store.query.clone();
-        self.update_lines(cx);
+        // While the commands are open, the list behind them stays as it was, so
+        // that what they cleaned up can be seen to go afterwards.
+        if store.cleanup.is_none() || self.lines.is_empty() {
+            let groups = store.visible();
+            if !self.lines.is_empty() && !Rc::ptr_eq(&groups, &self.groups) {
+                self.note_leaving(cx);
+            }
+            self.groups = groups;
+            self.update_lines(&Theme::of(window), cx);
+        }
         self.search.update(cx, |search, cx| search.set_text(&query, cx));
         self.cleanup_changed(window, cx);
         cx.notify();
@@ -272,10 +305,13 @@ use gpui::Focusable;
 impl Render for MainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
-        let header = self.header(&theme, cx);
-        let toolbar = self.store.read(cx).groups.as_ref().is_some_and(|groups| !groups.is_empty());
-        let toolbar = toolbar.then(|| self.toolbar(&theme, window, cx));
-        let body = self.body(&theme, cx);
+        self.finish_leaving(&theme, window, cx);
+        if !self.lines.is_empty() {
+            self.arrived.get_or_insert(cx.background_executor().now());
+        }
+        let header = self.header(&theme, window, cx);
+        let toolbar = self.toolbar(&theme, window, cx);
+        let body = self.body(&theme, window, cx);
         let footer = self.footer(&theme, cx);
         let sheet = if self.store.read(cx).cleanup.is_some() {
             self.cleanup_sheet(&theme, cx)
@@ -324,14 +360,14 @@ impl Render for MainView {
             .flex_col()
             .size_full()
             .overflow_hidden()
-            .bg(theme.shelf)
+            .bg(theme.ground)
             .text_color(theme.ink)
             .font_family(TEXT)
             .text_size(SIZE_BODY)
             .line_height(LINE)
             .cursor_default()
             .child(header)
-            .children(toolbar)
+            .child(toolbar)
             .child(body)
             .child(footer)
             .children(sheet)

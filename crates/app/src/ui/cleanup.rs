@@ -1,27 +1,37 @@
 //! The commands that clean up, before, while and after they run. They are
 //! shown exactly as they will run, and only the button at the bottom runs them.
 
-use std::ops::Range;
+use std::{ops::Range, time::Duration};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, ClickEvent, Context, Div, FontWeight, Role, SharedString,
-    Toggled, Window, div, ease_out_quint, prelude::*, px, relative,
+    Animation, AnimationExt, AnyElement, BoxShadow, ClickEvent, Context, Div, FontWeight, Hsla,
+    Pixels, Role, SharedString, Toggled, Window, div, ease_out_quint, prelude::*, px, relative,
 };
 use leftovers::cleanup::Target;
 
 use super::{
-    MainView,
+    MainView, art,
     assets::Icon,
     controls::{
-        Scroll, busy_icon, button, code_words, icon, reveal, ring, scrollbar, strong_button,
+        Scroll, busy_icon, code_words, icon, main_button, reveal, ring, scrollbar, soft_button,
     },
+    result,
     text::visible,
-    theme::{CODE, HEADING, LINE, RADIUS, SIZE_LABEL, SIZE_PROJECT, SIZE_SMALL, SIZE_TITLE, Theme},
+    theme::{CODE, LINE, SIZE_LABEL, SIZE_PROJECT, SIZE_SMALL, Theme},
 };
 use crate::{
     format::{join_words, plural},
     store::{Cleanup, PlannedRun},
 };
+
+/// As wide as the sheet gets, with the margin around it.
+const WIDTH: f32 = 640.;
+const MARGIN: f32 = 10.;
+const TITLE: Pixels = px(24.);
+const SIZE_NAME: Pixels = px(14.);
+/// Of what lies in a card.
+const INNER_ROUND: Pixels = px(12.);
+const SHEET_ROUND: Pixels = px(22.);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
@@ -80,11 +90,8 @@ impl MainView {
             Stage::Running => window.focus(&self.sheet.focus, cx),
             Stage::Finished => {
                 window.focus(&self.handle("cleanup-done", cx), cx);
-                // What needs reading comes into view by itself.
-                let failed = |run: &PlannedRun| matches!(run.result, Some(Err(_)));
-                let cleanup = self.store.read(cx).cleanup.as_ref();
-                let failed = cleanup.and_then(|cleanup| cleanup.plans.iter().position(failed));
-                self.sheet.scroll.scroll_to_item(failed.unwrap_or(0));
+                // What did not work comes first, then what the person got back.
+                self.sheet.scroll = gpui::ScrollHandle::new();
             }
             Stage::Closed => {
                 let back = self.sheet.back.take().unwrap_or_else(|| self.focus.clone());
@@ -140,21 +147,17 @@ impl MainView {
         let head = div()
             .flex_none()
             .px(gutter)
-            .pt(px(20.))
+            .pt(px(22.))
             .pb(px(16.))
-            .bg(theme.steel)
-            .border_b_1()
-            .border_color(theme.line)
             .child(
                 div()
                     .id("cleanup-title")
                     .role(Role::Heading)
                     .aria_level(2)
                     .aria_label(title.clone())
-                    .font_family(HEADING)
                     .font_weight(FontWeight::BOLD)
-                    .text_size(SIZE_TITLE)
-                    .line_height(px(26.))
+                    .text_size(if theme.size.narrow() { px(21.) } else { TITLE })
+                    .line_height(px(if theme.size.narrow() { 27. } else { 30. }))
                     .child(title.clone()),
             )
             .child(
@@ -168,16 +171,47 @@ impl MainView {
                     .child(about),
             );
 
-        let entries: Vec<AnyElement> =
-            entries.iter().map(|entry| self.plan(entry, theme, cx)).collect();
+        let wins = match stage {
+            Stage::Finished => result::wins(&cleanup.freed()),
+            _ => Vec::new(),
+        };
+        let mut parts: Vec<AnyElement> = Vec::new();
+        if stage == Stage::Finished {
+            // What did not work comes first, then what did.
+            let (failed, went_well): (Vec<&Entry>, Vec<&Entry>) =
+                entries.iter().partition(|entry| !matches!(entry.run.result, Some(Ok(()))));
+            parts.extend(failed.iter().map(|entry| self.plan(entry, theme, cx)));
+            if !wins.is_empty() {
+                if !failed.is_empty() {
+                    parts.push(part("What you got back", theme).into_any_element());
+                }
+                let cards = result::cards(&wins, theme);
+                parts.push(
+                    div()
+                        .relative()
+                        .px(gutter)
+                        .pb(px(10.))
+                        .child(cards)
+                        .child(art::confetti(theme))
+                        .into_any_element(),
+                );
+            }
+            if !went_well.is_empty() {
+                parts.push(part("What ran", theme).into_any_element());
+                parts.extend(went_well.iter().map(|entry| self.plan(entry, theme, cx)));
+            }
+        } else {
+            parts.extend(entries.iter().map(|entry| self.plan(entry, theme, cx)));
+        }
         let skipped = (!cleanup.skipped.is_empty()).then(|| skipped(&cleanup.skipped, theme));
         let content = div()
             .id("cleanup-scroll")
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.sheet.scroll)
-            .children(entries)
-            .children(skipped);
+            .children(parts)
+            .children(skipped)
+            .child(div().h(px(10.)));
         let grab = self.grab("cleanup");
         let panel = div()
             .child(head)
@@ -187,7 +221,7 @@ impl MainView {
                 theme,
             )))
             .child(self.cleanup_buttons(&cleanup, commands, theme, cx));
-        Some(self.sheet_over(title, 620., panel, stage == Stage::Review, theme, cx))
+        Some(self.sheet_over(title, WIDTH, panel, stage == Stage::Review, theme, cx))
     }
 
     fn cleanup_buttons(
@@ -204,36 +238,31 @@ impl MainView {
             .items_center()
             .justify_end()
             .gap(px(8.))
-            .min_h(px(53.))
+            .min_h(px(68.))
             .px(theme.size.gutter)
-            .py(px(12.))
-            .bg(theme.steel)
-            .border_t_1()
-            .border_color(theme.line);
+            .py(px(14.))
+            .rounded_b(SHEET_ROUND)
+            .bg(theme.card)
+            .shadow(art::lift(theme));
         match self.sheet.stage {
             Stage::Closed | Stage::Review => {
                 let cancel = self.handle("cancel-cleanup", cx);
                 let run = self.handle("run-cleanup", cx);
                 let nothing = cleanup.plans.is_empty();
                 bar.child(
-                    button(
-                        "cancel-cleanup",
-                        if nothing { "Close" } else { "Cancel" },
-                        theme,
-                        theme.steel,
-                    )
-                    .track_focus(&cancel)
-                    .on_click(cx.listener(|this, _, _, cx| this.close_cleanup(cx))),
+                    soft_button("cancel-cleanup", if nothing { "Close" } else { "Cancel" }, theme)
+                        .track_focus(&cancel)
+                        .on_click(cx.listener(|this, _, _, cx| this.close_cleanup(cx))),
                 )
                 .children((!nothing).then(|| {
                     if commands == 0 {
-                        return button("run-nothing", "Nothing to run", theme, theme.steel)
+                        return soft_button("run-nothing", "Nothing to run", theme)
                             .opacity(0.6)
                             .tab_stop(false)
                             .aria_description("Everything is left out");
                     }
                     let label = format!("Run {}", plural(commands, "command", "commands"));
-                    strong_button("run-cleanup", label, theme, theme.steel)
+                    main_button("run-cleanup", label, theme)
                         .debug_selector(|| "run-cleanup".into())
                         .track_focus(&run)
                         .on_click(cx.listener(|this, click, _, cx| this.run_commands(click, cx)))
@@ -241,28 +270,57 @@ impl MainView {
             }
             Stage::Running => {
                 let done = finished_steps(&cleanup.plans);
-                let share = done as f32 / commands.max(1) as f32;
+                let share = |done: usize| done as f32 / commands.max(1) as f32;
+                let (from, to) = (share(done.saturating_sub(1)), share(done));
                 let label = format!("Running command {} of {commands}", (done + 1).min(commands));
-                bar.justify_start().child(label.clone()).child(
-                    div()
-                        .id("cleanup-progress")
-                        .role(Role::ProgressIndicator)
-                        .aria_label(label)
-                        .aria_numeric_value(done as f64)
-                        .aria_min_numeric_value(0.)
-                        .aria_max_numeric_value(commands as f64)
-                        .absolute()
-                        .top(px(-1.))
-                        .left_0()
-                        .h(px(3.))
-                        .w(relative(share))
-                        .bg(theme.ink),
-                )
+                bar.flex_col()
+                    .items_start()
+                    .justify_center()
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .justify_between()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(label.clone())
+                            .child(
+                                div()
+                                    .text_color(theme.ink_soft)
+                                    .child(format!("{:.0}%", to * 100.)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("cleanup-progress")
+                            .role(Role::ProgressIndicator)
+                            .aria_label(label)
+                            .aria_numeric_value(done as f64)
+                            .aria_min_numeric_value(0.)
+                            .aria_max_numeric_value(commands as f64)
+                            .w_full()
+                            .h(px(12.))
+                            .p(px(3.))
+                            .rounded_full()
+                            .bg(art::track(theme))
+                            .child(
+                                div()
+                                    .h_full()
+                                    .min_w(px(6.))
+                                    .rounded_full()
+                                    .bg(theme.done)
+                                    .with_animation(
+                                        ("progress", done),
+                                        Animation::new(Duration::from_millis(350))
+                                            .with_easing(ease_out_quint()),
+                                        move |bar, t| bar.w(relative(from + (to - from) * t)),
+                                    ),
+                            ),
+                    )
             }
             Stage::Finished => {
                 let done = self.handle("cleanup-done", cx);
                 bar.child(
-                    strong_button("cleanup-done", "Done", theme, theme.steel)
+                    main_button("cleanup-done", "Done", theme)
                         .track_focus(&done)
                         .on_click(cx.listener(|this, _, _, cx| this.close_cleanup(cx))),
                 )
@@ -270,35 +328,63 @@ impl MainView {
         }
     }
 
-    /// One thing to clean up: whether to, the commands, and what to know first.
+    /// One thing to clean up, as a card: whether to, the commands, and what to
+    /// know first.
     fn plan(&mut self, entry: &Entry, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let Entry { at, run, left_out, current, .. } = *entry;
         let title = visible(&run.plan.title);
         let review = self.sheet.stage == Stage::Review;
-
-        let mark =
-            |shape, color| div().flex_none().size(px(18.)).p(px(1.)).child(icon(shape, color));
-        let heading = |mark: Div| {
-            div()
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .items_start()
-                .gap(px(10.))
-                .child(mark)
-                .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).child(title.clone()))
+        let (shape, colors, over) = match run.plan.target {
+            Target::Worktree(_) => (Icon::Worktree, theme.worktree, "Gone"),
+            Target::Process { .. } => (Icon::Process, theme.process, "Stopped"),
+            Target::Container(_) => (Icon::Container, theme.container, "Gone"),
+            Target::Volume(_) => (Icon::Volume, theme.volume, "Gone"),
         };
+        let mark = match &run.result {
+            Some(Ok(())) => art::tick(at, theme),
+            Some(Err(_)) => {
+                art::tile(Icon::Close, [theme.alarm_ground, theme.alarm]).into_any_element()
+            }
+            None if current => art::tile_around(busy_icon(theme.done_ink, cx).size(px(18.)))
+                .bg(theme.done)
+                .into_any_element(),
+            None => art::tile(shape, colors).into_any_element(),
+        };
+        let reason = self.reason_for(&run.plan.target, cx).filter(|_| run.result.is_none());
+
+        let heading = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(12.))
+            .children(review.then(|| tick_box(!left_out, theme)))
+            .child(mark)
+            .child(
+                div()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(SIZE_NAME)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title.clone()),
+                    )
+                    .children(reason.map(|reason| div().text_color(theme.ink_soft).child(reason))),
+            );
         let heading = if review {
             let focus = self.handle(format!("plan-{at}"), cx);
-            heading(tick_box(!left_out, theme))
+            heading
                 .id(("plan-choice", at))
                 .role(Role::CheckBox)
                 .aria_label(title.clone())
                 .aria_toggled(if left_out { Toggled::False } else { Toggled::True })
                 .track_focus(&focus)
                 .relative()
-                .rounded(px(2.))
-                .focus_visible(ring(theme, theme.shelf))
+                // Air inside the focus ring.
+                .p(px(4.))
+                .m(px(-4.))
+                .rounded(INNER_ROUND)
+                .focus_visible(ring(theme, theme.card))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !this.sheet.left_out.remove(&at) {
                         this.sheet.left_out.insert(at);
@@ -312,13 +398,13 @@ impl MainView {
                 ))
                 .into_any_element()
         } else {
-            let (mark, state) = match &run.result {
-                Some(Ok(())) => (mark(Icon::Check, theme.ink), "done"),
-                Some(Err(_)) => (mark(Icon::Close, theme.alarm), "did not finish"),
-                None if current => (div().flex_none().size(px(18.)), "running"),
-                None => (div().flex_none().size(px(18.)), "waiting"),
+            let state = match &run.result {
+                Some(Ok(())) => "done",
+                Some(Err(_)) => "did not finish",
+                None if current => "running",
+                None => "waiting",
             };
-            heading(mark)
+            heading
                 .id(("plan-state", at))
                 .role(Role::ListItem)
                 .aria_label(format!("{title}, {state}"))
@@ -326,7 +412,15 @@ impl MainView {
         };
 
         let commands: Vec<String> = run.plan.steps.iter().map(|step| step.shown()).collect();
-        let copy = review.then(|| self.copy_commands(at, &title, commands.join("\n"), theme, cx));
+        let aside = match &run.result {
+            Some(Ok(())) => Some(word(over, theme.worktree).into_any_element()),
+            Some(Err(_)) => {
+                Some(word("Not finished", [theme.alarm_ground, theme.alarm]).into_any_element())
+            }
+            None => review.then(|| {
+                self.copy_commands(at, &title, commands.join("\n"), theme, cx).into_any_element()
+            }),
+        };
 
         let warning = run.plan.warning.as_ref().filter(|_| run.result.is_none()).map(|warning| {
             let warning = visible(warning);
@@ -335,9 +429,15 @@ impl MainView {
                 .role(Role::Note)
                 .aria_label(warning.clone())
                 .flex()
-                .gap(px(7.))
+                .gap(px(8.))
                 .mt(px(8.))
-                .child(div().pt(px(1.)).child(icon(Icon::Warning, theme.ink_soft)))
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(INNER_ROUND)
+                .bg(theme.pill_done[0])
+                .text_color(theme.pill_done[1])
+                .font_weight(FontWeight::MEDIUM)
+                .child(div().pt(px(1.)).child(icon(Icon::Warning, theme.pill_done[1])))
                 .child(div().min_w_0().child(warning))
         });
         let failure = match &run.result {
@@ -347,27 +447,38 @@ impl MainView {
 
         div()
             .px(theme.size.gutter)
-            .py(px(16.))
-            .border_b_1()
-            .border_color(theme.line)
+            .pb(px(10.))
             .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .justify_between()
-                    .gap(px(12.))
-                    .child(heading)
-                    .children(copy),
-            )
-            .child(
-                div()
-                    .pl(px(28.))
-                    .when(left_out, |body| body.opacity(0.55))
+                art::card(theme)
+                    .p(px(if theme.size.narrow() { 12. } else { 14. }))
+                    .when(current, |card| card.shadow(art::halo(theme)))
+                    .when(left_out, |card| card.opacity(0.55))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.))
+                            .child(heading)
+                            .children(aside),
+                    )
+                    .children(failure)
                     .child(steps(entry, &commands, theme, cx))
-                    .children(warning)
-                    .children(failure),
+                    .children(warning),
             )
             .into_any_element()
+    }
+
+    /// Why it is in the list, in the words of the list.
+    fn reason_for(&self, target: &Target, cx: &Context<Self>) -> Option<String> {
+        let groups = self.store.read(cx).groups.as_deref()?;
+        let mut items = groups.iter().flat_map(|group| &group.items);
+        // Good enough for a sentence; what runs goes by more than the number.
+        let same = |other: &Target| match (other, target) {
+            (Target::Process { pid, .. }, Target::Process { pid: wanted, .. }) => pid == wanted,
+            _ => other == target,
+        };
+        items.find(|item| same(&item.target)).map(|item| visible(&item.reason))
     }
 
     /// Quiet, because there is one for each thing and it is never the main point.
@@ -397,20 +508,19 @@ impl MainView {
             .flex_none()
             .items_center()
             .gap(px(5.))
-            .h(px(24.))
-            .px(px(7.))
-            .mt(px(-3.))
-            .mr(px(-7.))
-            .rounded(RADIUS)
+            .h(px(30.))
+            .px(px(10.))
+            .rounded(px(10.))
             .text_size(SIZE_SMALL)
             .text_color(if copied { theme.ink } else { theme.ink_soft })
             .hover(move |style| style.bg(press).text_color(ink))
-            .focus_visible(ring(theme, theme.shelf))
+            .focus_visible(ring(theme, theme.card))
             .on_click(
                 cx.listener(move |this, _, _, cx| this.copy(name.clone(), commands.clone(), cx)),
             )
             .child(icon(if copied { Icon::Check } else { Icon::Copy }, theme.ink_soft))
-            .child(if copied { "Copied" } else { "Copy" })
+            // The title needs the room more.
+            .children((!theme.size.narrow()).then_some(if copied { "Copied" } else { "Copy" }))
             .child(reveal(&focus, Scroll::Area(self.sheet.scroll.clone()), self.revealed.clone()))
     }
 
@@ -420,11 +530,12 @@ impl MainView {
             .id("failure")
             .role(Role::Alert)
             .aria_label(visible(message))
-            .mt(px(8.))
-            .px(px(10.))
+            .mt(px(10.))
+            .px(px(12.))
             .py(px(8.))
-            .rounded(RADIUS)
+            .rounded(INNER_ROUND)
             .bg(theme.alarm_ground)
+            .font_weight(FontWeight::MEDIUM)
             .text_color(theme.alarm)
             .children(
                 message
@@ -454,18 +565,22 @@ impl MainView {
             .relative()
             .flex()
             .flex_col()
-            .h_full()
-            .w_full()
-            .max_w(px(width))
-            .bg(theme.shelf)
-            .when(theme.size.width > px(width), |panel| panel.border_l_1().border_color(theme.edge))
+            .flex_1()
+            .min_w_0()
+            .max_w(px(width - 2. * MARGIN))
+            .m(px(MARGIN))
+            .rounded(SHEET_ROUND)
+            .bg(theme.ground)
+            .shadow(vec![
+                BoxShadow::new(px(0.), px(12.), gpui::black().opacity(0.28)).blur_radius(px(36.)),
+            ])
             // Keys that mean something in the list mean nothing here.
             .on_action(|_: &super::keys::Down, _, _| {})
             .on_action(|_: &super::keys::Find, _, _| {})
             .with_animation(
                 "arrive",
                 Animation::new(std::time::Duration::from_millis(180)).with_easing(ease_out_quint()),
-                |panel, t| panel.left(px(32. * (1. - t))).opacity(t),
+                |panel, t| panel.left(px(28. * (1. - t))).opacity(t),
             );
         div()
             .id("beside")
@@ -500,7 +615,7 @@ fn steps(
 ) -> impl IntoElement + use<> {
     let failed = matches!(entry.run.result, Some(Err(_)));
     let ran = entry.run.result.is_some() || entry.current;
-    div().mt(px(8.)).border_1().border_color(theme.line).rounded(RADIUS).bg(theme.field).children(
+    div().relative().mt(px(10.)).py(px(3.)).rounded(INNER_ROUND).bg(theme.ground).children(
         commands.iter().enumerate().map(|(ix, command)| {
             let number = entry.numbers.start + ix + 1;
             let done = ran && ix < entry.run.done || matches!(entry.run.result, Some(Ok(())));
@@ -521,9 +636,8 @@ fn steps(
                 .aria_label(format!("Command {number}: {}{state}", visible(command)))
                 .flex()
                 .items_start()
-                .py(px(7.))
-                .pr(px(10.))
-                .when(ix > 0, |line| line.border_t_1().border_color(theme.line))
+                .py(px(5.))
+                .pr(px(12.))
                 // Commands after one that failed never ran.
                 .when(failed && ix > entry.run.done, |line| line.opacity(0.55))
                 .child(
@@ -544,20 +658,48 @@ fn steps(
     )
 }
 
+/// What became of it.
+fn word(word: &'static str, [ground, ink]: [Hsla; 2]) -> Div {
+    div()
+        .flex_none()
+        .px(px(11.))
+        .py(px(4.))
+        .rounded_full()
+        .bg(ground)
+        .text_color(ink)
+        .font_weight(FontWeight::SEMIBOLD)
+        .whitespace_nowrap()
+        .child(word)
+}
+
+fn part(title: &'static str, theme: &Theme) -> impl IntoElement + use<> {
+    div()
+        .id(title)
+        .role(Role::Heading)
+        .aria_level(3)
+        .aria_label(title)
+        .px(theme.size.gutter + px(6.))
+        .pt(px(10.))
+        .pb(px(8.))
+        .font_weight(FontWeight::BOLD)
+        .text_size(SIZE_PROJECT)
+        .line_height(px(22.))
+        .child(title)
+}
+
 fn tick_box(on: bool, theme: &Theme) -> Div {
+    let [ground, ink] = art::marked(theme);
     div()
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(18.))
-        .border_1()
-        .rounded(RADIUS)
+        .size(px(22.))
+        .border_2()
+        .rounded(px(8.))
         .map(|tick| {
             if on {
-                tick.bg(theme.ink)
-                    .border_color(theme.ink)
-                    .child(icon(Icon::Check, theme.shelf).size(px(12.)))
+                tick.bg(ground).border_color(ground).child(icon(Icon::Check, ink).size(px(14.)))
             } else {
                 tick.border_color(theme.edge)
             }
@@ -565,32 +707,20 @@ fn tick_box(on: bool, theme: &Theme) -> Div {
 }
 
 fn skipped(skipped: &[(String, String)], theme: &Theme) -> impl IntoElement + use<> {
-    div()
-        .px(theme.size.gutter)
-        .py(px(16.))
-        .child(
-            div()
-                .id("skipped")
-                .role(Role::Heading)
-                .aria_level(3)
-                .aria_label("These stay as they are")
-                .mb(px(6.))
-                .font_family(HEADING)
-                .font_weight(FontWeight::BOLD)
-                .text_size(SIZE_PROJECT)
-                .line_height(px(20.))
-                .child("These stay as they are"),
-        )
-        .children(skipped.iter().enumerate().map(|(at, (name, why))| {
-            let (name, why) = (visible(name), visible(why));
-            div()
-                .id(("skipped", at))
-                .role(Role::Paragraph)
-                .aria_label(format!("{name}: {why}"))
-                .py(px(4.))
-                .child(div().font_weight(FontWeight::MEDIUM).child(name))
-                .child(div().text_color(theme.ink_soft).child(why))
-        }))
+    div().child(part("These stay as they are", theme)).child(
+        art::card(theme).mx(theme.size.gutter).px(px(16.)).py(px(6.)).children(
+            skipped.iter().enumerate().map(|(at, (name, why))| {
+                let (name, why) = (visible(name), visible(why));
+                div()
+                    .id(("skipped", at))
+                    .role(Role::Paragraph)
+                    .aria_label(format!("{name}: {why}"))
+                    .py(px(8.))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
+                    .child(div().text_color(theme.ink_soft).child(why))
+            }),
+        ),
+    )
 }
 
 fn finished_steps(plans: &[PlannedRun]) -> usize {
@@ -632,19 +762,22 @@ fn words(stage: Stage, entries: &[Entry], commands: usize) -> (String, String) {
                 .map(|entry| &entry.run.plan.target)
                 .collect();
             let not = entries.len() - went_well.len();
-            let title = if went_well.is_empty() {
-                "Nothing was cleaned up".into()
-            } else {
-                in_words(&went_well, ["Removed", "stopped", "deleted"])
+            let title = match not {
+                _ if went_well.is_empty() => "Nothing was cleaned up".into(),
+                0 => "All cleaned up".into(),
+                _ => format!("{} did not go through", plural(not, "thing", "things")),
             };
             let about = match not {
-                0 => "Everything went through.".to_owned(),
+                0 => "Everything went through. This is what you got back.".to_owned(),
                 1 if entries.len() == 1 => {
                     "The command did not go through. Its own words are below.".to_owned()
                 }
+                _ if went_well.is_empty() => {
+                    "Not one of them went through. The reason is under each.".to_owned()
+                }
                 _ => format!(
-                    "{} did not go through. The reason is under it.",
-                    plural(not, "thing", "things")
+                    "The reason is under {}. The rest went fine.",
+                    if not == 1 { "it" } else { "each" }
                 ),
             };
             (title, about)
@@ -682,6 +815,46 @@ fn in_words(targets: &[&Target], [remove, stop, delete]: [&str; 3]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sample;
+    use gpui::{AppContext, TestAppContext};
+
+    /// The title, the sentence and the numbers once `failing` plans have failed.
+    fn finished(failing: &[usize], cx: &mut TestAppContext) -> (String, String, Vec<String>) {
+        let store = cx.new(|cx| sample::store("cleanup-done", cx));
+        store.update(cx, |store, _| {
+            let cleanup = store.cleanup.as_mut().unwrap();
+            for (at, run) in cleanup.plans.iter_mut().enumerate() {
+                run.result = Some(match failing.contains(&at) {
+                    true => Err("No.".into()),
+                    false => Ok(()),
+                });
+            }
+            let entry =
+                |(at, run)| Entry { at, run, numbers: 0..1, left_out: false, current: false };
+            let entries: Vec<Entry> = cleanup.plans.iter().enumerate().map(entry).collect();
+            let (title, about) = words(Stage::of(Some(cleanup)), &entries, entries.len());
+            let wins = result::wins(&cleanup.freed());
+            (title, about, wins.iter().map(result::Win::spoken).collect())
+        })
+    }
+
+    #[gpui::test]
+    fn celebrates_only_what_worked(cx: &mut TestAppContext) {
+        let (title, _, all) = finished(&[], cx);
+        assert_eq!(title, "All cleaned up");
+        assert!(all.contains(&"4 worktrees gone".to_owned()), "{all:?}");
+        assert!(all.contains(&"3 containers gone".to_owned()), "{all:?}");
+
+        // The second plan removes a container.
+        let (title, about, some) = finished(&[1], cx);
+        assert_eq!(title, "1 thing did not go through", "said first");
+        assert_eq!(about, "The reason is under it. The rest went fine.");
+        assert!(some.contains(&"2 containers gone".to_owned()), "{some:?}");
+
+        let (title, _, none) = finished(&(0..20).collect::<Vec<_>>(), cx);
+        assert_eq!(title, "Nothing was cleaned up");
+        assert!(none.is_empty(), "{none:?}");
+    }
 
     #[test]
     fn says_what_will_happen() {

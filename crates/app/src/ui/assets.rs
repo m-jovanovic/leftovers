@@ -26,7 +26,6 @@ macro_rules! icons {
 
 icons! {
     Check = "check",
-    Chevron = "chevron",
     Close = "close",
     Container = "container",
     Copy = "copy",
@@ -34,6 +33,7 @@ icons! {
     Process = "process",
     Refresh = "refresh",
     Search = "search",
+    Send = "send",
     Settings = "settings",
     Volume = "volume",
     Warning = "warning",
@@ -54,15 +54,14 @@ impl AssetSource for Assets {
     }
 }
 
-/// Static cuts of Archivo and Spline Sans Mono under the Open Font License,
-/// beside their licences. Renamed so an installed copy never takes their place.
+/// Static cuts under the Open Font License, beside their licences. Renamed so
+/// an installed copy never takes their place.
 pub fn fonts() -> Vec<Cow<'static, [u8]>> {
     [
-        include_bytes!("../../assets/fonts/Archivo-Regular.ttf").as_slice(),
-        include_bytes!("../../assets/fonts/Archivo-Medium.ttf"),
-        include_bytes!("../../assets/fonts/Archivo-SemiBold.ttf"),
-        include_bytes!("../../assets/fonts/Archivo-Heading.ttf"),
-        include_bytes!("../../assets/fonts/Archivo-Label.ttf"),
+        include_bytes!("../../assets/fonts/Onest-Regular.ttf").as_slice(),
+        include_bytes!("../../assets/fonts/Onest-Medium.ttf"),
+        include_bytes!("../../assets/fonts/Onest-SemiBold.ttf"),
+        include_bytes!("../../assets/fonts/Onest-Bold.ttf"),
         include_bytes!("../../assets/fonts/SplineSansMono-Regular.ttf"),
         include_bytes!("../../assets/fonts/SplineSansMono-Medium.ttf"),
     ]

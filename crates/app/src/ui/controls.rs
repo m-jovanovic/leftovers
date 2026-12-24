@@ -99,23 +99,6 @@ pub fn button(
     outlined(id, label.clone(), theme, ground).child(label)
 }
 
-/// The one thing to do next.
-pub fn strong_button(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    theme: &Theme,
-    ground: Hsla,
-) -> Stateful<Div> {
-    let label = label.into();
-    let soft = theme.ink_soft;
-    bare_button(id, label.clone(), theme, ground)
-        .border_color(theme.ink)
-        .bg(theme.ink)
-        .text_color(theme.shelf)
-        .hover(move |style| style.bg(soft).border_color(soft))
-        .child(label)
-}
-
 /// Underlined words that do something small.
 pub fn link(
     id: impl Into<ElementId>,
@@ -344,4 +327,168 @@ pub fn reveal(
     .absolute()
     .inset_0()
     .into_any_element()
+}
+
+/// Soft words that do something small, without a line under them.
+pub fn quiet(id: impl Into<ElementId>, words: &'static str, theme: &Theme) -> Stateful<Div> {
+    let (ink, chip) = (theme.ink, theme.chip);
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(words)
+        .tab_index(0)
+        .flex_none()
+        .px(px(9.))
+        .mr(px(-9.))
+        .rounded_full()
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(theme.ink_soft)
+        .cursor_pointer()
+        .hover(move |style| style.text_color(ink).bg(chip))
+        .focus_visible(ring(theme, theme.ground))
+        .child(words)
+}
+
+/// A button on the ground, still without a colour.
+fn bare_pill(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    theme: &Theme,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .tab_index(0)
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .h(px(36.))
+        .px(px(12.))
+        .rounded(RADIUS)
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .active(|style| style.top(px(1.)))
+        .focus_visible(ring(theme, theme.ground))
+}
+
+/// For the menus and what stands beside them. `on` when it holds something back.
+pub fn chip(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let (ink, chip) = (theme.ink, theme.chip_hover);
+    let pill = bare_pill(id, label, theme).shadow(theme.soft_shadow());
+    if on {
+        pill.bg(ink).text_color(theme.ground)
+    } else {
+        pill.bg(theme.chip)
+            .text_color(theme.ink_soft)
+            .hover(move |style| style.bg(chip).text_color(ink))
+    }
+}
+
+/// One of a few choices side by side, on a ground they share.
+pub fn segment(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let (ink, press) = (theme.ink, theme.press);
+    let part = bare_pill(id, label, theme).h(px(30.)).rounded(px(9.));
+    if on {
+        part.bg(ink).text_color(theme.ground)
+    } else {
+        part.text_color(theme.ink_soft).hover(move |style| style.bg(press).text_color(ink))
+    }
+}
+
+/// A chip with only an icon.
+pub fn icon_chip(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    shape: gpui::Svg,
+    theme: &Theme,
+) -> Stateful<Div> {
+    chip(id, label, false, theme).w(px(40.)).px_0().child(shape)
+}
+
+/// The dark one on the banner. It only ever opens the commands.
+pub fn clean_up_button(
+    id: impl Into<ElementId>,
+    words: impl Into<SharedString>,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let words = words.into();
+    let ink = theme.done_ink;
+    let lit = ink.blend(gpui::white().opacity(0.14));
+    let rings = vec![
+        BoxShadow::new(px(0.), px(0.), ink).spread_radius(px(4.)),
+        BoxShadow::new(px(0.), px(0.), theme.hero[1]).spread_radius(px(2.)),
+    ];
+    bare_pill(id, words.clone(), theme)
+        .h(px(42.))
+        .px(px(20.))
+        .rounded(px(14.))
+        .bg(ink)
+        .text_color(gpui::white())
+        .text_size(px(14.5))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .hover(move |style| style.bg(lit))
+        .focus_visible(move |style| style.shadow(rings))
+        .child(words)
+}
+
+/// A soft button without a line around it, for sheets and empty screens.
+pub fn soft_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let label = label.into();
+    bare_soft(id, label.clone(), theme).child(label)
+}
+
+/// The same without its text.
+pub fn bare_soft(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let press = theme.press;
+    rounded_button(id, label.into(), theme)
+        .bg(theme.chip)
+        .border_color(theme.line)
+        .hover(move |style| style.bg(press))
+}
+
+/// The yellow one: what the screen is there for.
+pub fn main_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let label = label.into();
+    let lit = theme.done.blend(gpui::white().opacity(0.3));
+    rounded_button(id, label.clone(), theme)
+        .bg(theme.done)
+        .border_color(theme.done)
+        .text_color(theme.done_ink)
+        .hover(move |style| style.bg(lit).border_color(lit))
+        .child(label)
+}
+
+fn rounded_button(id: impl Into<ElementId>, label: SharedString, theme: &Theme) -> Stateful<Div> {
+    bare_button(id, label, theme, theme.shelf)
+        .h(px(34.))
+        .px(px(15.))
+        .rounded(px(12.))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
 }

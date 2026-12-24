@@ -5,12 +5,12 @@ use gpui::{
 };
 
 use super::{
-    MainView,
+    MainView, art,
     assets::Icon,
-    controls::{Scroll, button, icon_button, link, reveal, ring, scrollbar},
+    controls::{Scroll, icon_button, reveal, ring, scrollbar, soft_button, tip},
     keys::{Down, Left, Right, Up},
     text::visible,
-    theme::{HEADING, RADIUS, SIZE_PROJECT, SIZE_TITLE, Theme},
+    theme::{RADIUS, SIZE_PROJECT, Theme},
 };
 use crate::{format::hours, settings::Settings};
 
@@ -70,7 +70,7 @@ impl MainView {
             None => sections.push(
                 div().flex().child(
                     // The file is read again with every scan.
-                    button("retry-settings", "Try again", theme, theme.shelf)
+                    soft_button("retry-settings", "Try again", theme)
                         .on_click(cx.listener(|this, _, _, cx| this.scan(cx))),
                 ),
             ),
@@ -79,7 +79,7 @@ impl MainView {
                 sections.push(self.limits(&settings, theme, cx));
                 sections.push(self.github(&settings, theme, cx));
                 sections.push(
-                    div().text_color(theme.ink_soft).child(
+                    div().px(px(6.)).text_color(theme.ink_soft).child(
                         "Changes are saved as you make them. They only affect what is listed; nothing on your disk changes.",
                     ),
                 );
@@ -97,19 +97,19 @@ impl MainView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(28.))
+                    .gap(px(20.))
                     .px(gutter)
-                    .pt(px(10.))
-                    .pb(px(24.))
+                    .pt(px(4.))
+                    .pb(px(16.))
                     .children(error.map(|error| {
                         let error = visible(&error);
                         div()
                             .id("settings-error")
                             .role(Role::Alert)
                             .aria_label(error.clone())
-                            .px(px(10.))
-                            .py(px(8.))
-                            .rounded(RADIUS)
+                            .px(px(14.))
+                            .py(px(10.))
+                            .rounded(px(14.))
                             .bg(theme.alarm_ground)
                             .text_color(theme.alarm)
                             .child(error)
@@ -129,10 +129,9 @@ impl MainView {
                     .pb(px(10.))
                     .child(
                         div()
-                            .font_family(HEADING)
                             .font_weight(FontWeight::BOLD)
-                            .text_size(SIZE_TITLE)
-                            .line_height(px(28.))
+                            .text_size(px(23.))
+                            .line_height(px(30.))
                             .child("Settings"),
                     )
                     .child(
@@ -141,7 +140,7 @@ impl MainView {
                             "Close settings",
                             Icon::Close,
                             theme,
-                            theme.shelf,
+                            theme.ground,
                         )
                         .track_focus(&close)
                         .mr(px(-6.))
@@ -157,10 +156,12 @@ impl MainView {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
+                    // Clear of the round corners.
+                    .mb(px(10.))
                     .child(content)
                     .child(scrollbar(Scroll::Area(self.sheet.scroll.clone()), grab, theme)),
             );
-        self.sheet_over("Settings", 420., panel, true, theme, cx)
+        self.sheet_over("Settings", 480., panel, true, theme, cx)
     }
 
     fn folders(&mut self, settings: &Settings, theme: &Theme, cx: &mut Context<Self>) -> Div {
@@ -179,86 +180,106 @@ impl MainView {
                     .aria_label(shown.clone())
                     .flex()
                     .items_start()
-                    .justify_between()
-                    .gap(px(16.))
-                    .py(px(8.))
-                    .border_t_1()
-                    .border_color(theme.line)
-                    .child(super::controls::code_path(&root.to_string_lossy()).min_w_0().flex_1())
+                    .gap(px(8.))
+                    .pl(px(12.))
+                    .pr(px(4.))
+                    .py(px(4.))
+                    .rounded(RADIUS)
+                    .bg(theme.ground)
                     .child(
-                        link("stop-looking", "Stop looking here", theme, theme.shelf)
-                            .aria_label(format!("Stop looking in {shown}"))
-                            .track_focus(&focus)
-                            .relative()
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                // The button goes away with its row, so the focus moves on first.
-                                window.focus(&add, cx);
-                                this.save(
-                                    |settings| settings.roots.retain(|root| *root != path),
-                                    cx,
-                                );
-                            }))
-                            .child(reveal(
-                                &focus,
-                                Scroll::Area(self.sheet.scroll.clone()),
-                                self.revealed.clone(),
-                            )),
+                        super::controls::code_path(&root.to_string_lossy())
+                            .py(px(5.))
+                            .min_w_0()
+                            .flex_1(),
                     )
-            })
-            .collect();
-        section("Folders to look in", theme)
-            .child(if folders.is_empty() {
-                div()
-                    .mb(px(12.))
-                    .text_color(theme.ink_soft)
-                    .child("None yet, so only running processes and containers are listed.")
-                    .into_any_element()
-            } else {
-                div()
-                    .id("roots")
-                    .role(Role::List)
-                    .aria_label("Folders to look in")
-                    .mb(px(12.))
-                    .border_b_1()
-                    .border_color(theme.line)
-                    .children(folders)
-                    .into_any_element()
-            })
-            .child(
-                div().flex().child(
-                    button("add-folder", "Add a folder", theme, theme.shelf)
-                        .track_focus(&add)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.store.update(cx, |store, cx| store.add_folder(cx));
+                    .child(
+                        icon_button(
+                            "stop-looking",
+                            "Stop looking here",
+                            Icon::Close,
+                            theme,
+                            theme.ground,
+                        )
+                        .aria_label(format!("Stop looking in {shown}"))
+                        .rounded(px(9.))
+                        .track_focus(&focus)
+                        .relative()
+                        .tooltip(tip("Stop looking here"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            // The button goes away with its row, so the focus moves on first.
+                            window.focus(&add, cx);
+                            this.save(|settings| settings.roots.retain(|root| *root != path), cx);
                         }))
                         .child(reveal(
-                            &add,
+                            &focus,
                             Scroll::Area(self.sheet.scroll.clone()),
                             self.revealed.clone(),
                         )),
+                    )
+            })
+            .collect();
+        section(
+            "Folders to look in",
+            theme,
+            div()
+                .child(if folders.is_empty() {
+                    div()
+                        .mb(px(12.))
+                        .text_color(theme.ink_soft)
+                        .child("None yet, so only running processes and containers are listed.")
+                        .into_any_element()
+                } else {
+                    div()
+                        .id("roots")
+                        .role(Role::List)
+                        .aria_label("Folders to look in")
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .mb(px(12.))
+                        .children(folders)
+                        .into_any_element()
+                })
+                .child(
+                    div().flex().child(
+                        soft_button("add-folder", "Add a folder", theme)
+                            .track_focus(&add)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.store.update(cx, |store, cx| store.add_folder(cx));
+                            }))
+                            .child(reveal(
+                                &add,
+                                Scroll::Area(self.sheet.scroll.clone()),
+                                self.revealed.clone(),
+                            )),
+                    ),
                 ),
-            )
+        )
     }
 
     fn limits(&mut self, settings: &Settings, theme: &Theme, cx: &mut Context<Self>) -> Div {
-        section("When something is probably done", theme)
-            .child(self.choices(
-                "A clean, pushed worktree nobody has touched for",
-                &[24, 72, 168, 336, 720],
-                settings.worktree_idle_hours,
-                |settings, hours| settings.worktree_idle_hours = hours,
-                theme,
-                cx,
-            ))
-            .child(div().h(px(16.)))
-            .child(self.choices(
-                "An abandoned process that has been running for",
-                &[6, 24, 72, 168],
-                settings.process_age_hours,
-                |settings, hours| settings.process_age_hours = hours,
-                theme,
-                cx,
-            ))
+        section(
+            "When something is probably done",
+            theme,
+            div()
+                .child(self.choices(
+                    "A clean, pushed worktree nobody has touched for",
+                    &[24, 72, 168, 336, 720],
+                    settings.worktree_idle_hours,
+                    |settings, hours| settings.worktree_idle_hours = hours,
+                    theme,
+                    cx,
+                ))
+                .child(div().h(px(16.)))
+                .child(self.choices(
+                    "An abandoned process that has been running for",
+                    &[6, 24, 72, 168],
+                    settings.process_age_hours,
+                    |settings, hours| settings.process_age_hours = hours,
+                    theme,
+                    cx,
+                )),
+        )
     }
 
     fn choices(
@@ -307,23 +328,22 @@ impl MainView {
                     // One stop for Tab; the arrow keys choose.
                     .track_focus(&handle.clone().tab_stop(on))
                     .relative()
-                    .px(px(10.))
-                    .py(px(4.))
-                    .border_1()
-                    .border_color(theme.edge)
+                    .px(px(13.))
+                    .py(px(7.))
                     .rounded(RADIUS)
+                    .bg(theme.ground)
+                    .font_weight(FontWeight::MEDIUM)
                     .map(|option| {
                         if on {
                             option
-                                .border_color(theme.ink)
                                 .bg(theme.ink)
-                                .text_color(theme.shelf)
-                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.card)
+                                .font_weight(FontWeight::SEMIBOLD)
                         } else {
                             option.hover(move |style| style.bg(press))
                         }
                     })
-                    .focus_visible(ring(theme, theme.shelf))
+                    .focus_visible(ring(theme, theme.card))
                     .on_click(cx.listener(move |this, _, window, cx| choose(this, ix, window, cx)))
                     .child(hours(*hours_))
                     .child(reveal(
@@ -348,7 +368,7 @@ impl MainView {
             .on_action(cx.listener(move |this, _: &Up, window, cx| up(this, window, cx)))
             .on_action(cx.listener(move |this, _: &Right, window, cx| right(this, window, cx)))
             .on_action(cx.listener(move |this, _: &Down, window, cx| down(this, window, cx)))
-            .child(div().mb(px(7.)).child(legend))
+            .child(div().mb(px(9.)).font_weight(FontWeight::MEDIUM).child(legend))
             .child(div().flex().flex_wrap().gap(px(6.)).children(options))
     }
 
@@ -357,72 +377,81 @@ impl MainView {
         const ABOUT: &str = "Uses your own gh sign-in, every 15 minutes while Leftovers is in the tray. \
             It is the only time Leftovers uses the network.";
         let on = settings.github;
+        let [ground, knob] = art::marked(theme);
         let focus = self.handle("github", cx);
-        section("GitHub", theme)
-            .child(
-                div()
-                    .id("github")
-                    .role(Role::Switch)
-                    .aria_label(LABEL)
-                    .aria_description(ABOUT)
-                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
-                    .track_focus(&focus)
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(16.))
-                    .rounded(px(2.))
-                    .focus_visible(ring(theme, theme.shelf))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.save(|settings| settings.github = !on, cx)
-                    }))
-                    .child(div().min_w_0().child(LABEL))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .w(px(38.))
-                            .h(px(22.))
-                            .p(px(3.))
-                            .border_1()
-                            .rounded(RADIUS)
-                            .map(|track| {
-                                if on {
-                                    track.justify_end().border_color(theme.ink).bg(theme.ink)
+        section(
+            "GitHub",
+            theme,
+            div()
+                .child(
+                    div()
+                        .id("github")
+                        .role(Role::Switch)
+                        .aria_label(LABEL)
+                        .aria_description(ABOUT)
+                        .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                        .track_focus(&focus)
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(16.))
+                        .p(px(6.))
+                        .m(px(-6.))
+                        .rounded(RADIUS)
+                        .focus_visible(ring(theme, theme.card))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.save(|settings| settings.github = !on, cx)
+                        }))
+                        .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).child(LABEL))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .w(px(46.))
+                                .h(px(28.))
+                                .p(px(4.))
+                                .border_1()
+                                .rounded_full()
+                                .map(|track| {
+                                    if on {
+                                        track.justify_end().border_color(ground).bg(ground)
+                                    } else {
+                                        track.border_color(theme.edge).bg(theme.ground)
+                                    }
+                                })
+                                .child(div().size(px(18.)).rounded_full().bg(if on {
+                                    knob
                                 } else {
-                                    track.border_color(theme.edge)
-                                }
-                            })
-                            .child(div().size(px(14.)).rounded(px(1.5)).bg(if on {
-                                theme.shelf
-                            } else {
-                                theme.edge
-                            })),
-                    )
-                    .child(reveal(
-                        &focus,
-                        Scroll::Area(self.sheet.scroll.clone()),
-                        self.revealed.clone(),
-                    )),
-            )
-            .child(div().mt(px(6.)).pr(px(54.)).text_color(theme.ink_soft).child(ABOUT))
+                                    theme.edge
+                                })),
+                        )
+                        .child(reveal(
+                            &focus,
+                            Scroll::Area(self.sheet.scroll.clone()),
+                            self.revealed.clone(),
+                        )),
+                )
+                .child(div().mt(px(8.)).pr(px(54.)).text_color(theme.ink_soft).child(ABOUT)),
+        )
     }
 }
 
-fn section(title: &'static str, theme: &Theme) -> Div {
-    div().child(
-        div()
-            .id(title)
-            .role(Role::Heading)
-            .aria_level(3)
-            .aria_label(title)
-            .mb(px(8.))
-            .font_family(HEADING)
-            .font_weight(FontWeight::BOLD)
-            .text_size(SIZE_PROJECT)
-            .line_height(px(20.))
-            .text_color(theme.ink)
-            .child(title),
-    )
+/// A heading, and a card for what belongs to it.
+fn section(title: &'static str, theme: &Theme, content: Div) -> Div {
+    div()
+        .child(
+            div()
+                .id(title)
+                .role(Role::Heading)
+                .aria_level(3)
+                .aria_label(title)
+                .px(px(6.))
+                .mb(px(7.))
+                .font_weight(FontWeight::BOLD)
+                .text_size(SIZE_PROJECT)
+                .line_height(px(22.))
+                .child(title),
+        )
+        .child(art::card(theme).p(px(16.)).child(content))
 }

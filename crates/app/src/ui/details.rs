@@ -8,9 +8,9 @@ use leftovers::model::{Agent, Container, Port, Process, PullRequest, Status, Vol
 use super::{
     MainView,
     assets::Icon,
-    controls::{button, code_path, code_words, icon, outlined},
+    controls::{bare_soft, code_path, code_words, icon, main_button, ring, soft_button},
     text::visible,
-    theme::{CODE, INDENT, SIZE_SMALL, Theme},
+    theme::{CODE, RADIUS, SIZE_SMALL, Theme},
 };
 use crate::{
     format::{bytes, full_date, plural, time_ago},
@@ -36,6 +36,20 @@ enum Value {
 }
 
 impl Value {
+    /// Paths, commands and names get a ground of their own and can be copied.
+    fn in_a_block(&self) -> bool {
+        matches!(self, Self::Code(_) | Self::Command(_) | Self::Path(_))
+    }
+
+    fn raw(&self) -> String {
+        match self {
+            Self::Text(text) | Self::Code(text) | Self::Command(text) | Self::Path(text) => {
+                text.clone()
+            }
+            Self::Lines(lines) => lines.join("\n"),
+        }
+    }
+
     fn spoken(&self) -> String {
         match self {
             Self::Text(text) | Self::Code(text) | Self::Command(text) | Self::Path(text) => {
@@ -117,7 +131,7 @@ fn about_worktree(w: &Worktree, now: i64) -> Vec<Fact> {
         fact("Latest commit", w.head.clone().map_or(text("Could not be read"), Value::Code)),
         fact("Commits", text(commits)),
         fact("Made by", agent(w.agent)),
-        wide("Last changed", when(w.last_activity_at, now)),
+        fact("Last changed", when(w.last_activity_at, now)),
     ]);
     facts
 }
@@ -155,7 +169,7 @@ fn about_process(p: &Process, now: i64) -> Vec<Fact> {
         ),
         fact("Memory", text(memory)),
         fact("Agent", agent(p.agent)),
-        wide("Started", when(p.started_at, now)),
+        fact("Started", when(p.started_at, now)),
     ]);
     facts
 }
@@ -181,8 +195,8 @@ fn about_container(c: &Container, now: i64) -> Vec<Fact> {
         ));
     }
     facts.push(fact("Agent", agent(c.agent)));
-    facts.push(wide(if c.running { "Running since" } else { "Stopped" }, when(c.changed_at, now)));
-    facts.push(wide("Created", when(c.created_at, now)));
+    facts.push(fact(if c.running { "Running since" } else { "Stopped" }, when(c.changed_at, now)));
+    facts.push(fact("Created", when(c.created_at, now)));
     facts
 }
 
@@ -199,7 +213,7 @@ fn about_volume(v: &Volume, now: i64) -> Vec<Fact> {
         ),
         fact("Compose", text(v.compose_project.clone().unwrap_or("Not from Compose".into()))),
         fact("Agent", agent(v.agent)),
-        wide("Created", when(v.created_at, now)),
+        fact("Created", when(v.created_at, now)),
     ]
 }
 
@@ -219,22 +233,104 @@ impl MainView {
             Kind::Volume(volume) => about_volume(volume, now),
         };
         let size = theme.size;
-        let left =
-            if size.narrow() { size.gutter } else { size.gutter + size.label + size.gap + INDENT };
+        let (blocks, mut short): (Vec<Fact>, Vec<Fact>) =
+            facts.into_iter().partition(|fact| fact.wide && fact.value.in_a_block());
+        // Those with a line to themselves first, so they leave no holes in the grid.
+        short.sort_by_key(|fact| !fact.wide);
+        let blocks: Vec<_> =
+            blocks.into_iter().map(|fact| self.block(item, fact, theme, cx)).collect();
+        let columns = match f32::from(size.width) {
+            ..=640. => 2,
+            ..=980. => 3,
+            _ => 4,
+        };
         div()
-            .pt(px(6.))
-            .pb(px(16.))
-            .pr(size.gutter)
-            .pl(left)
+            .p(px(if size.narrow() { 14. } else { 18. }))
+            .flex()
+            .flex_col()
+            .gap(px(14.))
             .child(
                 div()
                     .grid()
-                    .grid_cols(if size.narrow() { 1 } else { 2 })
-                    .gap_x(px(16.))
-                    .gap_y(px(5.))
-                    .children(facts.into_iter().map(|fact| draw(fact, theme))),
+                    .grid_cols(if size.stacked() { 1 } else { 2 })
+                    .gap(px(14.))
+                    .children(blocks),
+            )
+            .child(
+                div()
+                    .grid()
+                    .grid_cols(columns)
+                    .gap_x(px(18.))
+                    .gap_y(px(12.))
+                    .children(short.into_iter().map(|fact| draw(fact, theme))),
             )
             .child(self.detail_buttons(item, theme, cx))
+    }
+
+    /// A path, a command or a name in full, on a ground of its own, to copy.
+    fn block(
+        &mut self,
+        item: &Item,
+        fact: Fact,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let spoken = spoken(&fact);
+        let raw = fact.value.raw();
+        let value = match &fact.value {
+            Value::Path(path) => code_path(path),
+            _ => code_words(&raw),
+        };
+        let name = SharedString::from(format!("{}:{}", item.id, fact.term));
+        let copied = self.just_copied(&name);
+        let focus = self.handle(name.clone(), cx);
+        let press = theme.press;
+        let copy = div()
+            .id(name.clone())
+            .role(Role::Button)
+            .aria_label(if copied {
+                "Copied".into()
+            } else {
+                format!("Copy the {}", fact.term.to_lowercase())
+            })
+            .track_focus(&focus)
+            .relative()
+            .flex_none()
+            .p(px(6.))
+            .rounded(px(9.))
+            .hover(move |style| style.bg(press))
+            .focus_visible(ring(theme, ground(theme)))
+            .on_click(cx.listener(move |this, _, _, cx| this.copy(name.clone(), raw.clone(), cx)))
+            .child(
+                icon(if copied { Icon::Check } else { Icon::Copy }, theme.ink_soft).size(px(14.)),
+            )
+            .child(in_view(&focus));
+        div().child(term(fact.term, theme).mb(px(4.))).child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .rounded(RADIUS)
+                .bg(ground(theme))
+                .pl(px(12.))
+                .pr(px(4.))
+                .py(px(4.))
+                .child(
+                    div()
+                        .id(fact.term)
+                        .role(Role::Paragraph)
+                        .aria_label(spoken)
+                        .flex_1()
+                        .min_w_0()
+                        .py(px(4.))
+                        .child(value)
+                        .children(
+                            fact.note
+                                .map(|note| div().text_color(theme.ink_soft).child(visible(&note))),
+                        ),
+                )
+                .child(copy),
+        )
     }
 
     fn detail_buttons(&mut self, item: &Item, theme: &Theme, cx: &mut Context<Self>) -> Div {
@@ -244,7 +340,7 @@ impl MainView {
             let target = item.target.clone();
             let focus = self.handle(format!("{}:clean", item.id), cx);
             buttons.push(
-                button("clean-up", "Clean up…", theme, theme.press)
+                main_button("clean-up", "Clean up…", theme)
                     .track_focus(&focus)
                     .aria_description("Shows the commands first")
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -277,10 +373,7 @@ impl MainView {
             Kind::Container(container) => {
                 copy("container", "Copy container ID", "Container ID copied", container.id.clone());
             }
-            Kind::Volume(volume) => copy("volume", "Copy name", "Name copied", volume.name.clone()),
-        }
-        if let Some(path) = &item.path {
-            copy("path", "Copy path", "Path copied", path.to_string_lossy().into_owned());
+            Kind::Volume(_) => {}
         }
         if let Kind::Worktree(Worktree { merged_pr: Some(request), .. }) = &item.kind
             && request.url.starts_with("https://")
@@ -288,14 +381,14 @@ impl MainView {
             let url = request.url.clone();
             let focus = self.handle(format!("{}:github", item.id), cx);
             buttons.push(
-                button("open-github", "Open on GitHub", theme, theme.press)
+                soft_button("open-github", "Open on GitHub", theme)
                     .track_focus(&focus)
                     .on_click(move |_, _, cx| cx.open_url(&url))
                     .child(in_view(&focus))
                     .into_any_element(),
             );
         }
-        div().flex().flex_wrap().gap(px(8.)).mt(px(14.)).children(buttons)
+        div().flex().flex_wrap().gap(px(8.)).mt(px(2.)).children(buttons)
     }
 
     /// A button that copies, and says so in place without changing its width.
@@ -311,15 +404,15 @@ impl MainView {
         let copied = self.just_copied(&name);
         let focus = self.handle(name.clone(), cx);
         let face = || div().flex().items_center().justify_center().gap(px(6.));
-        let done_face = || face().child(icon(Icon::Check, theme.shelf)).child(done);
-        outlined(name.clone(), if copied { done } else { label }, theme, theme.press)
+        let done_face = || face().child(icon(Icon::Check, theme.card)).child(done);
+        bare_soft(name.clone(), if copied { done } else { label }, theme)
             .track_focus(&focus)
             .when(copied, |button| {
                 let ink = theme.ink;
                 button
                     .bg(ink)
                     .border_color(ink)
-                    .text_color(theme.shelf)
+                    .text_color(theme.card)
                     .hover(move |style| style.bg(ink))
             })
             .on_click(cx.listener(move |this, _, _, cx| this.copy(name.clone(), value.clone(), cx)))
@@ -354,40 +447,43 @@ pub(super) fn in_view(focus: &gpui::FocusHandle) -> AnyElement {
     .into_any_element()
 }
 
+/// Behind what a terminal would show.
+fn ground(theme: &Theme) -> gpui::Hsla {
+    theme.ground
+}
+
+fn term(term: &'static str, theme: &Theme) -> Div {
+    div()
+        .text_size(SIZE_SMALL)
+        .line_height(px(16.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.ink_soft)
+        .child(term)
+}
+
+fn spoken(fact: &Fact) -> String {
+    let value = [fact.value.spoken(), fact.note.clone().unwrap_or_default()].join(" ");
+    format!("{}: {}", fact.term, value.trim())
+}
+
 fn draw(fact: Fact, theme: &Theme) -> impl IntoElement + use<> {
-    let spoken = [fact.value.spoken(), fact.note.clone().unwrap_or_default()].join(" ");
-    let value = match fact.value {
-        Value::Text(text) => div().child(visible(&text)),
+    let value = match &fact.value {
         Value::Lines(lines) => div().children(lines.iter().map(|line| div().child(visible(line)))),
-        Value::Code(code) => div().font_family(CODE).text_size(SIZE_SMALL).child(visible(&code)),
-        Value::Command(command) => code_words(&command),
-        Value::Path(path) => code_path(&path),
+        Value::Code(code) => div().font_family(CODE).text_size(SIZE_SMALL).child(visible(code)),
+        Value::Command(command) => code_words(command),
+        Value::Path(path) => code_path(path),
+        Value::Text(text) => div().child(visible(text)),
     };
     div()
         .id(fact.term)
         .role(Role::Paragraph)
-        .aria_label(format!("{}: {}", fact.term, spoken.trim()))
-        .flex()
-        .items_start()
+        .aria_label(spoken(&fact))
+        .min_w_0()
         .when(fact.wide, Styled::col_span_full)
+        .child(term(fact.term, theme))
         .child(
-            div()
-                .flex_none()
-                .w(px(92.))
-                .text_color(theme.ink_soft)
-                .font_weight(FontWeight::NORMAL)
-                .child(fact.term),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .flex_wrap()
-                .min_w_0()
-                .gap_x(px(6.))
-                .child(value.min_w_0().max_w_full())
-                .children(
-                    fact.note.map(|note| div().text_color(theme.ink_soft).child(visible(&note))),
-                ),
+            div().flex().flex_wrap().gap_x(px(6.)).child(value.min_w_0().max_w_full()).children(
+                fact.note.map(|note| div().text_color(theme.ink_soft).child(visible(&note))),
+            ),
         )
 }

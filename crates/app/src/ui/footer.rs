@@ -6,9 +6,9 @@ use super::{
     MainView,
     controls::{Scroll, link, scrollbar},
     text::visible,
-    theme::{SIZE_SMALL, Theme},
+    theme::{SIZE_LABEL, Theme},
 };
-use crate::format::plural;
+use crate::format::{plural, time_ago};
 
 impl MainView {
     pub(super) fn footer(
@@ -26,11 +26,17 @@ impl MainView {
         };
         let open = self.warnings_open && !warnings.is_empty();
         let gutter = theme.size.gutter;
+        let when = store.scanned_at.filter(|_| warnings.is_empty() || !theme.size.narrow());
+        let when = when.map(|at| {
+            if store.scanning {
+                "Scanning".to_owned()
+            } else {
+                format!("Scanned {}", time_ago(at, store.now.max(at)))
+            }
+        });
         div()
             .flex_none()
-            .border_t_1()
-            .border_color(theme.line)
-            .text_size(SIZE_SMALL)
+            .text_size(SIZE_LABEL)
             .when(open, |footer| {
                 footer.child(
                     div()
@@ -44,7 +50,7 @@ impl MainView {
                                 .overflow_y_scroll()
                                 .track_scroll(&self.warnings_scroll)
                                 .px(gutter)
-                                .pt(px(10.))
+                                .pt(px(4.))
                                 .pb(px(4.))
                                 .children(warnings.iter().enumerate().map(|(at, warning)| {
                                     let warning = visible(warning);
@@ -62,26 +68,27 @@ impl MainView {
             .child(
                 div()
                     .flex()
-                    .justify_between()
                     .gap(px(16.))
                     .px(gutter)
-                    .py(px(6.))
+                    .pt(px(3.))
+                    .pb(px(7.))
                     .text_color(theme.ink_soft)
-                    .child("Nothing is removed until you say so.")
+                    .child(div().flex_1().child("Nothing is removed until you say so."))
                     .children((!warnings.is_empty()).then(|| {
                         let count = plural(warnings.len(), "thing", "things");
                         link(
                             "toggle-warnings",
                             format!("{count} could not be read"),
                             theme,
-                            theme.shelf,
+                            theme.ground,
                         )
                         .aria_expanded(open)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.warnings_open = !this.warnings_open;
                             cx.notify();
                         }))
-                    })),
+                    }))
+                    .children(when),
             )
     }
 }
