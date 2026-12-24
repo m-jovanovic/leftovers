@@ -263,16 +263,15 @@ mod tests {
     fn a_launch_waits_for_an_app_that_is_quitting() {
         let dir = tempfile::tempdir().unwrap();
         let mut other = other_process(dir.path());
-        let folder = dir.path().to_owned();
+        // The helper answers "no" from its second request on, like an app that
+        // passes nothing on any more.
+        assert!(claim(dir.path(), || true).unwrap().is_none());
         let quitting = thread::spawn(move || {
             thread::sleep(PAUSE * 4);
             other.kill().unwrap();
             other.wait().unwrap();
         });
-        // Asks once and gets no answer, because nobody passes it on any more.
-        // The helper answers "no" from its second request on.
-        assert!(claim(&folder, || true).unwrap().is_none());
-        assert!(claim(&folder, || true).unwrap().is_some());
+        assert!(claim(dir.path(), || true).unwrap().is_some());
         quitting.join().unwrap();
     }
 
