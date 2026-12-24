@@ -21,7 +21,7 @@ Leftovers finds the ones that are still there, and tells you which are probably 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.gif">
-  <img src="docs/demo-light.gif" width="880" alt="A recording of Leftovers. Four rows marked probably done are ticked, the Hand off menu opens with Claude Code, Codex and Cursor, then the cleanup panel shows the exact commands, runs them after a click and lists what was freed.">
+  <img src="docs/demo-light.gif" width="880" alt="A recording of Leftovers. Four rows marked probably done are ticked, the Hand off menu opens with Claude Desktop, Claude CLI and Codex, then the cleanup panel shows the exact commands, runs them after a click and lists what was freed.">
 </picture>
 
 <sub>The real app, cleaning up made-up data.</sub>
@@ -53,7 +53,7 @@ It lives in the tray. It searches the folders you choose, the folders where Code
 Tick one item, a range with <kbd>Shift</kbd>, or a whole project. Then choose:
 
 - **Clean up** shows the exact commands and what cannot be undone. Untick what you want to keep, then click to run the rest. At the end you see what you got back: disk space, ports and memory.
-- **Hand off** opens Claude Code, Codex or Cursor with the list and the reasons filled in. The prompt asks the agent to look first and to wait for your yes. Nothing is sent until you press Enter there. For any other agent, copy it as a prompt.
+- **Hand off** opens Claude Desktop, the Claude CLI or Codex with the list and the reasons filled in, whichever you have installed. The prompt asks the agent to look first and to wait for your yes. Nothing is sent until you press Enter there. For any other agent, choose **Copy prompt**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/cleanup-dark.png">
@@ -66,7 +66,9 @@ Tick one item, a range with <kbd>Shift</kbd>, or a whole project. Then choose:
 - **It checks again.** Right before a command runs, it makes sure nothing has changed since you looked.
 - **It never forces git or Docker.** On Windows, `taskkill` needs `/F` to stop a program without a window, and the command you see says so.
 - **Scanning only looks.** It reads git with hooks, filters and background writes switched off, and never fetches. It never starts Docker or connects to Docker on another machine.
-- **Your data stays yours.** No telemetry and no accounts. It never stores or shows the environment variables or commands of containers. Its only network call is the one to GitHub, if you switch it on.
+- **Your data stays yours.** No telemetry and no accounts. It never stores or shows the environment variables or commands of containers. The last results are kept in a small file in your cache folder, without command lines, so that the window opens at once. Nothing is cleaned up from those; it scans again first.
+- **It only ever talks to GitHub.** Once a day it asks whether there is a newer version, and sends nothing about your machine. If you switch it on, it also asks which pull requests were merged. With both switched off in Settings, it never uses the network.
+- **It updates when you say so.** For a newer version, you see the exact command and an **Update and restart** button. Nothing is installed until you press it.
 
 ## Try it
 
@@ -82,7 +84,7 @@ irm https://getleftovers.dev/install.ps1 | iex
 curl -fsSL https://getleftovers.dev/install.sh | sh
 ```
 
-This installs or updates Leftovers for your user only, without administrator rights. It checks the download against a known SHA-256, and asks before it closes a Leftovers that is open. You can read [install.ps1](install.ps1) and [install.sh](install.sh) first.
+This installs or updates Leftovers for your user only, without administrator rights. It checks the download against a known SHA-256, and only then asks before it closes a Leftovers that is open. If you have the latest version, it does nothing. It also puts the `leftovers` command on your `PATH`, which on macOS and Linux may add one line to your shell's startup file. You can read [install.ps1](install.ps1) and [install.sh](install.sh) first.
 
 | System | What it needs |
 | --- | --- |
@@ -94,6 +96,16 @@ Or download it from the [latest release](https://github.com/m-jovanovic/leftover
 
 > [!NOTE]
 > This is an early version. The tests run on all three systems, but they use stand-ins for Docker and GitHub. Scanning has been tried with a real Docker, on Windows. Cleaning up in Docker and asking GitHub have not been tried for real yet.
+
+### Remove it
+
+On Windows, use **Settings > Apps**. On macOS and Linux:
+
+```sh
+curl -fsSL https://getleftovers.dev/install.sh | sh -s uninstall
+```
+
+This leaves your settings. If you installed the `.deb`, remove it with `sudo apt remove leftovers`.
 
 ### Build it from source
 
@@ -128,11 +140,7 @@ To make installers, run `packaging/linux/package.sh`, or the one for macOS or Wi
 
 ## Command line
 
-The same scan, without the window. It only looks, and never cleans up. On Linux, the install script links it as `~/.local/bin/leftovers`. Elsewhere, install it with Rust from a clone of this repository:
-
-```sh
-cargo install --path crates/scanner
-```
+The same scan, without the window. It only looks, and never cleans up. The one-line installs add the `leftovers` command, which works in a new terminal:
 
 ```sh
 leftovers --root ~/code          # scan and print a summary
@@ -141,6 +149,8 @@ leftovers --root ~/code --github # also ask GitHub about merged pull requests
 ```
 
 Repeat `--root` to search more than one folder. `leftovers --help` lists the other options.
+
+If you dragged the app from the `.dmg`, you do not have the command. Run the one-line install, or `cargo install --path crates/scanner` in a clone of this repository.
 
 ## How an item gets its status
 
@@ -185,7 +195,7 @@ If something cannot be read or proven, the item is unknown. "Probably done" is a
 - A container is linked to a project by its Compose or dev container labels, or by a folder it mounts. Without those it is listed without a project.
 - If you moved a project, its old containers look as if their folder was deleted.
 - On Windows, worktrees and processes inside WSL are not scanned, and containers started from a folder inside WSL are listed without a project.
-- Handing off to Claude Code works once you have used it in a terminal, and Codex needs its desktop app. If the list is too long for a link, you paste it yourself.
+- Handing off to the Claude CLI works once you have used it in a terminal, and Codex needs its desktop app. If the list is too long for a link, you paste it yourself.
 - On some Linux desktops, such as GNOME with the AppIndicator extension, a click on the tray icon opens its menu. Choose Open Leftovers there. Desktops without tray icons get only the window, and closing it quits the app.
 
 </details>
