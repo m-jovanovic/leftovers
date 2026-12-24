@@ -3,8 +3,8 @@
 #
 #   curl -fsSL https://getleftovers.dev/install.sh | sh
 #
-# It downloads the latest release from GitHub, checks it against the SHA-256
-# that GitHub lists for it, and puts it here:
+# It downloads the release named below from GitHub, checks that it is the very
+# file listed here, and puts it in one of these places:
 #
 #   macOS   Leftovers.app in /Applications, or in ~/Applications if you may not
 #           write there
@@ -14,6 +14,11 @@
 # It never uses sudo, and never closes a Leftovers that is open. To remove
 # Leftovers again, delete what is listed above.
 set -eu
+
+# Of the latest release. After publishing one, change these and install.ps1.
+version=0.1.0
+macos_sha256=5ed79025c8820c6bcbdf64d3614aa871c4124bf36f7d476619fdc134dbb5d499
+linux_sha256=0339fcb7ce53c9a2ab897f584b70be13be5b72b6e698bdbc0b5c16947fd1de15
 
 repo=m-jovanovic/leftovers
 page=https://github.com/$repo/releases/latest
@@ -39,35 +44,18 @@ fail_if_open() {
     fi
 }
 
-# Downloads the asset of the latest release whose name ends in $1 to $2.
+# Downloads the file $1 of the release to $2, and stops if its SHA-256 is not $3.
 download() {
-    curl -fsSL --retry 2 -H "Accept: application/vnd.github+json" \
-        -o "$work/release.json" "https://api.github.com/repos/$repo/releases/latest" ||
-        fail "GitHub did not say what the latest release is. Try again later, or download it from $page"
-
-    # One "key": "value" per line, whether or not GitHub indents its answer.
-    # An asset's name comes before its digest and address.
-    # shellcheck disable=SC2046 # Neither of the two holds spaces.
-    set -- "$1" "$2" $(tr '{' ',' <"$work/release.json" | tr ',' '\n' | awk -F '"' -v end="$1" '
-        $2 == "name" { found = substr($4, length($4) - length(end) + 1) == end }
-        found && $2 == "digest" { digest = $4 }
-        found && $2 == "browser_download_url" { print digest, $4; exit }')
-    [ $# -eq 4 ] || fail "the latest release has no checked download for this system. See $page"
-    expected=${3#sha256:}
-    case $4 in
-        "https://github.com/$repo/releases/download/"*) ;;
-        *) fail "GitHub named an unexpected address: $4" ;;
-    esac
-
-    say "Downloading ${4##*/}"
-    curl -fL --progress-bar --retry 2 -o "$2" "$4" || fail "the download did not finish."
+    say "Downloading Leftovers $version"
+    curl -fL --progress-bar --retry 2 -o "$2" "https://github.com/$repo/releases/download/v$version/$1" ||
+        fail "the download did not finish. Try again later, or download it from $page"
     if has sha256sum; then
         actual=$(sha256sum <"$2")
     else
         actual=$(shasum -a 256 <"$2")
     fi
-    [ "${actual%% *}" = "$expected" ] ||
-        fail "the download is not the file that GitHub lists. Nothing was changed."
+    [ "${actual%% *}" = "$3" ] ||
+        fail "the download is not the file that was released. Nothing was changed."
 }
 
 # Puts $1 in the place of $2, and the old one back if that does not work.
@@ -92,7 +80,7 @@ install_macos() {
         mkdir -p "$folder"
     fi
 
-    download _universal.dmg "$work/leftovers.dmg"
+    download "Leftovers_${version}_universal.dmg" "$work/leftovers.dmg" "$macos_sha256"
     mkdir "$work/image"
     hdiutil attach -quiet -nobrowse -readonly -mountpoint "$work/image" "$work/leftovers.dmg" </dev/null ||
         fail "the disk image did not open."
@@ -104,7 +92,7 @@ install_macos() {
 
     fail_if_open
     replace "$staged" "$folder/Leftovers.app"
-    say "Installed Leftovers in $folder."
+    say "Installed Leftovers $version in $folder."
     open "$folder/Leftovers.app" || say "Open it from there."
 }
 
@@ -123,7 +111,7 @@ install_linux() {
         fi
     done
 
-    download _x86_64.AppImage "$work/leftovers.AppImage"
+    download "Leftovers_${version}_x86_64.AppImage" "$work/leftovers.AppImage" "$linux_sha256"
     chmod +x "$work/leftovers.AppImage"
     # Unpacked, because running an AppImage as it is needs FUSE.
     (cd "$work" && ./leftovers.AppImage --appimage-extract >/dev/null </dev/null) ||
@@ -151,7 +139,7 @@ install_linux() {
         printf 'Exec="%s"\n' "$folder/bin/leftovers-app"
     } >"$data/applications/$id.desktop"
 
-    say "Installed Leftovers in $folder."
+    say "Installed Leftovers $version in $folder."
     say "Open it from your applications menu, or run: $bin/leftovers-app"
     missing=$(ldd "$folder/bin/leftovers-app" | awk '/not found/ { printf " %s", $1 }')
     [ -z "$missing" ] || say "The window needs libraries that this system does not have:$missing"

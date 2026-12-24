@@ -1,7 +1,7 @@
 name: Install scripts
 
-# Runs the scripts on main against the latest public release. By hand, after a
-# release or a change to a script.
+# Runs the scripts on main against the release they name. By hand, after a release
+# or a change to a script.
 on: workflow_dispatch
 
 permissions:
@@ -20,8 +20,14 @@ jobs:
     steps:
       - name: Install on Linux
         if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           curl -fsSL "$SCRIPTS/install.sh" | sh
+          # The script must name the latest release.
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          curl -fsSL "$SCRIPTS/install.sh" | grep -Fx "version=${latest#v}"
+          curl -fsSL "$SCRIPTS/install.ps1" | grep -F "\$version = '${latest#v}'"
           ~/.local/bin/leftovers --version
           # Again, as an update.
           curl -fsSL "$SCRIPTS/install.sh" | sh

@@ -2,17 +2,21 @@
 #
 #   irm https://getleftovers.dev/install.ps1 | iex
 #
-# It downloads the installer of the latest release from GitHub, checks it
-# against the SHA-256 that GitHub lists for it, and runs it. That puts Leftovers
-# in %LOCALAPPDATA%\Programs\Leftovers and in the Start menu, without
-# administrator rights. It never closes a Leftovers that is open. To remove
-# Leftovers again, use Settings > Apps.
+# It downloads the installer of the release named below from GitHub, checks that
+# it is the very file listed here, and runs it. That puts Leftovers in
+# %LOCALAPPDATA%\Programs\Leftovers and in the Start menu, without administrator
+# rights. It never closes a Leftovers that is open. To remove Leftovers again,
+# use Settings > Apps.
 
 # In a block of its own, so that nothing here changes the window it runs in.
 & {
     $ErrorActionPreference = 'Stop'
     # The progress bar makes downloads many times slower in Windows PowerShell.
     $ProgressPreference = 'SilentlyContinue'
+
+    # Of the latest release. After publishing one, change these and install.sh.
+    $version = '0.1.0'
+    $sha256 = '5d4bbec03e3e818ed237b2d5f00d3a31bd4b267818b58729dcb42bb1b3394e9a'
 
     $repo = 'm-jovanovic/leftovers'
     $page = "https://github.com/$repo/releases/latest"
@@ -24,28 +28,18 @@
     [Net.ServicePointManager]::SecurityProtocol =
         [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-    try {
-        $release = Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$repo/releases/latest"
-    } catch {
-        throw "Leftovers was not installed: GitHub did not say what the latest release is. Try again later, or download it from $page ($_)"
-    }
-    $asset = $release.assets | Where-Object { $_.name -like '*_x64-setup.exe' } | Select-Object -First 1
-    if (-not $asset -or $asset.digest -notmatch '^sha256:[0-9a-f]{64}$') {
-        throw "Leftovers was not installed: the latest release has no checked download for Windows. See $page"
-    }
-    if (-not $asset.browser_download_url.StartsWith("https://github.com/$repo/releases/download/")) {
-        throw "Leftovers was not installed: GitHub named an unexpected address: $($asset.browser_download_url)"
-    }
-
     $work = Join-Path ([IO.Path]::GetTempPath()) "leftovers-$([Guid]::NewGuid())"
     New-Item -ItemType Directory $work | Out-Null
     try {
         $setup = Join-Path $work 'leftovers-setup.exe'
-        Write-Host "Downloading $($asset.name)"
-        Invoke-WebRequest -UseBasicParsing $asset.browser_download_url -OutFile $setup
-        $actual = 'sha256:' + (Get-FileHash $setup -Algorithm SHA256).Hash
-        if ($actual -ne $asset.digest) {
-            throw 'Leftovers was not installed: the download is not the file that GitHub lists. Nothing was changed.'
+        Write-Host "Downloading Leftovers $version"
+        try {
+            Invoke-WebRequest -UseBasicParsing "https://github.com/$repo/releases/download/v$version/Leftovers_${version}_x64-setup.exe" -OutFile $setup
+        } catch {
+            throw "Leftovers was not installed: the download did not finish. Try again later, or download it from $page ($_)"
+        }
+        if ((Get-FileHash $setup -Algorithm SHA256).Hash -ne $sha256) {
+            throw 'Leftovers was not installed: the download is not the file that was released. Nothing was changed.'
         }
 
         # /S installs without asking, and stops if Leftovers is open.
@@ -59,7 +53,7 @@
 
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Leftovers'
     $folder = (Get-ItemProperty $key).InstallLocation
-    Write-Host "Installed Leftovers $($release.tag_name.TrimStart('v')) in $folder."
+    Write-Host "Installed Leftovers $version in $folder."
     Start-Process (Join-Path $folder 'leftovers-app.exe')
     Write-Host 'Its icon is in the taskbar corner.'
 }

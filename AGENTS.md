@@ -22,7 +22,7 @@ A free, open source tray app that shows what coding agents (Claude Code, Codex, 
 | `crates/app/src/quit.rs` | What happens to running commands when the app ends. |
 | `crates/app/icons` | The icons, drawn in `icon.svg` and `tray.svg`. |
 | `packaging` | One script per system that makes its installers. |
-| `install.sh`, `install.ps1` | The one-line installs. They fetch the latest release; getleftovers.dev forwards to them on `main`, so a push is live at once. After a change, run the "Install scripts" workflow. |
+| `install.sh`, `install.ps1` | The one-line installs. They name one release and its checksums, so change both after publishing a release. getleftovers.dev forwards to them on `main`, so a push is live at once. After a change, run the "Install scripts" workflow. |
 
 ## Status rules
 
