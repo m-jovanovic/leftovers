@@ -50,6 +50,7 @@ Every item carries a `reason`: a short, plain sentence with the fact that decide
 ## Commands
 
 ```sh
+cargo fmt --all --check
 cargo test                          # scanner tests
 cargo test --workspace              # the app's too
 cargo clippy --workspace --all-targets -- -D warnings
@@ -59,6 +60,8 @@ cargo run -p leftovers-app          # the app
 cargo run -p leftovers-app -- --sample   # the window with made-up data
 packaging/linux/package.sh          # installers in target/installers; also macos, windows
 ```
+
+`rust-toolchain.toml` names the Rust version, here and in CI. A newer one comes in with a commit of its own, never by itself.
 
 On Linux the app needs `libfontconfig-dev`, `libxcb1-dev` and `libxkbcommon-x11-dev` to build. On macOS the Xcode command line tools are enough. On Windows it needs the Windows SDK.
 
@@ -78,6 +81,8 @@ CI comes out a little higher, because it also runs the tests that open windows. 
 
 - Small commits straight to `main`, each one building. Imperative subject line that says what changed.
 - Batch commits locally and push them together: CI runs on three systems and is not free. Run the checks above before pushing.
+- Whoever pushes follows the CI run to its end, and the work is not done before it is green: `gh api "repos/m-jovanovic/leftovers/actions/runs?head_sha=$(git rev-parse HEAD)" --jq '.workflow_runs[] | [.name, .status, .conclusion, .html_url] | @tsv'`. No run is listed when only files that CI ignores changed.
+- A red `main` comes before all other work. Fix the cause in a new commit, or revert the commit that broke it if that takes longer than a few minutes. Never skip or loosen a test, and never lower the coverage limit, to get it green. Run it again without a change only when the log shows that something outside the repository failed, and if that happens twice, make CI cope with it.
 - Tests create their own temporary repositories and processes. They never touch real ones, and only stop processes they started. Tests never talk to a real Docker or GitHub.
 - Handle every system: paths, process names and permissions differ. Put system-specific code behind `cfg` in one place, not scattered through the logic.
 - Add a dependency only when it saves real work. Say why in the commit message.
