@@ -4,7 +4,7 @@ Leftovers is a free, open source tray app that shows what coding agents such as 
 
 It is a tray app with one window, plus a command-line tool that prints the same report. Both are written in Rust and run on Windows, macOS and Linux.
 
-This is an early version. There are no published installers, so you build it from source. The code is at <https://github.com/m-jovanovic/leftovers>.
+This is an early version. You can install a release, download an installer from <https://github.com/m-jovanovic/leftovers/releases/latest>, or build it from source. The code is at <https://github.com/m-jovanovic/leftovers>.
 
 ## What it finds
 
@@ -54,6 +54,30 @@ For a worktree, process, container or volume, the app shows the exact commands a
 - It never starts Docker and never connects to Docker on another machine.
 - It never stores or shows the environment variables or commands of containers.
 - It has no telemetry and no accounts. The only network call is the one to GitHub, if you switch it on.
+
+## Install
+
+Install the latest release from GitHub on macOS or Linux:
+
+```sh
+curl -fsSL https://getleftovers.dev/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://getleftovers.dev/install.ps1 | iex
+```
+
+It installs the app for you alone, without administrator rights or sudo, and checks the download first. It never closes an open Leftovers. Run it again to update.
+
+- **Windows**: 64-bit, built for x64. The app opens when it is installed.
+- **macOS**: 12 or newer, on Apple silicon and Intel. Tested on Apple silicon only. The app opens when it is installed.
+- **Linux**: x86_64 with glibc 2.35 or newer, such as Ubuntu 22.04. Open it from the applications menu.
+
+The `leftovers` command-line tool comes with the app, but is not on your `PATH` on Windows and macOS: it is in `%LOCALAPPDATA%\Programs\Leftovers`, and inside `Leftovers.app`. On Linux it is linked from `~/.local/bin`.
+
+The installers are not signed yet, so Windows and macOS warn about one that you download in a browser.
 
 ## Build and run
 

@@ -19,9 +19,10 @@
 <meta name="theme-color" content="#ffd93f">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="preload" href="/fonts/onest.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/style.css?v=cdb2bb88">
+<link rel="stylesheet" href="/style.css?v=5fec9e9e">
 <link rel="alternate" type="text/markdown" href="/index.md" title="This page as Markdown">
-<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebSite", "@id": "https://getleftovers.dev/#site", "url": "https://getleftovers.dev/", "name": "Leftovers", "inLanguage": "en"}, {"@type": "SoftwareApplication", "@id": "https://getleftovers.dev/#app", "name": "Leftovers", "url": "https://getleftovers.dev/", "image": "https://getleftovers.dev/og.png", "description": "A free, open source tray app that shows the git worktrees, dev servers, open ports and Docker containers that coding agents leave behind, and says which are probably done.", "keywords": "git worktrees, dev servers", "applicationCategory": "DeveloperApplication", "operatingSystem": "Windows, macOS, Linux", "softwareVersion": "0.1.0", "isAccessibleForFree": true, "license": "https://github.com/m-jovanovic/leftovers/blob/main/LICENSE", "sameAs": ["https://github.com/m-jovanovic/leftovers"], "author": {"@id": "https://getleftovers.dev/#milan"}}, {"@type": "SoftwareSourceCode", "name": "Leftovers source code", "codeRepository": "https://github.com/m-jovanovic/leftovers", "programmingLanguage": "Rust", "license": "https://github.com/m-jovanovic/leftovers/blob/main/LICENSE", "author": {"@id": "https://getleftovers.dev/#milan"}}, {"@type": "Person", "@id": "https://getleftovers.dev/#milan", "name": "Milan Jovanović", "url": "https://github.com/m-jovanovic", "sameAs": ["https://github.com/m-jovanovic"]}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebSite", "@id": "https://getleftovers.dev/#site", "url": "https://getleftovers.dev/", "name": "Leftovers", "inLanguage": "en"}, {"@type": "SoftwareApplication", "@id": "https://getleftovers.dev/#app", "name": "Leftovers", "url": "https://getleftovers.dev/", "image": "https://getleftovers.dev/og.png", "description": "A free, open source tray app that shows the git worktrees, dev servers, open ports and Docker containers that coding agents leave behind, and says which are probably done.", "keywords": "git worktrees, dev servers", "applicationCategory": "DeveloperApplication", "operatingSystem": "Windows, macOS, Linux", "downloadUrl": "https://github.com/m-jovanovic/leftovers/releases/latest", "softwareVersion": "0.1.0", "isAccessibleForFree": true, "license": "https://github.com/m-jovanovic/leftovers/blob/main/LICENSE", "sameAs": ["https://github.com/m-jovanovic/leftovers"], "author": {"@id": "https://getleftovers.dev/#milan"}}, {"@type": "SoftwareSourceCode", "name": "Leftovers source code", "codeRepository": "https://github.com/m-jovanovic/leftovers", "programmingLanguage": "Rust", "license": "https://github.com/m-jovanovic/leftovers/blob/main/LICENSE", "author": {"@id": "https://getleftovers.dev/#milan"}}, {"@type": "Person", "@id": "https://getleftovers.dev/#milan", "name": "Milan Jovanović", "url": "https://github.com/m-jovanovic", "sameAs": ["https://github.com/m-jovanovic"]}]}</script>
+<script type="module" src="/install.js?v=bb6ab28f"></script>
 </head>
 <body class="home">
 <a class="skip" href="#main">Skip to content</a>
@@ -37,7 +38,13 @@
 <section class="hero">
 <h1>See what your coding agents left behind</h1>
 <p>Claude Code, Codex and Cursor make git worktrees, start dev servers and bring up containers. Leftovers lists what is still there, and tells you which are probably done and why.</p>
-<p class="go"><a class="btn" href="https://github.com/m-jovanovic/leftovers">View on GitHub</a><a class="btn quiet" href="#get">Build it yourself</a></p>
+<div class="install" id="install">
+<fieldset class="tabs"><legend>Your system</legend><label><input type="radio" name="on" id="on-unix" checked>macOS and Linux</label><label><input type="radio" name="on" id="on-windows">Windows</label></fieldset>
+<span role="status"></span><button type="button" hidden>Copy</button>
+<pre class="unix" tabindex="0" aria-label="Install command for macOS and Linux"><code>curl -fsSL https://getleftovers.dev/install.sh | sh</code></pre>
+<pre class="windows" tabindex="0" aria-label="Install command for Windows PowerShell"><code>irm https://getleftovers.dev/install.ps1 | iex</code></pre>
+</div>
+<p class="go"><a class="btn" href="https://github.com/m-jovanovic/leftovers">View on GitHub</a><a class="btn quiet" href="#get">Other ways to get it</a></p>
 <p class="small">Free and open source, for Windows, macOS and Linux. Early version.</p>
 </section>
 
@@ -111,14 +118,20 @@
 
 <section class="get" id="get">
 <h2>Get Leftovers</h2>
-<p>There are no installers to download yet, so you build it from source. You need git and the current stable <a href="https://rustup.rs">Rust</a>.</p>
+<p>The <a href="#install">command at the top</a> installs the app for you alone, without administrator rights, and checks the download first. Run it again to update.</p>
+<dl class="card">
+<div><dt>Windows</dt><dd>64-bit, built for x64. The app opens when it is installed.</dd></div>
+<div><dt>macOS</dt><dd>12 or newer, on Apple silicon and Intel. Tested on Apple silicon only. The app opens when it is installed.</dd></div>
+<div><dt>Linux</dt><dd>x86_64 with glibc 2.35 or newer, such as Ubuntu 22.04. Open it from the applications menu.</dd></div>
+</dl>
+<p>You can also <a href="https://github.com/m-jovanovic/leftovers/releases/latest">download an installer</a>. They are not signed yet, so Windows and macOS warn about them. Or build it from source with git and the current stable <a href="https://rustup.rs">Rust</a>.</p>
 <div class="two">
-<div><h3>The app</h3><p>It lives in your tray and opens one window.</p>
+<div><h3>Build the app</h3><p>It lives in your tray and opens one window.</p>
 <pre tabindex="0" aria-label="Commands to build the app"><code>git clone https://github.com/m-jovanovic/leftovers
 cd leftovers
 cargo run --release -p leftovers-app</code></pre>
 <p>Linux needs a few system packages, macOS needs the Xcode command line tools, and Windows needs the C++ build tools. The <a href="https://github.com/m-jovanovic/leftovers#build-and-run">build guide</a> lists them.</p></div>
-<div><h3>The command line</h3><p>It prints the same report and never changes anything.</p>
+<div><h3>Build the command line tool</h3><p>It prints the same report and never changes anything.</p>
 <pre tabindex="0" aria-label="Commands to use the command line tool"><code>cargo install --path crates/scanner
 leftovers --root ~/code
 leftovers --root ~/code --json</code></pre>

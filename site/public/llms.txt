@@ -2,7 +2,7 @@
 
 > Leftovers is a free, open source tray app and a read-only command-line tool that show what coding agents (Claude Code, Codex, Cursor) leave behind on a machine: git worktrees, dev servers, open ports, and Docker containers and volumes. Each item is marked in use, probably done or unknown, with the reason. It runs on Windows, macOS and Linux.
 
-This is an early version. There are no published installers or packages, so it is built from source with Rust. It has no telemetry and no accounts. The Docker and GitHub parts have not been tried against real Docker or real GitHub data yet.
+This is an early version. Releases with installers are on GitHub, and the install commands are on the [complete description](https://getleftovers.dev/index.md). It can also be built from source with Rust. It has no telemetry and no accounts. The Docker and GitHub parts have not been tried against real Docker or real GitHub data yet.
 
 ## When to use Leftovers
 
@@ -21,7 +21,7 @@ Do not use it:
 
 How to call it, as an agent:
 
-1. Check whether `leftovers` is installed with `leftovers --version`. If it is not, ask the person before you install it. From a clone of the repository, `cargo install --path crates/scanner` installs it. It needs git and the current stable Rust.
+1. Check whether `leftovers` is installed with `leftovers --version`. If it is not, look where the app puts it: `%LOCALAPPDATA%\Programs\Leftovers` on Windows, inside `Leftovers.app` on macOS, `~/.local/bin` on Linux. If it is nowhere, ask the person before you install anything. From a clone of the repository, `cargo install --path crates/scanner` installs it. It needs git and the current stable Rust.
 2. Run `leftovers --root <folder> --json`. Repeat `--root` for more folders. This only reads, prints one JSON document and exits.
 3. Read `projects[].worktrees`, `projects[].processes`, `projects[].docker.containers`, `projects[].docker.volumes`, and `other` for containers and volumes without a project. Each item has a `status` (`in_use`, `probably_done` or `unknown`) and a `reason`. Read `warnings` too, because it says what could not be read.
 4. Add `--github` only if the person agrees. It asks GitHub about merged pull requests through their own `gh`, and it is the only network call.

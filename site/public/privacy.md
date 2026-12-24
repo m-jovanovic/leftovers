@@ -15,7 +15,7 @@ GitHub handles that request under its own privacy statement. Building from sourc
 
 ## This website
 
-This site sets no cookies, runs no scripts and has no analytics, forms or advertising. Its fonts and images come from the site itself, so opening a page contacts no other service.
+This site sets no cookies and has no analytics, forms or advertising. Its one script, on the home page, picks the install command for your system and copies it when you ask. Its script, fonts and images come from the site itself, so opening a page contacts no other service.
 
 Cloudflare hosts the site. To deliver a page it processes the request your browser sends, which includes your IP address, as any web host does. Links to GitHub take you to a site with its own rules. The number of GitHub stars comes from Shields.io. The server asks for it, so your browser never contacts them.
 

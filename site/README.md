@@ -12,4 +12,4 @@ The address `getleftovers.dev` is written into the pages, `sitemap.xml`, `robots
 
 `public/d21d43e94bdf041da53c3250cb4aa027.txt` proves to [IndexNow](https://www.indexnow.org) that the site may report changed pages to search engines. It is meant to be public.
 
-After a change to `style.css`, put the new version in every page. The test says which one.
+After a change to `style.css` or `install.js`, put the new version in every page. The test says which one.

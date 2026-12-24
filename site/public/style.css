@@ -64,6 +64,19 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 1
 .btn:hover { transform: translateY(-2px); }
 .btn.quiet { background: #ffffff80; color: var(--on-yellow); }
 
+.install { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 0 12px; max-width: 620px; margin: 30px auto 0; padding: 8px; border-radius: 22px; background: #14232b; color: #edf4f7; text-align: left; box-shadow: 0 24px 50px -24px #2b2000b3; }
+.install .tabs { padding: 0; background: none; }
+.install .tabs label { color: #a5b7c0; }
+.install .tabs label:has(:checked) { background: #2b3d47; color: #fff; }
+.install .tabs label:has(:focus-visible), .install button:focus-visible, .install pre:focus-visible { outline: 3px solid #a9d5ff; outline-offset: 1px; }
+.install [role=status] { font-size: 14px; color: #a5b7c0; }
+.install button { min-height: 44px; padding: 0 20px; border: 0; border-radius: 14px; background: #ffcb1f; color: #2b2000; font: 600 15px Onest, system-ui, sans-serif; cursor: pointer; }
+.install button:hover { background: #ffd93f; }
+.install button[hidden] { display: none; }
+.install pre { grid-column: 1 / -1; margin: 4px 0 0; padding: 14px 16px 16px; background: none; }
+.install code { font-size: 15px; }
+.install:has(#on-unix:checked) .windows, .install:has(#on-windows:checked) .unix { display: none; }
+
 /* The window. Everything in it works with CSS alone. */
 .demo { position: relative; z-index: 1; margin: calc(-1 * clamp(160px, 18vw, 226px)) var(--gutter) 0; }
 .app { padding: clamp(14px, 2.4vw, 28px); border-radius: 28px; background: var(--bg); box-shadow: 0 2px 4px #14232b14, 0 34px 80px -20px #14232b59; }
@@ -143,6 +156,11 @@ figcaption input { width: 18px; height: 18px; margin: 0; accent-color: var(--ink
 .three .unknown { background: var(--unknown); }
 .three .use { background: var(--use); color: light-dark(#0e3c66, #dcefff); }
 
+.get dl { margin-top: 28px; padding: 6px 26px; }
+.get dl > div { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 20px; padding: 16px 0; }
+.get dl > div + div { border-top: 1px solid var(--line); }
+.get dt { font-weight: 600; }
+.get dd { color: var(--soft); }
 .finds dl { margin-top: 32px; padding: 10px 26px; }
 .finds dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 20px; align-items: center; padding: 18px 0; }
 .finds dl > div + div { border-top: 1px solid var(--line); }
@@ -196,6 +214,14 @@ details p { padding: 0 32px 22px 0; color: var(--soft); }
   .row :has(> .port) .tile, .row :has(> .port) .what { grid-row: 1 / span 2; }
 }
 @media (max-width: 600px) {
+  .install { gap: 0 6px; }
+  .install .tabs { width: auto; flex-wrap: nowrap; justify-content: flex-start; }
+  .install .tabs label { padding: 0 9px; font-size: 13px; white-space: nowrap; }
+  .install button { padding: 0 14px; }
+  .install pre { white-space: pre-wrap; line-height: 1.6; }
+  .install [role=status] { grid-row: 3; grid-column: 1 / -1; padding: 0 16px; }
+  .install [role=status]:not(:empty) { padding-bottom: 10px; }
+  .install code { font-size: 13px; }
   .top nav a { padding: 0 11px; }
   .btn { width: 100%; justify-content: center; }
   .tabs { width: 100%; justify-content: space-between; }
@@ -206,6 +232,8 @@ details p { padding: 0 32px 22px 0; color: var(--soft); }
   .row .what { grid-row: 1 !important; grid-column: 2 / -1; }
   .cmds { padding: 20px 18px; }
   .finds dl { padding: 6px 18px; }
+  .get dl { padding: 4px 18px; }
+  .get dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .finds dl > div { grid-template-columns: minmax(0, 1fr); gap: 10px; }
 }
 @media (max-width: 430px) {

@@ -78,6 +78,19 @@ test("the product terms in the structured data are on the page", () => {
   }
 });
 
+test("the install box works without its script, and loads the current one", () => {
+  const html = read("index.html");
+  const version = createHash("sha256").update(read("install.js")).digest("hex").slice(0, 8);
+  assert.ok(html.includes(`src="/install.js?v=${version}"`), `index.html needs /install.js?v=${version}`);
+  for (const command of [
+    "curl -fsSL https://getleftovers.dev/install.sh | sh",
+    "irm https://getleftovers.dev/install.ps1 | iex",
+  ]) {
+    assert.ok(html.includes(`<code>${command}</code>`), command);
+    assert.ok(read("index.md").includes(command), command);
+  }
+});
+
 test("Markdown has to be asked for", async () => {
   assert.equal(prefersMarkdown("text/markdown"), true);
   assert.equal(prefersMarkdown("text/html, text/markdown;q=0.5"), false);
