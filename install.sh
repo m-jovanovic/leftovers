@@ -16,9 +16,9 @@
 set -eu
 
 # Of the latest release. After publishing one, change these and install.ps1.
-version=0.1.0
-macos_sha256=5ed79025c8820c6bcbdf64d3614aa871c4124bf36f7d476619fdc134dbb5d499
-linux_sha256=0339fcb7ce53c9a2ab897f584b70be13be5b72b6e698bdbc0b5c16947fd1de15
+version=0.1.1
+macos_sha256=091296a702ccc4cc5fbe416627ac15b6c960282618b47711f934b4541ed99125
+linux_sha256=ba61328ac680205e822c19821a8a6e46e524d7e237ec03e43bf0a902626a5ba8
 
 repo=m-jovanovic/leftovers
 page=https://github.com/$repo/releases/latest
