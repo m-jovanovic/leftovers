@@ -41,7 +41,7 @@ If something cannot be read or proven, the item is unknown. "Probably done" is a
 
 The window says how much disk space, how many ports and how much memory you get back by clearing what is probably done. The disk space is that of worktrees and volumes.
 
-The window filters by status, type, agent and project, and has a search. You can select many items at once, to clean them up together or to hand the list to an agent. The menu offers Claude Desktop, Claude CLI and Codex, if they are installed, and opens the one you choose with a prompt filled in. "Copy prompt" is there for any other agent. Nothing is sent until you press Enter there. The prompt tells the agent not to remove or stop anything before you say yes.
+The window filters by status, type, agent and project, and has a search. A click on a project's name folds it into one line that says what is in it, and one button folds or unfolds all projects. The app remembers which ones are folded. You can select many items at once, to clean them up together or to hand the list to an agent. The menu offers Claude Desktop, Claude CLI and Codex, if they are installed, and opens the one you choose with a prompt filled in. "Copy prompt" is there for any other agent. Nothing is sent until you press Enter there. The prompt tells the agent not to remove or stop anything before you say yes.
 
 ## Cleaning up
 
