@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leftovers: see what your coding agents left behind</title>
+<meta name="description" content="Leftovers is a free, open source tray app that shows the git worktrees, dev servers and Docker containers your coding agents left behind, and which are probably done.">
+<link rel="canonical" href="https://leftovers-app.pages.dev/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Leftovers">
+<meta property="og:title" content="See what your coding agents left behind">
+<meta property="og:description" content="Leftovers is a free, open source tray app that shows the git worktrees, dev servers and Docker containers your coding agents left behind, and which are probably done.">
+<meta property="og:url" content="https://leftovers-app.pages.dev/">
+<meta property="og:image" content="https://leftovers-app.pages.dev/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Leftovers name above a list of worktrees and dev servers, each marked probably done or in use.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffd93f">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/onest.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<link rel="alternate" type="text/markdown" href="/index.md" title="This page as Markdown">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebSite", "@id": "https://leftovers-app.pages.dev/#site", "url": "https://leftovers-app.pages.dev/", "name": "Leftovers", "inLanguage": "en"}, {"@type": "SoftwareApplication", "@id": "https://leftovers-app.pages.dev/#app", "name": "Leftovers", "url": "https://leftovers-app.pages.dev/", "image": "https://leftovers-app.pages.dev/og.png", "description": "A free, open source tray app that shows the git worktrees, dev servers, open ports and Docker containers that coding agents leave behind, and says which are probably done.", "applicationCategory": "DeveloperApplication", "operatingSystem": "Windows, macOS, Linux", "softwareVersion": "0.1.0", "isAccessibleForFree": true, "license": "https://github.com/m-jovanovic/leftovers/blob/main/LICENSE", "sameAs": ["https://github.com/m-jovanovic/leftovers"], "author": {"@id": "https://leftovers-app.pages.dev/#milan"}}, {"@type": "SoftwareSourceCode", "name": "Leftovers source code", "codeRepository": "https://github.com/m-jovanovic/leftovers", "programmingLanguage": "Rust", "license": "https://github.com/m-jovanovic/leftovers/blob/main/LICENSE", "author": {"@id": "https://leftovers-app.pages.dev/#milan"}}, {"@type": "Person", "@id": "https://leftovers-app.pages.dev/#milan", "name": "Milan Jovanović", "url": "https://github.com/m-jovanovic", "sameAs": ["https://github.com/m-jovanovic"]}]}</script>
+</head>
+<body class="home">
+<a class="skip" href="#main">Skip to content</a>
+<svg class="defs" aria-hidden="true" width="0" height="0">
+<symbol id="branch" viewBox="0 0 24 24"><circle cx="7" cy="5" r="2.5"/><circle cx="7" cy="19" r="2.5"/><circle cx="17" cy="8" r="2.5"/><path d="M7 7.5v9M17 10.500c0 4-6 3-9 6.500"/></symbol>
+<symbol id="term" viewBox="0 0 24 24"><rect x="3" y="4.500" width="18" height="15" rx="3.500"/><path d="m7.500 9.500 3 2.500-3 2.500M13 15h3.500"/></symbol>
+<symbol id="box" viewBox="0 0 24 24"><path d="m12 3 8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/></symbol>
+<symbol id="disk" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7.500" ry="3"/><path d="M4.500 6v12c0 1.700 3.400 3 7.500 3s7.500-1.300 7.500-3V6M4.500 12c0 1.700 3.400 3 7.500 3s7.500-1.300 7.500-3"/></symbol>
+<symbol id="tick" viewBox="0 0 24 24"><path d="m5 12.500 4.500 4.500L19 7.500"/></symbol>
+</svg>
+<header class="top"><a class="brand" href="/"><img src="/icon.svg" alt="" width="32" height="32">Leftovers</a><nav aria-label="Main"><a href="#get">Get it</a><a href="https://github.com/m-jovanovic/leftovers">GitHub</a></nav></header>
+<main id="main">
+<section class="hero">
+<h1>See what your coding agents left behind</h1>
+<p>Claude Code, Codex and Cursor make git worktrees, start dev servers and bring up containers. Leftovers lists what is still there, and tells you which are probably done and why.</p>
+<p class="go"><a class="btn" href="https://github.com/m-jovanovic/leftovers">View on GitHub</a><a class="btn quiet" href="#get">Build it yourself</a></p>
+<p class="small">Free and open source, for Windows, macOS and Linux. Early version.</p>
+</section>
+
+<section class="demo" aria-labelledby="try">
+<div class="app">
+<div class="bar"><h2 id="try">Try it: pick what to clean up</h2>
+<fieldset class="tabs"><legend>Filter by status</legend>
+<label><input type="radio" name="f" id="f-all" checked>All</label><label><input type="radio" name="f" id="f-done">Probably done</label><label><input type="radio" name="f" id="f-unknown">Unknown</label><label><input type="radio" name="f" id="f-use">In use</label></fieldset></div>
+<div class="proj"><h3>storefront <span>~/code/storefront</span></h3><ul class="card">
+<li class="row done"><label><input type="checkbox" id="c1" checked><span class="tile g"><svg class="i" aria-hidden="true"><use href="#branch"/></svg><svg class="i" aria-hidden="true"><use href="#tick"/></svg></span><span class="what"><b>fix-cart-rounding</b> <span>PR #431 was merged</span></span> <span class="agent">Claude Code</span> <span class="pill">Probably done <span>2 d</span></span></label></li>
+<li class="row done"><label><input type="checkbox" id="c2" checked><span class="tile o"><svg class="i" aria-hidden="true"><use href="#term"/></svg><svg class="i" aria-hidden="true"><use href="#tick"/></svg></span><span class="what"><b>next dev</b> <span>Claude Code that started it has closed</span></span> <span class="port">:3001</span> <span class="agent">Claude Code</span> <span class="pill">Probably done <span>12 d</span></span></label></li>
+<li class="row done"><label><input type="checkbox" id="c3"><span class="tile b"><svg class="i" aria-hidden="true"><use href="#box"/></svg><svg class="i" aria-hidden="true"><use href="#tick"/></svg></span><span class="what"><b>checkout-address-form-db-1</b> <span>Made by Compose, stopped 9 days ago</span></span> <span class="agent">Claude Code</span> <span class="pill">Probably done <span>9 d</span></span></label></li>
+<li class="row unknown"><div><span class="tile g"><svg class="i" aria-hidden="true"><use href="#branch"/></svg></span><span class="what"><b>storefront</b> <span>4 uncommitted files</span></span> <span class="agent">Codex</span> <span class="pill">Unknown <span>9 d</span></span></div></li>
+<li class="row unknown"><div><span class="tile p"><svg class="i" aria-hidden="true"><use href="#disk"/></svg></span><span class="what"><b>checkout-address-form_pgdata</b> <span>May hold data, only stopped containers use it</span></span> <span class="agent"></span> <span class="pill">Unknown <span>12 d</span></span></div></li>
+<li class="row use"><div><span class="tile g"><svg class="i" aria-hidden="true"><use href="#branch"/></svg></span><span class="what"><b>product-search</b> <span>Claude Code is open in it</span></span> <span class="agent">Claude Code</span> <span class="pill">In use <span>4 min</span></span></div></li>
+</ul></div>
+<div class="cmds"><h3>Commands for what you picked</h3>
+<p class="none">Nothing is picked, so there is nothing to run.</p>
+<p class="some">Nothing has run. In the app, these wait for your click.</p>
+<ol>
+<li class="k1"><code>git -C /Users/sam/code/storefront worktree remove /Users/sam/code/storefront/.claude/worktrees/fix-cart-rounding</code></li>
+<li class="k1"><code>git -C /Users/sam/code/storefront branch -D claude/fix-cart-rounding</code></li>
+<li class="k2"><code>kill 48213 48228 48229 48230</code></li>
+<li class="k3"><code>docker rm checkout-address-form-db-1</code></li>
+</ol>
+<ul class="warn"><li class="k1">Everything in the worktree folder is deleted for good, also files that git ignores, such as .env.</li><li class="k3">Anything written inside the container is lost.</li></ul>
+</div></div>
+<p class="note">A drawing of the app with made-up data. It runs nothing.</p>
+</section>
+
+<section class="why">
+<h2>Every status comes with a reason</h2>
+<div class="three">
+<article class="done"><h3>Probably done</h3><p>A worktree with nothing uncommitted, every commit on a remote branch, and no activity for 3 days. A dev server whose agent has closed, with nobody connected, after 24 hours.</p><p class="eg">“PR #431 was merged”</p></article>
+<article class="unknown"><h3>Unknown</h3><p>Anything Leftovers cannot read or prove. Uncommitted files keep an idle worktree here, and so does a volume with a name, because it may hold data.</p><p class="eg">“4 uncommitted files”</p></article>
+<article class="use"><h3>In use</h3><p>An agent, editor or server is running inside it, something is connected to its port, or it changed in the last 24 hours.</p><p class="eg">“Claude Code is open in it”</p></article>
+</div>
+</section>
+
+<section class="finds">
+<h2>What it finds, grouped by project</h2>
+<dl class="card">
+<div><dt><span class="tile g"><svg class="i" aria-hidden="true"><use href="#branch"/></svg></span>Worktrees</dt><dd>Every linked worktree, with its branch, the agent that made it, uncommitted files and unpushed commits.</dd></div>
+<div><dt><span class="tile o"><svg class="i" aria-hidden="true"><use href="#term"/></svg></span>Dev servers</dt><dd>Programs running inside your repositories, with their open ports, their memory and what started them.</dd></div>
+<div><dt><span class="tile b"><svg class="i" aria-hidden="true"><use href="#box"/></svg></span>Containers</dt><dd>Docker containers, listed under the project they were started for.</dd></div>
+<div><dt><span class="tile p"><svg class="i" aria-hidden="true"><use href="#disk"/></svg></span>Volumes</dt><dd>Docker volumes, and whether a container still uses them.</dd></div>
+</dl>
+</section>
+
+<section class="never">
+<div><h2>It never cleans up on its own</h2>
+<p>A scan only looks. When you want something gone, Leftovers shows the exact command, tells you what cannot be undone, and waits for your click. Right before it runs, it checks again that nothing has changed.</p></div>
+<ul>
+<li><b>No timers.</b> Nothing is stopped or deleted while you are away.</li>
+<li><b>No forced removal.</b> If git or Docker refuses to remove something, it stays.</li>
+<li><b>No telemetry and no accounts.</b> What it finds stays on your machine.</li>
+<li><b>One network call, off by default.</b> It asks GitHub about merged pull requests through your own <code>gh</code>.</li>
+</ul>
+</section>
+
+<section class="get" id="get">
+<h2>Get Leftovers</h2>
+<p>There are no installers to download yet, so you build it from source. You need git and the current stable <a href="https://rustup.rs">Rust</a>.</p>
+<div class="two">
+<div><h3>The app</h3><p>It lives in your tray and opens one window.</p>
+<pre tabindex="0" aria-label="Commands to build the app"><code>git clone https://github.com/m-jovanovic/leftovers
+cd leftovers
+cargo run --release -p leftovers-app</code></pre>
+<p>Linux needs a few system packages, macOS needs the Xcode command line tools, and Windows needs the C++ build tools. The <a href="https://github.com/m-jovanovic/leftovers#build-and-run">build guide</a> lists them.</p></div>
+<div><h3>The command line</h3><p>It prints the same report and never changes anything.</p>
+<pre tabindex="0" aria-label="Commands to use the command line tool"><code>cargo install --path crates/scanner
+leftovers --root ~/code
+leftovers --root ~/code --json</code></pre>
+<p>Agents can read the JSON. <a href="/llms.txt">llms.txt</a> tells them when to use it and when to ask you first.</p></div>
+</div>
+</section>
+
+<section class="faq">
+<h2>Good to know</h2>
+<div>
+<details open><summary>How finished is it?</summary><p>It is an early version. Its Docker and GitHub parts have automated tests, but have not been tried against real Docker or real GitHub data yet. Look before you remove anything.</p></details>
+<details><summary>Does it see worktrees inside WSL?</summary><p>No. On Windows, worktrees and processes inside WSL are not scanned.</p></details>
+<details><summary>Why is my squash-merged branch unknown?</summary><p>Its own commits are on no remote branch, so they look unpushed. Switch on the GitHub check, and a merged pull request settles it.</p></details>
+<details><summary>Which folders does it search?</summary><p>The folders you choose, the folders where Codex and Cursor keep their worktrees, and the repositories around running processes and containers.</p></details>
+</div>
+</section>
+</main>
+<footer class="foot"><p>Free and open source under the MIT licence.</p><nav aria-label="Footer"><a href="/about">About</a><a href="/privacy">Privacy</a><a href="/contact">Contact</a><a href="/llms.txt">llms.txt</a><a href="https://github.com/m-jovanovic/leftovers">GitHub</a></nav></footer>
+</body>
+</html>
