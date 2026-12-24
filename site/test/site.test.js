@@ -111,3 +111,11 @@ test("stars show from the first one, and only when they are known", async () => 
     assert.equal(await (await get("/", {}, answer)).text(), read("index.html"));
   }
 });
+
+test("the install addresses lead to the scripts on main", async () => {
+  for (const name of ["install.sh", "install.ps1"]) {
+    const answer = await get(`/${name}`, { Accept: "*/*" });
+    assert.equal(answer.status, 302);
+    assert.equal(answer.headers.get("Location"), `https://raw.githubusercontent.com/m-jovanovic/leftovers/main/${name}`);
+  }
+});

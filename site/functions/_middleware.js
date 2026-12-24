@@ -7,6 +7,10 @@ const TWINS = {
   "/contact": "/contact.md",
 };
 
+// The scripts as they are on main, so that a fix needs no deploy of the site.
+const RAW = "https://raw.githubusercontent.com/m-jovanovic/leftovers/main";
+const SCRIPTS = { "/install.sh": `${RAW}/install.sh`, "/install.ps1": `${RAW}/install.ps1` };
+
 // Pages does not promise to apply _headers to what a Function returns, so these
 // repeat public/_headers. Change both together.
 const SECURITY_HEADERS = {
@@ -32,6 +36,10 @@ export async function onRequest({ request, env, next }) {
   }
 
   const url = new URL(request.url);
+  if (Object.hasOwn(SCRIPTS, url.pathname)) {
+    return finish(new Response(null, { status: 302, headers: { Location: SCRIPTS[url.pathname] } }));
+  }
+
   const markdown = prefersMarkdown(request.headers.get("Accept"));
   const twin = Object.hasOwn(TWINS, url.pathname) ? TWINS[url.pathname] : null;
 
