@@ -20,6 +20,13 @@ const SECURITY_HEADERS = {
 };
 
 export async function onRequest({ request, env, next }) {
+  // Previews keep their own address, below this one.
+  const moved = new URL(request.url);
+  if (moved.hostname === "leftovers-app.pages.dev") {
+    moved.hostname = "getleftovers.dev";
+    return finish(new Response(null, { status: 301, headers: { Location: moved.href } }));
+  }
+
   if (request.method !== "GET" && request.method !== "HEAD") {
     return finish(await next());
   }

@@ -21,4 +21,4 @@ Cloudflare hosts the site. To deliver a page it processes the request your brows
 
 ## Questions and changes
 
-The history of this page is in the [repository](https://github.com/m-jovanovic/leftovers), so you can see every change. If something here is unclear or wrong, see [how to get in touch](https://leftovers-app.pages.dev/contact).
+The history of this page is in the [repository](https://github.com/m-jovanovic/leftovers), so you can see every change. If something here is unclear or wrong, see [how to get in touch](https://getleftovers.dev/contact).

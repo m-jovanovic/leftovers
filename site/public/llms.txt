@@ -33,12 +33,12 @@ The report contains folder paths and the command lines of processes, which can h
 
 ## Docs
 
-- [Complete description](https://leftovers-app.pages.dev/index.md): what it finds, the status rules, cleanup, building, the command line and known limits
+- [Complete description](https://getleftovers.dev/index.md): what it finds, the status rules, cleanup, building, the command line and known limits
 - [Source code and README](https://github.com/m-jovanovic/leftovers): the repository, under the MIT licence
 - [JSON report types](https://github.com/m-jovanovic/leftovers/blob/main/crates/scanner/src/model.rs): every field that `--json` prints
 
 ## Optional
 
-- [About](https://leftovers-app.pages.dev/about.md): why it exists, who makes it and what state it is in
-- [Privacy](https://leftovers-app.pages.dev/privacy.md): what the app reads, what it sends and what this website does
-- [Contact](https://leftovers-app.pages.dev/contact.md): how to report a bug or a security problem
+- [About](https://getleftovers.dev/about.md): why it exists, who makes it and what state it is in
+- [Privacy](https://getleftovers.dev/privacy.md): what the app reads, what it sends and what this website does
+- [Contact](https://getleftovers.dev/contact.md): how to report a bug or a security problem

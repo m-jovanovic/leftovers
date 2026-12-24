@@ -118,7 +118,7 @@ Every worktree, process, container and volume has a `status`, which is `in_use`,
 
 ## More
 
-- [About](https://leftovers-app.pages.dev/about)
-- [Privacy](https://leftovers-app.pages.dev/privacy)
-- [Contact](https://leftovers-app.pages.dev/contact)
+- [About](https://getleftovers.dev/about)
+- [Privacy](https://getleftovers.dev/privacy)
+- [Contact](https://getleftovers.dev/contact)
 - [Source code](https://github.com/m-jovanovic/leftovers), under the MIT licence

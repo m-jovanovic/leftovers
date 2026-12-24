@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://leftovers-app.pages.dev/sitemap.xml
+Sitemap: https://getleftovers.dev/sitemap.xml
