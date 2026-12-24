@@ -21,7 +21,7 @@ Leftovers finds the ones that are still there, and tells you which are probably 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.gif">
-  <img src="docs/demo-light.gif" width="880" alt="A recording of Leftovers. Four rows marked probably done are ticked, the Hand off menu opens with Claude Desktop, Claude CLI and Codex, then the cleanup panel shows the exact commands, runs them after a click and lists what was freed.">
+  <img src="docs/demo-light.gif" width="880" alt="A recording of Leftovers. A project folds into one line and opens again. Four rows marked probably done are ticked, the Hand off menu opens with Claude Desktop, Claude CLI and Codex, then the cleanup panel shows the exact commands, runs them after a click and lists what was freed.">
 </picture>
 
 <sub>The real app, cleaning up made-up data.</sub>
@@ -44,7 +44,7 @@ Everything is grouped by project and marked **in use**, **probably done** or **u
   <img src="docs/window-light.png" width="880" alt="The Leftovers window. The heading says 11 leftovers are probably done. Below it, worktrees, dev servers and containers are grouped by project, each marked probably done, unknown or in use, with the reason next to it.">
 </picture>
 
-The banner adds up the disk space, ports and memory you would get back. Disk space is measured in the background, after the scan. Search the list, or filter it by status, type, agent and project.
+The banner adds up the disk space, ports and memory you would get back. Disk space is measured in the background, after the scan. Search the list, or filter it by status, type, agent and project. A click on a project's name folds it into one line, and one button folds or opens them all.
 
 It lives in the tray. It searches the folders you choose, the folders where Codex and Cursor keep their worktrees, and the repositories around running processes and containers.
 
