@@ -415,7 +415,8 @@ fn look_at(
     }
     facts.merged = merged(&git);
     if facts.unpushed == Some(0) || facts.merged.is_some() {
-        facts.left = facts.note("which commits it had before", git.left_commits());
+        facts.left =
+            facts.note("which commits it had before", git.left_commits(entry.branch.is_none()));
     }
 
     let changes = facts.note("its changes", git.changes());
@@ -449,7 +450,8 @@ fn look_at_record(facts: &mut Facts, entry: &Entry, common_dir: &Path) {
     facts.unfinished = unfinished(&git_dir);
     let id = git_dir.file_name().unwrap_or_default().to_string_lossy();
     if let Some(head) = &entry.head {
-        let left = Git::open(common_dir).and_then(|git| git.stranded_commits(&id, head));
+        let left = Git::open(common_dir)
+            .and_then(|git| git.stranded_commits(&id, entry.branch.is_none(), head));
         facts.left = facts.note("which commits it had", left);
     }
 }

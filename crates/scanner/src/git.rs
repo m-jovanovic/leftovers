@@ -207,25 +207,32 @@ impl Git {
 
     /// Commits that were checked out here without a branch before moving on to
     /// something else, and that neither HEAD nor any branch or tag has. Only
-    /// the history of this worktree still leads to them.
-    pub fn left_commits(&self) -> Result<u32, String> {
-        self.commits_only_in("HEAD", &[])
+    /// the history of this worktree still leads to them. While `detached`, so
+    /// do commits that were reset away: no branch has a history of its own.
+    pub fn left_commits(&self, detached: bool) -> Result<u32, String> {
+        self.commits_only_in("HEAD", detached, &[])
     }
 
     /// The same for a worktree whose folder is gone, asked from the repository.
     /// `id` is the name of its folder in there, `head` the commit it was at.
-    pub fn stranded_commits(&self, id: &str, head: &str) -> Result<u32, String> {
-        self.commits_only_in(&format!("worktrees/{id}/HEAD"), &[head])
+    pub fn stranded_commits(&self, id: &str, detached: bool, head: &str) -> Result<u32, String> {
+        self.commits_only_in(&format!("worktrees/{id}/HEAD"), detached, &[head])
     }
 
-    fn commits_only_in(&self, history: &str, more: &[&str]) -> Result<u32, String> {
+    fn commits_only_in(&self, history: &str, detached: bool, more: &[&str]) -> Result<u32, String> {
         // Checking signatures would run a program that the repository can name.
-        let show = ["log", "--walk-reflogs", "--no-show-signature", "--format=%gs", history, "--"];
+        let show =
+            ["log", "--walk-reflogs", "--no-show-signature", "--format=%H %gs", history, "--"];
         let history = self.run(&show)?.stdout;
         let history = String::from_utf8_lossy(&history);
-        let left: BTreeSet<&str> = history
-            .lines()
-            .filter_map(|line| line.strip_prefix("checkout: moving from ")?.split(' ').next())
+        let moves: Vec<(&str, &str)> =
+            history.lines().filter_map(|line| line.split_once(' ')).collect();
+        // Newest first, so what was reset away comes after the reset.
+        let resets = moves.windows(2).filter(|pair| detached && pair[0].1.starts_with("reset: "));
+        let left: BTreeSet<&str> = moves
+            .iter()
+            .filter_map(|(_, what)| what.strip_prefix("checkout: moving from ")?.split(' ').next())
+            .chain(resets.map(|pair| pair[1].0))
             .filter(|from| is_commit_id(from))
             .chain(more.iter().copied())
             .collect();

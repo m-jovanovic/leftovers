@@ -535,6 +535,21 @@ fn commits_left_behind_without_a_branch_are_unknown() {
 }
 
 #[test]
+fn commits_that_were_reset_away_without_a_branch_are_unknown() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("reset");
+    commit(&path, "x\n");
+    git(&path, &["reset", "-q", "--hard", "HEAD^"]);
+    age(&path, 9);
+    assert_is(&sandbox.only(), Status::Unknown, "1 commit left on no branch, idle 9 days");
+    // The history of a branch stays when the worktree goes.
+    git(&path, &["checkout", "-q", "-b", "fix", "ORIG_HEAD"]);
+    git(&path, &["reset", "-q", "--hard", "HEAD^"]);
+    age(&path, 9);
+    assert_is(&sandbox.only(), Status::ProbablyDone, "Clean and pushed, idle 9 days");
+}
+
+#[test]
 fn a_grafted_history_does_not_count_as_pushed() {
     let sandbox = Sandbox::new();
     let path = sandbox.worktree("grafted");
