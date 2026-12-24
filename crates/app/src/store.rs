@@ -22,6 +22,7 @@ use leftovers::{
 };
 
 use crate::{
+    handoff::Assistant,
     items::{
         Choices, Counts, Filter, Group, Item, Kind, Narrow, choices, count_by_status,
         filter_by_status, group_report, keep_places, narrow_down, search,
@@ -72,6 +73,10 @@ pub trait Machine: Send + Sync + 'static {
     /// Ends the app if it works, so this only ever comes back with a reason.
     fn update(&self, _command: &str) -> String {
         String::new()
+    }
+    /// The agents on this computer that a list can be handed to. Blocks.
+    fn assistants(&self) -> Vec<Assistant> {
+        Assistant::ALL.to_vec()
     }
     fn load_settings(&self) -> Result<Settings, String>;
     fn save_settings(&self, settings: Settings) -> Result<Settings, String>;
@@ -125,6 +130,10 @@ impl Machine for ThisMachine {
 
     fn update(&self, command: &str) -> String {
         update::install(command)
+    }
+
+    fn assistants(&self) -> Vec<Assistant> {
+        Assistant::installed()
     }
 
     fn load_settings(&self) -> Result<Settings, String> {
@@ -327,6 +336,8 @@ pub struct Store {
     pub open: HashSet<String>,
     /// Set while the commands are on screen.
     pub cleanup: Option<Cleanup>,
+    /// What a list can be handed to.
+    pub assistants: Vec<Assistant>,
     /// Set when there is a newer version of the app.
     pub update: Option<Update>,
     /// How much room things take, as far as it was measured.
@@ -346,6 +357,8 @@ pub struct Store {
     /// The list is from the last time the app ran. Good to look at, but
     /// nothing is cleaned up because of it.
     stale: bool,
+    /// Set while results are being kept. `true` in it is for newer ones after that.
+    keeping: Option<bool>,
     /// When to ask for a new version again. `None` for as soon as possible.
     next_look: Option<Instant>,
     /// The version that the person does not want to hear about now.
@@ -378,6 +391,7 @@ impl Store {
         store.show_last_results();
         store.scan(if store.stale { Order::Keep } else { Order::Sort }, cx);
         store.look_for_update(cx);
+        store.look_for_assistants(cx);
         cx.spawn(async move |store, cx| {
             loop {
                 cx.background_executor().timer(TICK).await;
@@ -412,11 +426,26 @@ impl Store {
         self.wanted.is_some()
     }
 
-    /// Keeps the results for the next start.
-    fn keep(&self, cx: &mut Context<Self>) {
+    /// Keeps the results for the next start. One after the other, so that the
+    /// newest ones stay.
+    fn keep(&mut self, cx: &mut Context<Self>) {
+        if let Some(again) = &mut self.keeping {
+            *again = true;
+            return;
+        }
         let (Some(machine), Some(report)) = (self.machine.clone(), &self.report) else { return };
         let packed = saved::pack(report, &self.sizes, &self.done);
-        cx.background_executor().spawn(async move { machine.keep_results(&packed) }).detach();
+        self.keeping = Some(false);
+        let keep = cx.background_executor().spawn(async move { machine.keep_results(&packed) });
+        cx.spawn(async move |store, cx| {
+            keep.await;
+            let _ = store.update(cx, |store, cx| {
+                if store.keeping.take() == Some(true) {
+                    store.keep(cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// A store that already has results. It does nothing by itself.
@@ -425,6 +454,7 @@ impl Store {
         if let Some(report) = report {
             store.take(Scanned::new(report, &*machine), Order::Sort);
         }
+        store.assistants = machine.assistants();
         store.machine = Some(machine);
         store.load_settings();
         store
@@ -466,6 +496,20 @@ impl Store {
                 Err(_) => {
                     store.next_look = Some(cx.background_executor().now() + LOOK_AGAIN);
                 }
+            });
+        })
+        .detach();
+    }
+
+    /// Again with every scan, for one that was installed in the meantime.
+    fn look_for_assistants(&mut self, cx: &mut Context<Self>) {
+        let Some(machine) = self.machine.clone() else { return };
+        let look = cx.background_executor().spawn(async move { machine.assistants() });
+        cx.spawn(async move |store, cx| {
+            let found = look.await;
+            let _ = store.update(cx, |store, cx| {
+                store.assistants = found;
+                cx.notify();
             });
         })
         .detach();
@@ -670,6 +714,7 @@ impl Store {
                 self.wanted = None;
             }
         }
+        self.look_for_assistants(cx);
         if !self.stale {
             self.measure(cx);
         }

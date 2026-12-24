@@ -295,7 +295,7 @@ impl MainView {
                 });
                 std::iter::once(every).chain(each).collect()
             }
-            Which::HandOff => self.hand_off_choices(),
+            Which::HandOff => self.hand_off_choices(cx),
         }
     }
 

@@ -12,28 +12,46 @@ use leftovers::model::Agent;
 use crate::{
     format::{capital, full_date},
     items::{Group, Item, Kind, agent_label, status_label},
+    links,
     ui::visible,
 };
 
 /// The agents that a link can open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Assistant {
-    /// Needs to have been used once in a terminal, which sets up its links.
-    ClaudeCode,
+    /// The Code tab of the desktop app. It asks to confirm the folder.
+    ClaudeDesktop,
+    /// In a terminal. Needs to have been used there once, which sets up its
+    /// links.
+    ClaudeCli,
     /// The desktop app.
     Codex,
-    Cursor,
 }
 
 impl Assistant {
-    pub const ALL: [Self; 3] = [Self::ClaudeCode, Self::Codex, Self::Cursor];
+    pub const ALL: [Self; 3] = [Self::ClaudeDesktop, Self::ClaudeCli, Self::Codex];
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::ClaudeCode => "Claude Code",
+            Self::ClaudeDesktop => "Claude Desktop",
+            Self::ClaudeCli => "Claude CLI",
             Self::Codex => "Codex",
-            Self::Cursor => "Cursor",
         }
+    }
+
+    fn scheme(self) -> &'static str {
+        match self {
+            Self::ClaudeDesktop => "claude",
+            Self::ClaudeCli => "claude-cli",
+            Self::Codex => "codex",
+        }
+    }
+
+    /// Those whose links open something on this computer. If the system does
+    /// not say, they are listed too. Blocks for a moment.
+    pub fn installed() -> Vec<Self> {
+        let opens = |one: &Self| links::has_app_for(one.scheme()) != Some(false);
+        Self::ALL.into_iter().filter(opens).collect()
     }
 }
 
@@ -52,24 +70,22 @@ pub struct Link {
 }
 
 /// Opens `assistant` in `folder` with the prompt filled in. Its documentation:
-/// <https://code.claude.com/docs/en/deep-links>,
-/// <https://learn.chatgpt.com/docs/reference/commands> and
-/// <https://cursor.com/docs/reference/deeplinks>.
+/// <https://support.claude.com/en/articles/14729294-open-claude-desktop-with-a-link>,
+/// <https://code.claude.com/docs/en/deep-links> and
+/// <https://learn.chatgpt.com/docs/reference/commands>.
 pub fn link(assistant: Assistant, prompt: &str, folder: Option<&Path>) -> Link {
     let folder = folder.and_then(Path::to_str).filter(|path| {
-        // Claude Code turns these down.
+        // The Claude CLI turns these down.
         !path.starts_with(r"\\") && visible(path) == *path
     });
     let build = |prompt: &str| {
         let prompt = encode(prompt);
-        let (mut url, name) = match assistant {
-            Assistant::ClaudeCode => (format!("claude-cli://open?q={prompt}"), "cwd"),
-            Assistant::Codex => (format!("codex://new?prompt={prompt}"), "path"),
-            // It has no way to name a folder.
-            Assistant::Cursor => {
-                return format!("cursor://anysphere.cursor-deeplink/prompt?text={prompt}");
-            }
+        let (action, name) = match assistant {
+            Assistant::ClaudeDesktop => ("code/new?q", "folder"),
+            Assistant::ClaudeCli => ("open?q", "cwd"),
+            Assistant::Codex => ("new?prompt", "path"),
         };
+        let mut url = format!("{}://{action}={prompt}", assistant.scheme());
         if let Some(folder) = folder {
             let _ = write!(url, "&{name}={}", encode(folder));
         }
@@ -78,9 +94,10 @@ pub fn link(assistant: Assistant, prompt: &str, folder: Option<&Path>) -> Link {
     let url = build(prompt);
     let fits = url.len() <= LONGEST_LINK
         && match assistant {
-            Assistant::ClaudeCode => prompt.encode_utf16().count() <= 5_000,
+            // It cuts off what is longer than about 14,000.
+            Assistant::ClaudeDesktop => prompt.encode_utf16().count() <= 13_000,
+            Assistant::ClaudeCli => prompt.encode_utf16().count() <= 5_000,
             Assistant::Codex => true,
-            Assistant::Cursor => url.len() <= 8_000,
         };
     if fits { Link { url, paste: false } } else { Link { url: build(PASTE), paste: true } }
 }
@@ -241,19 +258,19 @@ mod tests {
         let folder = Some(Path::new("/code/my app"));
         let url = |assistant| link(assistant, "Hi & bye\n100%", folder).url;
         assert_eq!(
-            url(Assistant::ClaudeCode),
+            url(Assistant::ClaudeDesktop),
+            "claude://code/new?q=Hi%20%26%20bye%0A100%25&folder=%2Fcode%2Fmy%20app"
+        );
+        assert_eq!(
+            url(Assistant::ClaudeCli),
             "claude-cli://open?q=Hi%20%26%20bye%0A100%25&cwd=%2Fcode%2Fmy%20app"
         );
         assert_eq!(
             url(Assistant::Codex),
             "codex://new?prompt=Hi%20%26%20bye%0A100%25&path=%2Fcode%2Fmy%20app"
         );
-        assert_eq!(
-            url(Assistant::Cursor),
-            "cursor://anysphere.cursor-deeplink/prompt?text=Hi%20%26%20bye%0A100%25"
-        );
-        // Claude Code turns down folders on the network.
-        let far = link(Assistant::ClaudeCode, "Hi", Some(Path::new(r"\\server\code")));
+        // The Claude CLI turns down folders on the network.
+        let far = link(Assistant::ClaudeCli, "Hi", Some(Path::new(r"\\server\code")));
         assert_eq!(far.url, "claude-cli://open?q=Hi");
     }
 

@@ -412,7 +412,7 @@ fn ticked_rows_are_reviewed_and_handed_off(cx: &mut TestAppContext) {
     cx.run_until_parked();
     click("choice-0", 1, cx);
     cx.run_until_parked();
-    assert!(cx.opened_url().is_some_and(|url| url.starts_with("claude-cli://open?q=")));
+    assert!(cx.opened_url().is_some_and(|url| url.starts_with("claude://code/new?q=")));
     let copied = cx.read_from_clipboard().and_then(|item| item.text()).unwrap();
     assert!(copied.contains("\n3. ") && !copied.contains("\n4. "));
     assert!(untouched(&store, cx));

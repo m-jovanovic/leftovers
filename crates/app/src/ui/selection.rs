@@ -64,9 +64,10 @@ impl MainView {
         });
     }
 
-    pub(super) fn hand_off_choices(&self) -> Vec<Choice> {
+    /// The agents on this computer, and the clipboard for any other.
+    pub(super) fn hand_off_choices(&self, cx: &App) -> Vec<Choice> {
         let copy = Choice {
-            label: "Copy as a prompt".into(),
+            label: "Copy prompt".into(),
             note: Some("Any agent".into()),
             chosen: None,
             act: Rc::new(|this, _, cx| {
@@ -75,7 +76,8 @@ impl MainView {
                 this.say("Copied. Paste it into any agent.", cx);
             }),
         };
-        Assistant::ALL
+        let assistants = self.store.read(cx).assistants.clone();
+        assistants
             .into_iter()
             .map(|assistant| Choice {
                 label: assistant.name().into(),

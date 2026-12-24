@@ -6,6 +6,7 @@ mod fixtures;
 mod format;
 mod handoff;
 mod items;
+mod links;
 mod merged;
 mod quit;
 mod sample;
