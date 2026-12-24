@@ -390,3 +390,95 @@ fn escape_lets_go_of_a_control(cx: &mut TestAppContext) {
     press("escape", cx);
     assert!(cx.update(|window, cx| view.read(cx).focus.is_focused(window)));
 }
+
+fn chosen(view: &Entity<MainView>, cx: &mut VisualTestContext) -> String {
+    let name = cx.update(|_, cx| view.read(cx).chosen.clone()).expect("something is chosen");
+    assert!(focused(&name, view, cx), "{name} does not have the focus");
+    name
+}
+
+#[gpui::test]
+fn a_project_folds_with_a_click(cx: &mut TestAppContext) {
+    let (view, store, cx) = open("default", cx);
+    let all = rows(&view, cx);
+    let first = read(&store, cx, |store| store.visible()[0].clone());
+    let ids: Vec<_> = first.items.iter().map(|item| item.id.clone()).collect();
+    click_on("select-all-0", cx);
+    click_on("fold-0", cx);
+    assert_eq!(rows(&view, cx), all[ids.len()..], "only its rows are hidden");
+    assert!(!is_shown("select-all-0", cx), "nobody ticks what they cannot see");
+    assert_eq!(read(&store, cx, Store::selected_out_of_sight), ids.len());
+
+    // Neither with a key.
+    press("x", cx);
+    assert_eq!(read(&store, cx, |store| store.selected.len()), ids.len());
+    cx.dispatch_action(SelectShown);
+    assert_eq!(read(&store, cx, |store| store.selected.len()), all.len());
+    cx.dispatch_action(SelectShown);
+    assert_eq!(read(&store, cx, |store| store.selected.len()), ids.len(), "those stay ticked");
+
+    click_on("fold-0", cx);
+    assert_eq!(rows(&view, cx), all);
+    assert_eq!(chosen(&view, cx), ids[0]);
+}
+
+#[gpui::test]
+fn arrows_fold_and_walk_over_folded_projects(cx: &mut TestAppContext) {
+    let (view, store, cx) = open("default", cx);
+    let groups = read(&store, cx, Store::visible);
+    let (one, two) = (groups[0].key(), groups[1].key());
+    press("down", cx);
+    press("down", cx);
+    press("left", cx);
+    assert_eq!(chosen(&view, cx), one);
+    press("down", cx);
+    assert_eq!(chosen(&view, cx), groups[1].items[0].id);
+    press("left", cx);
+    assert_eq!(chosen(&view, cx), two);
+    press("up", cx);
+    assert_eq!(chosen(&view, cx), one);
+    press("end", cx);
+    press("home", cx);
+    assert_eq!(chosen(&view, cx), one);
+    press("right", cx);
+    assert_eq!(chosen(&view, cx), groups[0].items[0].id);
+    press("left", cx);
+    press("enter", cx);
+    assert_eq!(chosen(&view, cx), groups[0].items[0].id, "Enter unfolds as well");
+}
+
+#[gpui::test]
+fn folds_every_project_and_unfolds_them(cx: &mut TestAppContext) {
+    let (view, store, cx) = open("huge", cx);
+    let all = rows(&view, cx);
+    press("down", cx);
+    press("end", cx);
+    let top = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| view.read(cx).list.state.logical_scroll_top().item_ix)
+    };
+    assert!(top(cx) > 0);
+    click_on("fold-all", cx);
+    assert!(rows(&view, cx).is_empty());
+    press("down", cx);
+    press("home", cx);
+    assert_eq!(chosen(&view, cx), read(&store, cx, |store| store.visible()[0].key()));
+
+    // What was searched for is shown, and then there is nothing to fold.
+    change(&store, cx, |store, cx| store.set_query("claude".into(), cx));
+    assert!(!rows(&view, cx).is_empty());
+    assert!(!is_shown("fold-all", cx) && !is_shown("fold-0", cx));
+    change(&store, cx, Store::show_everything);
+
+    click_on("fold-all", cx);
+    assert_eq!(rows(&view, cx), all);
+
+    // Not behind the commands.
+    review_all(&store, cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.fold(0, true, window, cx);
+            view.fold_all(true, window, cx);
+        });
+    });
+    assert_eq!(rows(&view, cx), all);
+}

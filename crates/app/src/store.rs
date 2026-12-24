@@ -3,7 +3,7 @@
 
 use std::{
     any::Any,
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
     sync::{
@@ -924,10 +924,55 @@ impl Store {
             .collect()
     }
 
-    /// How many ticked rows a filter or the search hides.
+    /// How many ticked rows a filter, the search or a folded project hides.
     pub fn selected_out_of_sight(&self) -> usize {
-        let seen = items(&self.visible).filter(|item| self.selected.contains(&item.id)).count();
+        let shown = self.visible.iter().filter(|group| !self.is_folded(group));
+        let seen = shown
+            .flat_map(|group| &group.items)
+            .filter(|item| self.selected.contains(&item.id))
+            .count();
         self.selected.len() - seen
+    }
+
+    /// Whether projects can be folded. What was searched for is always shown.
+    pub fn folds(&self) -> bool {
+        self.query.is_empty() && self.narrow.project.is_none()
+    }
+
+    pub fn is_folded(&self, group: &Group) -> bool {
+        self.folds()
+            && self.settings.as_ref().is_some_and(|settings| settings.folded.contains(&group.key()))
+    }
+
+    /// Folds one project or unfolds it, and remembers that.
+    pub fn fold(&mut self, key: String, fold: bool, cx: &mut Context<Self>) {
+        self.change_folded(cx, |folded| {
+            if fold {
+                folded.insert(key);
+            } else {
+                folded.remove(&key);
+            }
+        });
+    }
+
+    /// Also the projects that a filter hides.
+    pub fn fold_all(&mut self, fold: bool, cx: &mut Context<Self>) {
+        let all = self.groups.iter().flatten().filter(|_| fold).map(Group::key).collect();
+        self.change_folded(cx, |folded| *folded = all);
+    }
+
+    fn change_folded(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut BTreeSet<String>),
+    ) {
+        let (Some(settings), Some(machine)) = (&mut self.settings, &self.machine) else { return };
+        change(&mut settings.folded);
+        // The window still does it if the disk is full.
+        if let Err(error) = machine.save_settings(settings.clone()) {
+            self.settings_error = Some(error);
+        }
+        cx.notify();
     }
 
     /// Clears the search and every filter.
@@ -1562,6 +1607,40 @@ mod tests {
             };
             assert_eq!(freed, expected, "each thing once");
         });
+    }
+
+    #[gpui::test]
+    fn remembers_what_is_folded_and_scans_nothing(cx: &mut TestAppContext) {
+        for disk_full in [false, true] {
+            let mut script = Script::new([one(vec![worktree("old", Unknown)], vec![])]);
+            script.disk_full = disk_full;
+            let (script, store) = open(script, cx);
+            cx.run_until_parked();
+            store.update(cx, |store, cx| {
+                let group = store.visible()[0].clone();
+                store.select([group.items[0].id.as_str()], true, cx);
+                store.fold(group.key(), true, cx);
+                assert!(store.is_folded(&group));
+                assert_eq!(store.selected_out_of_sight(), 1);
+                assert_eq!(store.selection().len(), 1, "it stays ticked");
+                assert_eq!(store.settings_error.is_some(), disk_full);
+
+                store.set_query("old".into(), cx);
+                assert!(!store.is_folded(&group), "what was searched for is shown");
+                assert_eq!(store.selected_out_of_sight(), 0);
+                store.show_everything(cx);
+                assert!(store.is_folded(&group));
+
+                store.fold(group.key(), false, cx);
+                assert!(!store.is_folded(&group));
+                store.fold_all(true, cx);
+                assert!(store.is_folded(&group));
+                store.fold_all(false, cx);
+                assert!(store.settings.as_ref().unwrap().folded.is_empty());
+            });
+            cx.run_until_parked();
+            assert_eq!(script.scan_count(), 1);
+        }
     }
 
     #[gpui::test]

@@ -85,7 +85,7 @@ pub struct MainView {
     top_line: usize,
     list: LongList,
     shown_for: (Filter, Narrow, String),
-    /// The one row that Tab reaches; arrow keys move it.
+    /// The one row or folded project that Tab reaches; arrow keys move it.
     chosen: Option<String>,
 
     /// Focus of things that come and go, by a name of their own.
@@ -117,6 +117,8 @@ pub struct MainView {
     arrived: Option<Instant>,
     /// The details that were opened or closed last.
     unfolding: Option<(String, Instant)>,
+    /// The project that was folded or unfolded last.
+    turning: Option<(String, Instant)>,
     /// The bar at the bottom.
     bar_since: Option<Instant>,
     leaving: Option<Leaving>,
@@ -184,6 +186,7 @@ impl MainView {
             over_banner: false,
             arrived: None,
             unfolding: None,
+            turning: None,
             bar_since: None,
             leaving: None,
             store: store.clone(),

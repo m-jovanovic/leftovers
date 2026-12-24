@@ -20,6 +20,13 @@ pub struct Group {
     pub items: Vec<Item>,
 }
 
+impl Group {
+    /// What it is remembered by.
+    pub fn key(&self) -> String {
+        self.path.as_ref().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Item {
     /// Stable between scans, so a row keeps its place and stays open.

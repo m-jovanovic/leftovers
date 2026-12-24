@@ -3,25 +3,31 @@
 
 use std::{
     collections::HashSet,
+    f32::consts::FRAC_PI_2,
     time::{Duration, Instant},
 };
 
 use gpui::{
-    AnyElement, Context, FontWeight, Hsla, ListOffset, Pixels, Role, Window, div,
-    linear_color_stop, linear_gradient, list, prelude::*, px,
+    AnyElement, Context, FontWeight, Hsla, ListOffset, Pixels, Role, SharedString, Transformation,
+    Window, div, linear_color_stop, linear_gradient, list, prelude::*, px, radians,
 };
+
+use leftovers::model::Status;
 
 use super::{
     MainView,
-    controls::{Scroll, link, quiet, scrollbar},
+    assets::Icon,
+    controls::{Scroll, icon, link, quiet, ring, scrollbar},
+    keys::{Down, First, Last, Right, Up},
     motion::{ease_out, progress},
     row::{self, Joined},
     text::visible,
     theme::{RADIUS_CARD, SIZE_BODY, SIZE_PROJECT, SIZE_SMALL, Theme},
 };
 use crate::{
-    format::{plural, short_path},
+    format::{amount, plural, short_path},
     items::{Filter, Group, Item, Kind},
+    store::{Room, Sizes},
 };
 
 /// One line of the list; projects and items by their place in `MainView::groups`.
@@ -32,6 +38,8 @@ pub enum Line {
     Heading {
         group: usize,
         key: String,
+        /// Its rows are not in the list.
+        folded: bool,
     },
     Row {
         group: usize,
@@ -80,6 +88,14 @@ impl Line {
         if let Self::Row { id, .. } = self { Some(id) } else { None }
     }
 
+    /// What the arrow keys stop at: rows, and projects that hide theirs.
+    fn stop(&self) -> Option<&String> {
+        match self {
+            Self::Heading { key, folded: true, .. } => Some(key),
+            _ => self.id(),
+        }
+    }
+
     fn in_card(&self) -> bool {
         matches!(self, Self::Row { .. } | Self::Gone(Gone::Row(_)))
     }
@@ -93,6 +109,9 @@ const UNDER_CARD: Pixels = px(8.);
 
 /// The list closes over what was cleaned up.
 const CLOSE_UP: Duration = Duration::from_millis(300);
+
+/// The arrow of a project turns.
+const TURN: Duration = Duration::from_millis(160);
 
 /// Rows that are gone, while they go.
 pub struct Leaving {
@@ -125,12 +144,11 @@ impl MainView {
             lines.push(Line::Hint);
         }
         for (at, group) in self.groups.iter().enumerate() {
-            let key = group
-                .path
-                .as_ref()
-                .map(|path| path.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            lines.push(Line::Heading { group: at, key });
+            let folded = store.is_folded(group);
+            lines.push(Line::Heading { group: at, key: group.key(), folded });
+            if folded {
+                continue;
+            }
             lines.extend(group.items.iter().enumerate().map(|(item, it)| Line::Row {
                 group: at,
                 item,
@@ -186,9 +204,9 @@ impl MainView {
         }
         self.lines = lines;
 
-        let mut ids = self.lines.iter().filter_map(Line::id);
-        if self.chosen.as_ref().is_none_or(|chosen| !ids.any(|id| id == chosen)) {
-            self.chosen = self.lines.iter().filter_map(Line::id).next().cloned();
+        let mut stops = self.lines.iter().filter_map(Line::stop);
+        if self.chosen.as_ref().is_none_or(|chosen| !stops.any(|stop| stop == chosen)) {
+            self.chosen = self.lines.iter().find_map(Line::stop).cloned();
         }
     }
 
@@ -300,8 +318,11 @@ impl MainView {
         let theme = Theme::of(window);
         match self.lines.get(at).cloned() {
             Some(Line::Hint) => self.hint(&theme, cx).into_any_element(),
-            Some(Line::Heading { group, .. }) => {
-                self.heading(group, ("project", at), true, &theme, cx)
+            Some(Line::Heading { group, key, folded }) => {
+                let since = self.turning.as_ref().filter(|(it, _)| *it == key).map(|(_, at)| *at);
+                let along = ease_out(progress(since, TURN, window, cx));
+                let turned = if folded { along } else { 1. - along };
+                self.heading(group, ("project", at), Some(turned), &theme, cx)
             }
             Some(Line::Row { group, item, .. }) => {
                 let above = self.lines.iter().take(at).skip(self.top_line);
@@ -451,7 +472,7 @@ impl MainView {
                 .right_0()
                 .top(pushed)
                 .bg(theme.ground)
-                .child(self.heading(group, ("sticky", at), false, theme, cx))
+                .child(self.heading(group, ("sticky", at), None, theme, cx))
                 .child(
                     fade(theme.ground, true)
                         .absolute()
@@ -463,38 +484,55 @@ impl MainView {
         )
     }
 
-    /// `spoken` for the one in the list; its copy at the top is only seen.
+    /// `turned` says how far the arrow has gone from open to folded. The copy at
+    /// the top has none: it is always open, and only seen, not spoken.
     fn heading(
-        &self,
+        &mut self,
         at: usize,
         id: (&'static str, usize),
-        spoken: bool,
+        turned: Option<f32>,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(group) = self.groups.get(at) else { return div().into_any_element() };
+        let Some(group) = self.groups.get(at).cloned() else { return div().into_any_element() };
+        let store = self.store.read(cx);
+        let (folds, folded) = (store.folds(), store.is_folded(&group));
+        let selected = group.items.iter().filter(|item| store.selected.contains(&item.id)).count();
+        let done = done_in(&group, &store.sizes);
         let name = visible(&group.name);
-        let selected = &self.store.read(cx).selected;
-        let all = group.items.iter().all(|item| selected.contains(&item.id));
-        let words = if all { "Select none" } else { "Select all" };
-        div()
-            .id(id)
-            .when(spoken, |heading| {
-                heading
-                    .role(Role::Heading)
-                    .aria_level(2)
-                    .aria_label(format!("{name}, {}", contents(group)))
-            })
+        let mut label = format!("{name}, {}", contents(&group));
+        if folded {
+            for more in done.iter().cloned().chain((selected > 0).then(|| chosen(selected))) {
+                label.push_str(&format!(", {more}"));
+            }
+        }
+
+        let (chip, ink) = (theme.chip, theme.ink);
+        let title = div()
+            .id("title")
             .flex()
             .items_baseline()
             .gap(px(9.))
-            .w_full()
-            .h(HEADING_HEIGHT)
-            .pt(px(12.))
-            .pl(theme.size.gutter + px(6.))
-            .pr(theme.size.gutter + px(11.))
-            .whitespace_nowrap()
-            .line_height(px(24.))
+            .min_w_0()
+            .px(px(6.))
+            .rounded(px(9.))
+            .when(folds, |title| {
+                let arrow = icon(Icon::Down, theme.ink_soft).with_transformation(
+                    Transformation::rotate(radians(-FRAC_PI_2 * turned.unwrap_or_default())),
+                );
+                title
+                    .debug_selector(move || format!("fold-{at}"))
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(chip).text_color(ink))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.fold(at, !folded, window, cx);
+                    }))
+                    // On the line of the name.
+                    .child(div().flex_none().mr(px(-4.)).relative().bottom(px(4.)).child(arrow))
+            })
+            .when(folds && turned.is_some(), |title| {
+                title.role(Role::Button).aria_label(label.clone()).aria_expanded(!folded)
+            })
             .child(
                 div()
                     .min_w_0()
@@ -512,19 +550,134 @@ impl MainView {
                     .text_color(theme.ink_soft)
                     .truncate()
                     .child(visible(&short_path(path)))
-            }))
+            }));
+        let heading = div()
+            .id(id)
+            .when(turned.is_some(), |heading| {
+                heading.role(Role::Heading).aria_level(2).aria_label(label)
+            })
+            .flex()
+            .items_baseline()
+            .gap(px(9.))
+            .w_full()
+            .h(HEADING_HEIGHT)
+            .pt(px(12.))
+            .pl(theme.size.gutter)
+            .pr(theme.size.gutter + px(11.))
+            .whitespace_nowrap()
+            .line_height(px(24.));
+        if !folded {
+            let words = if selected == group.items.len() { "Select none" } else { "Select all" };
+            let select = quiet(("select-all", at), words, theme)
+                .aria_label(format!("{words} in {name}"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.sheet_open(cx) {
+                        this.tick_shown(Some(at), cx);
+                    }
+                }));
+            return heading
+                .child(title)
+                .child(div().flex_none().ml_auto().pl(px(8.)).text_size(SIZE_SMALL).child(select))
+                .into_any_element();
+        }
+
+        let key = group.key();
+        let focus = self
+            .handle(SharedString::from(key.clone()), cx)
+            .tab_stop(self.chosen.as_ref() == Some(&key));
+        let step = |step: Step| {
+            let key = key.clone();
+            move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                this.step_from(&key, step, window, cx)
+            }
+        };
+        let (up, down, first, last) =
+            (step(Step::Up), step(Step::Down), step(Step::First), step(Step::Last));
+        let pill = |[ground, ink]: [Hsla; 2], words: String| {
+            div()
+                .flex_none()
+                .px(px(9.))
+                .rounded_full()
+                .bg(ground)
+                .text_color(ink)
+                .font_weight(FontWeight::MEDIUM)
+                .child(words)
+        };
+        let inside = div()
+            .flex()
+            .flex_none()
+            .items_baseline()
+            .gap(px(8.))
+            .ml_auto()
+            .text_size(SIZE_SMALL)
+            .when(!theme.size.narrow() || (done.is_none() && selected == 0), |inside| {
+                inside.child(div().text_color(theme.ink_soft).child(contents(&group)))
+            })
+            .children(done.map(|words| pill(theme.pill_done, words)))
+            .when(selected > 0, |inside| {
+                inside.child(pill([theme.ink, theme.ground], chosen(selected)))
+            });
+        heading
+            .on_action(cx.listener(move |this, _: &Up, window, cx| up(this, window, cx)))
+            .on_action(cx.listener(move |this, _: &Down, window, cx| down(this, window, cx)))
+            .on_action(cx.listener(move |this, _: &First, window, cx| first(this, window, cx)))
+            .on_action(cx.listener(move |this, _: &Last, window, cx| last(this, window, cx)))
+            .on_action(
+                cx.listener(move |this, _: &Right, window, cx| this.fold(at, false, window, cx)),
+            )
             .child(
-                div().flex_none().ml_auto().pl(px(8.)).text_size(SIZE_SMALL).child(
-                    quiet(("select-all", at), words, theme)
-                        .aria_label(format!("{words} in {name}"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if !this.sheet_open(cx) {
-                                this.tick_shown(Some(at), cx);
-                            }
-                        })),
-                ),
+                title
+                    .track_focus(&focus)
+                    .focus_visible(ring(theme, theme.ground))
+                    .flex_1()
+                    .child(inside),
             )
             .into_any_element()
+    }
+
+    /// Folds a project or unfolds it, and takes the keyboard along.
+    pub(super) fn fold(
+        &mut self,
+        at: usize,
+        fold: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(group) = self.groups.get(at).filter(|_| !self.sheet_open(cx)).cloned() else {
+            return;
+        };
+        if !self.store.read(cx).folds() {
+            return;
+        }
+        let key = group.key();
+        self.turning = Some((key.clone(), cx.background_executor().now()));
+        self.store.update(cx, |store, cx| store.fold(key.clone(), fold, cx));
+        self.update_lines(&Theme::of(window), cx);
+        let to = if fold { Some(&key) } else { group.items.first().map(|item| &item.id) };
+        if let Some(to) = to {
+            self.focus_row(to, window, cx);
+        }
+    }
+
+    /// The project at the top of the window stays there.
+    pub(super) fn fold_all(&mut self, fold: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sheet_open(cx) {
+            return;
+        }
+        let top = self.list.state.logical_scroll_top().item_ix;
+        let project = self.lines.iter().take(top + 1).rev().find_map(|line| match line {
+            Line::Heading { key, .. } if top > 0 => Some(key.clone()),
+            _ => None,
+        });
+        self.turning = None;
+        self.store.update(cx, |store, cx| store.fold_all(fold, cx));
+        self.update_lines(&Theme::of(window), cx);
+        let line = project.and_then(|project| {
+            self.lines.iter().position(|line| line.key() == (1, project.as_str()))
+        });
+        if let Some(item_ix) = line {
+            self.list.state.scroll_to(ListOffset { item_ix, offset_in_item: px(0.) });
+        }
     }
 
     /// How much of the list the bar at the bottom covers.
@@ -532,19 +685,19 @@ impl MainView {
         if self.store.read(cx).selected.is_empty() { px(0.) } else { px(72.) }
     }
 
-    /// Which line an item is on.
+    /// Which line an item or a folded project is on.
     fn place(&self, id: &str) -> Option<usize> {
-        self.lines.iter().position(|line| line.id().is_some_and(|other| other == id))
+        self.lines.iter().position(|line| line.stop().is_some_and(|other| other == id))
     }
 
-    /// Moves the keyboard to a row and makes sure it can be seen.
+    /// Moves the keyboard to a row or a folded project and makes sure it can be seen.
     pub(super) fn focus_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(at) = self.place(id) else { return };
         self.chosen = Some(id.to_owned());
-        let handle = self.handle(gpui::SharedString::from(id.to_owned()), cx);
+        let handle = self.handle(SharedString::from(id.to_owned()), cx);
         window.focus(&handle, cx);
 
-        let first = !self.lines.iter().take(at).any(|line| line.id().is_some());
+        let first = !self.lines.iter().take(at).any(|line| line.stop().is_some());
         // Not under the heading that stays at the top.
         let over = self.floating(cx);
         self.list.show(at, if first { Pixels::MAX } else { HEADING_HEIGHT }, over);
@@ -588,10 +741,10 @@ impl MainView {
     ) {
         let Some(at) = self.place(from) else { return };
         let to = match step {
-            Step::Up => self.lines[..at].iter().rev().find_map(Line::id),
-            Step::Down => self.lines[at + 1..].iter().find_map(Line::id),
-            Step::First => self.lines.iter().find_map(Line::id),
-            Step::Last => self.lines.iter().rev().find_map(Line::id),
+            Step::Up => self.lines[..at].iter().rev().find_map(Line::stop),
+            Step::Down => self.lines[at + 1..].iter().find_map(Line::stop),
+            Step::First => self.lines.iter().find_map(Line::stop),
+            Step::Last => self.lines.iter().rev().find_map(Line::stop),
         };
         if let Some(id) = to.cloned() {
             self.focus_row(&id, window, cx);
@@ -613,7 +766,23 @@ fn fade(ground: Hsla, down: bool) -> gpui::Div {
     div().bg(linear_gradient(if down { 180. } else { 0. }, solid, none))
 }
 
-/// "2 worktrees, 1 process", for who cannot see the rows.
+fn chosen(count: usize) -> String {
+    format!("{count} selected")
+}
+
+/// "2 probably done, 1.2 GB", or nothing if there are none.
+fn done_in(group: &Group, sizes: &Sizes) -> Option<String> {
+    let mut room = Room::default();
+    let mut count = 0;
+    for item in group.items.iter().filter(|item| item.status == Status::ProbablyDone) {
+        room.add(item, sizes);
+        count += 1;
+    }
+    let room = room.parts(false).first().map(|(size, _)| format!(", {}", amount(*size)));
+    (count > 0).then(|| format!("{count} probably done{}", room.unwrap_or_default()))
+}
+
+/// "2 worktrees, 1 process", for a folded project and who cannot see the rows.
 fn contents(group: &Group) -> String {
     let count =
         |test: fn(&Kind) -> bool| group.items.iter().filter(|item| test(&item.kind)).count();

@@ -27,10 +27,11 @@ impl MainView {
     ) -> impl IntoElement + use<> {
         let size = theme.size;
         let narrow = size.narrow();
+        let stacked = self.stacked(theme);
         let listed = self.searchable(cx);
         let segments = listed.then(|| self.segments(theme, cx));
         let searching = self.searching(theme, window, cx);
-        let tight = searching && !size.stacked() && !size.roomy();
+        let tight = searching && !stacked && !size.roomy();
         let menus = if listed { self.narrowing(tight, theme, cx) } else { Vec::new() };
         let field = self.search_field(theme, window, cx).filter(|_| searching);
         // On a narrow window the open field has a line of its own.
@@ -42,12 +43,13 @@ impl MainView {
             .items_center()
             .justify_end()
             .min_w_0()
-            .when(!size.stacked(), |tools| tools.flex_1())
+            .when(!stacked, |tools| tools.flex_1())
             .gap(px(if narrow { 6. } else { 8. }))
             .children(menus)
-            .when(size.stacked(), |tools| tools.child(div().flex_1()))
+            .when(stacked, |tools| tools.child(div().flex_1()))
             .children(field.map(|field| field.flex_1().min_w(px(120.)).max_w(px(230.))))
             .children(search)
+            .children(self.fold_all_button(theme, cx))
             .child(self.scan_button(theme, cx))
             .child(
                 icon_chip("settings", "Settings", icon(Icon::Settings, theme.ink_soft), theme)
@@ -58,13 +60,18 @@ impl MainView {
         div()
             .flex()
             .flex_none()
-            .gap(px(if size.stacked() { 8. } else { 16. }))
+            .gap(px(if stacked { 8. } else { 16. }))
             .px(size.gutter)
             .pb(px(6.))
-            .when(size.stacked(), |bar| bar.flex_col())
+            .when(stacked, |bar| bar.flex_col())
             .children(segments)
             .child(tools)
             .children(below)
+    }
+
+    /// Whether the filters have a line of their own. Long counts need the room.
+    fn stacked(&self, theme: &Theme) -> bool {
+        theme.size.stacked() || (self.counts.all >= 100 && !theme.size.roomy())
     }
 
     /// All, or only one status, with how many there are.
@@ -113,6 +120,7 @@ impl MainView {
     /// hold something back.
     fn narrowing(&mut self, tight: bool, theme: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let narrow = theme.size.narrow();
+        let stacked = self.stacked(theme);
         [Which::Sort, Which::Agent, Which::Project]
             .into_iter()
             .filter(|which| !tight || self.narrowed_to(*which, cx).1)
@@ -120,7 +128,7 @@ impl MainView {
             .into_iter()
             .map(|which| {
                 let (words, on) = self.narrowed_to(which, cx);
-                let corner = if theme.size.stacked() { Anchor::TopLeft } else { Anchor::TopRight };
+                let corner = if stacked { Anchor::TopLeft } else { Anchor::TopRight };
                 let menu = self.menu(which, corner, theme, cx);
                 let open = menu.is_some();
                 let ink = if on { theme.ground } else { theme.ink_soft };
@@ -143,6 +151,27 @@ impl MainView {
                     .into_any_element()
             })
             .collect()
+    }
+
+    /// Folds every project, or unfolds them once all of them are folded.
+    fn fold_all_button(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let store = self.store.read(cx);
+        if !store.folds() || self.groups.len() < 2 {
+            return None;
+        }
+        let fold = !self.groups.iter().all(|group| store.is_folded(group));
+        let (label, shape) =
+            if fold { ("Collapse all", Icon::Fold) } else { ("Expand all", Icon::Unfold) };
+        Some(
+            icon_chip("fold-all", label, icon(shape, theme.ink_soft), theme)
+                .when(theme.size.narrow(), |button| button.size(px(32.)))
+                .when(!self.sheet_open(cx), |button| button.tooltip(tip(label)))
+                .on_click(cx.listener(move |this, _, window, cx| this.fold_all(fold, window, cx))),
+        )
     }
 
     fn scan_button(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {

@@ -13,7 +13,7 @@ use super::{
     MainView,
     assets::Icon,
     controls::{icon, inner_ring, tip},
-    keys::{Dismiss, Down, First, Last, Up},
+    keys::{Dismiss, Down, First, Last, Left, Up},
     list::{CARD_INSET, Step},
     motion::{ease_out, progress, settling},
     shapes::Unfold,
@@ -163,6 +163,9 @@ impl MainView {
             .on_action(cx.listener(move |this, _: &Down, window, cx| down(this, window, cx)))
             .on_action(cx.listener(move |this, _: &First, window, cx| first(this, window, cx)))
             .on_action(cx.listener(move |this, _: &Last, window, cx| last(this, window, cx)))
+            .on_action(
+                cx.listener(move |this, _: &Left, window, cx| this.fold(group, true, window, cx)),
+            )
             .on_action(cx.listener({
                 let id = item.id.clone();
                 move |this, _: &Dismiss, window, cx| {

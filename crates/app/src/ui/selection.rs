@@ -11,6 +11,7 @@ use super::{
     MainView,
     assets::Icon,
     controls::{CHECKING, icon, ring},
+    list::Line,
     menu::{Choice, Which},
     motion::{land, progress},
     theme::{SIZE_SMALL, Theme},
@@ -18,7 +19,6 @@ use super::{
 use crate::{
     format::plural,
     handoff::{self, Assistant},
-    items::Item,
 };
 
 /// How long the bar takes to come up.
@@ -30,7 +30,7 @@ impl MainView {
     pub(super) fn tick(&mut self, id: &str, through: bool, cx: &mut Context<Self>) {
         let on = !self.store.read(cx).selected.contains(id);
         let ids: Vec<String> = match self.last_ticked.as_deref().filter(|_| through) {
-            Some(last) => between(self.shown_items().map(|item| item.id.as_str()), last, id),
+            Some(last) => between(self.shown_ids().map(String::as_str), last, id),
             None => vec![id.to_owned()],
         };
         self.last_ticked = Some(id.to_owned());
@@ -39,20 +39,20 @@ impl MainView {
 
     /// Ticks everything that is shown, or nothing if all of it was ticked.
     pub(super) fn tick_shown(&mut self, group: Option<usize>, cx: &mut Context<Self>) {
-        let groups = match group {
-            Some(at) => self.groups.get(at..=at).unwrap_or_default(),
-            None => &self.groups,
+        let ids: Vec<String> = match group.map(|at| self.groups.get(at)) {
+            Some(group) => {
+                group.iter().flat_map(|group| &group.items).map(|item| item.id.clone()).collect()
+            }
+            None => self.shown_ids().cloned().collect(),
         };
-        let ids: Vec<String> =
-            groups.iter().flat_map(|group| &group.items).map(|item| item.id.clone()).collect();
         self.store.update(cx, |store, cx| {
             let on = !ids.iter().all(|id| store.selected.contains(id));
             store.select(ids.iter().map(String::as_str), on, cx);
         });
     }
 
-    fn shown_items(&self) -> impl Iterator<Item = &Item> {
-        self.groups.iter().flat_map(|group| &group.items)
+    fn shown_ids(&self) -> impl Iterator<Item = &String> {
+        self.lines.iter().filter_map(Line::id)
     }
 
     /// Opens the commands for what is ticked. Runs nothing.
@@ -252,7 +252,10 @@ impl MainView {
 
     /// For the keyboard: the row that has the focus.
     pub(super) fn tick_chosen(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some(id) = self.chosen.clone() else { return };
+        // Not a folded project: nobody would see what that ticks.
+        let Some(id) = self.chosen.clone().filter(|id| self.shown_ids().any(|it| it == id)) else {
+            return;
+        };
         let focused = self.handles.get(id.as_str()).is_some_and(|focus| focus.is_focused(window));
         if focused && !self.sheet_open(cx) {
             self.tick(&id, false, cx);

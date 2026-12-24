@@ -1,7 +1,7 @@
 //! The app's own settings file.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     fs::{self, File},
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
@@ -25,6 +25,8 @@ pub struct Settings {
     pub github: bool,
     /// Ask GitHub once a day whether there is a newer Leftovers.
     pub updates: bool,
+    /// Projects that only show their name, by `Group::key`.
+    pub folded: BTreeSet<String>,
 }
 
 impl Default for Settings {
@@ -35,6 +37,7 @@ impl Default for Settings {
             process_age_hours: 24,
             github: false,
             updates: true,
+            folded: BTreeSet::new(),
         }
     }
 }
@@ -156,7 +159,7 @@ mod tests {
         let (_dir, file) = file();
         assert_eq!(
             serde_json::to_value(file.load().unwrap()).unwrap(),
-            json!({ "roots": [], "worktreeIdleHours": 72, "processAgeHours": 24, "github": false, "updates": true })
+            json!({ "roots": [], "worktreeIdleHours": 72, "processAgeHours": 24, "github": false, "updates": true, "folded": [] })
         );
         assert!(!file.dir.exists(), "reading must not create anything");
     }
@@ -173,8 +176,7 @@ mod tests {
                 roots: vec![root().into()],
                 worktree_idle_hours: 24,
                 process_age_hours: 6,
-                github: false,
-                updates: true,
+                ..Settings::default()
             }
         );
         assert!(
@@ -193,6 +195,7 @@ mod tests {
                     process_age_hours: 7,
                     github: true,
                     updates: false,
+                    folded: [root().to_owned()].into(),
                 })
                 .unwrap();
             assert_eq!(saved.roots, [PathBuf::from(root())], "duplicates are dropped");
