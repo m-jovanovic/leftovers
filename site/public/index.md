@@ -55,7 +55,9 @@ For a worktree, process, container or volume, the app shows the exact commands a
 - It never changes anything while scanning. It reads git with hooks, filters and background writes switched off, and never fetches.
 - It never starts Docker and never connects to Docker on another machine.
 - It never stores or shows the environment variables or commands of containers.
-- It has no telemetry and no accounts. The only network call is the one to GitHub, if you switch it on.
+- It has no telemetry and no accounts. It only contacts GitHub: once a day to check for a new version, and about merged pull requests if you switch that on. Both can be switched off in Settings.
+- It never updates on its own. When there is a new version, it shows the command and installs it only after you press "Update and restart".
+- It never saves the command lines of processes. The last results are kept in a file in your cache folder, without them, so that the window opens at once. Nothing is cleaned up from those: it scans again first.
 
 ## Install
 
@@ -71,7 +73,7 @@ On Windows, in PowerShell:
 irm https://getleftovers.dev/install.ps1 | iex
 ```
 
-It installs the app for you alone, without administrator rights or sudo, and checks the download first. It asks before it closes a Leftovers that is open. Run it again to update.
+It installs the app for you alone, without administrator rights or sudo, and checks the download first. It asks before it closes a Leftovers that is open. Run it again to update. If you have the latest version, it does nothing.
 
 - **Windows**: 64-bit, built for x64. The app opens when it is installed.
 - **macOS**: 12 or newer, on Apple silicon and Intel. Tested on Apple silicon only. The app opens when it is installed.

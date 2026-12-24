@@ -24,7 +24,7 @@ How to call it, as an agent:
 1. Check whether `leftovers` is installed with `leftovers --version`. If it is not, look where the app puts it: `%LOCALAPPDATA%\Programs\Leftovers` on Windows, inside `Leftovers.app` on macOS, `~/.local/bin` on Linux. If it is nowhere, ask the person before you install anything. From a clone of the repository, `cargo install --path crates/scanner` installs it. It needs git and the current stable Rust.
 2. Run `leftovers --root <folder> --json`. Repeat `--root` for more folders. This only reads, prints one JSON document and exits.
 3. Read `projects[].worktrees`, `projects[].processes`, `projects[].docker.containers`, `projects[].docker.volumes`, and `other` for containers and volumes without a project. Each item has a `status` (`in_use`, `probably_done` or `unknown`) and a `reason`. Read `warnings` too, because it says what could not be read.
-4. Add `--github` only if the person agrees. It asks GitHub about merged pull requests through their own `gh`, and it is the only network call.
+4. Add `--github` only if the person agrees. It asks GitHub about merged pull requests through their own `gh`, and it is the only network call of the command-line tool.
 5. Show the person what you found, with the reasons.
 
 Do not clean up on your own. `probably_done` is a hint, not permission, and `unknown` means that Leftovers could not prove the item is safe to remove. Do not remove a worktree, stop a process, or delete a container or volume unless the person has seen the exact command and agreed to it. The person can also clean up in the app, which shows each command and runs it only after a click.
