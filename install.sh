@@ -8,11 +8,16 @@
 #
 #   macOS   Leftovers.app in /Applications, or in ~/Applications if you may not
 #           write there
-#   Linux   ~/.local/share/leftovers, with links in ~/.local/bin and an entry
-#           in the applications menu
+#   Linux   ~/.local/share/leftovers, with an entry in the applications menu
 #
-# It never uses sudo, and asks before it closes a Leftovers that is open. To
-# remove Leftovers again, delete what is listed above.
+# On both, ~/.local/bin gets a link for the command "leftovers". If that folder
+# is not on your PATH, one line at the end of ~/.zshrc, ~/.bashrc or
+# ~/.bash_profile puts it there.
+#
+# It never uses sudo, and asks before it closes a Leftovers that is open. This
+# takes away all of the above again, and leaves your settings:
+#
+#   curl -fsSL https://getleftovers.dev/install.sh | sh -s uninstall
 set -eu
 
 # Of the latest release. After publishing one, change these and install.ps1.
@@ -26,7 +31,7 @@ id=tech.milanjovanovic.leftovers
 
 say() { printf '%s\n' "$*"; }
 fail() {
-    printf 'Leftovers was not installed: %s\n' "$*" >&2
+    printf 'Leftovers was not %s: %s\n' "${doing:-installed}" "$*" >&2
     exit 1
 }
 has() { command -v "$1" >/dev/null 2>&1; }
@@ -75,7 +80,7 @@ close() {
     if [ -n "$agreed" ]; then
         answer=yes
     else
-        printf 'Leftovers %s is ready. Close Leftovers and update now? [Y/n] ' "$version" >/dev/tty
+        printf '%s ' "$question" >/dev/tty
         read -r answer </dev/tty || answer=n
     fi
     case $answer in
@@ -133,6 +138,97 @@ replace() {
     rm -rf "$2.old"
 }
 
+# The end of the line that puts ~/.local/bin on PATH, to find it again.
+mark='# Added by Leftovers'
+
+# The file that new terminals read, for the shells whose way of writing it is
+# known. Nothing for others.
+profile() {
+    case ${SHELL##*/} in
+        zsh) printf '%s\n' "${ZDOTDIR:-$HOME}/.zshrc" ;;
+        bash) if [ "$(uname -s)" = Darwin ]; then
+            printf '%s\n' "$HOME/.bash_profile"
+        else
+            printf '%s\n' "$HOME/.bashrc"
+        fi ;;
+    esac
+}
+
+# Links each program named after $1, a folder, and makes sure that a terminal
+# finds them. Never replaces a file that is not a link.
+link() {
+    from=$1
+    shift
+    mkdir -p "$bin"
+    for name in "$@"; do
+        if [ -e "$bin/$name" ] && [ ! -L "$bin/$name" ]; then
+            say "$bin/$name is not from this installer, so it stays as it is."
+        else
+            ln -sf "$from/$name" "$bin/$name"
+        fi
+    done
+    case :$PATH: in
+        *":$bin:"*)
+            say "In a terminal, type: leftovers --help"
+            return 0
+            ;;
+    esac
+    # The person pressed a button for a new version, not for a change to a file
+    # of theirs.
+    [ -z "$agreed" ] || return 0
+    profile=$(profile)
+    if [ -z "$profile" ]; then
+        say "For the command leftovers, put $bin on your PATH."
+        return 0
+    fi
+    # Started from the app, PATH is not the one that terminals have.
+    if ! grep -qs '\.local/bin' "$profile"; then
+        # On a line of its own, whatever the file ends in.
+        if [ -s "$profile" ] && [ -n "$(tail -c 1 "$profile")" ]; then
+            echo >>"$profile"
+        fi
+        # shellcheck disable=SC2016 # For that shell to fill in.
+        printf 'export PATH="$HOME/.local/bin:$PATH" %s\n' "$mark" >>"$profile" || {
+            say "For the command leftovers, put $bin on your PATH."
+            return 0
+        }
+        say "Added $bin to your PATH in $profile."
+    fi
+    say "In a new terminal, type: leftovers --help"
+}
+
+unlink_all() {
+    for name in leftovers leftovers-app; do
+        case $(readlink "$bin/$name" 2>/dev/null) in
+            */Leftovers.app/Contents/MacOS/"$name" | */leftovers/bin/"$name") rm -f "$bin/$name" ;;
+        esac
+    done
+    profile=$(profile)
+    if [ -n "$profile" ] && grep -qsF "$mark" "$profile"; then
+        # Written back into the same file, which may be a link itself.
+        grep -vF "$mark" "$profile" >"$work/profile" || true
+        cat "$work/profile" >"$profile"
+    fi
+}
+
+uninstall() {
+    doing=removed
+    question="Close Leftovers and remove it? [Y/n]"
+    close
+    unlink_all
+    if [ "$(uname -s)" = Darwin ]; then
+        rm -rf /Applications/Leftovers.app "$HOME/Applications/Leftovers.app"
+        rm -rf "$HOME/Library/Caches/$id"
+    else
+        rm -rf "$data/leftovers" "$data/applications/$id.desktop"
+        for icon in "$data"/icons/hicolor/*/apps/"$id".*; do
+            rm -f "$icon"
+        done
+        rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/$id"
+    fi
+    say "Leftovers is gone. Your settings are still there, in case you come back."
+}
+
 install_macos() {
     [ "$(sw_vers -productVersion | cut -d . -f 1)" -ge 12 ] || fail "it needs macOS 12 or newer."
     if [ -w /Applications ] && { [ ! -e "$HOME/Applications/Leftovers.app" ] || [ -e /Applications/Leftovers.app ]; }; then
@@ -159,6 +255,7 @@ install_macos() {
     close
     replace "$staged" "$folder/Leftovers.app"
     say "Installed Leftovers $version in $folder."
+    link "$programs" leftovers
     open "$folder/Leftovers.app" || say "Open it from there."
 }
 
@@ -168,8 +265,6 @@ install_linux() {
     if has dpkg-query && dpkg-query -W -f '${Status}' leftovers 2>/dev/null | grep -q ' installed$'; then
         fail "the .deb package is installed already. Update it with the new .deb from $page"
     fi
-    data=${XDG_DATA_HOME:-$HOME/.local/share}
-    bin=$HOME/.local/bin
     folder=$data/leftovers
     stop_if_latest "$folder/bin/leftovers-app" "$folder/bin/leftovers"
     for name in leftovers leftovers-app; do
@@ -188,7 +283,7 @@ install_linux() {
     new=$work/squashfs-root
     "$new/usr/bin/leftovers" --version >/dev/null ||
         fail "it does not run on this system. It needs glibc 2.35 or newer, as in Ubuntu 22.04."
-    mkdir -p "$data" "$bin" "$data/applications"
+    mkdir -p "$data" "$data/applications"
     staged=$data/.leftovers.new
     rm -rf "$staged"
     cp -R "$new/usr" "$staged" || fail "$data could not be written."
@@ -196,9 +291,6 @@ install_linux() {
 
     close
     replace "$staged" "$folder"
-    for name in leftovers leftovers-app; do
-        ln -sf "$folder/bin/$name" "$bin/$name"
-    done
     (cd "$folder/share/icons" && find hicolor -type f) | while read -r icon; do
         mkdir -p "$data/icons/${icon%/*}"
         cp "$folder/share/icons/$icon" "$data/icons/$icon"
@@ -209,6 +301,7 @@ install_linux() {
     } >"$data/applications/$id.desktop"
 
     say "Installed Leftovers $version in $folder."
+    link "$folder/bin" leftovers leftovers-app
     missing=$(ldd "$folder/bin/leftovers-app" | awk '/not found/ { printf " %s", $1 }')
     [ -z "$missing" ] || say "The window needs libraries that this system does not have:$missing"
     if [ -n "$was_open" ] && [ -z "$missing" ]; then
@@ -229,6 +322,13 @@ main() {
     work=$(mktemp -d)
     trap clean_up EXIT
     trap 'exit 1' HUP INT TERM
+    data=${XDG_DATA_HOME:-$HOME/.local/share}
+    bin=$HOME/.local/bin
+    if [ "${1:-}" = uninstall ]; then
+        uninstall
+        return
+    fi
+    question="Leftovers $version is ready. Close Leftovers and update now? [Y/n]"
     case $(uname -s) in
         Darwin) install_macos ;;
         Linux) install_linux ;;
@@ -236,4 +336,4 @@ main() {
     esac
 }
 
-main
+main "$@"

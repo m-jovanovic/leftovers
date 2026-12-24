@@ -42,6 +42,31 @@ jobs:
         shell: bash
         run: packaging/${{ matrix.name }}/package.sh
 
+      # In the PowerShell that comes with Windows.
+      - name: Install it, use the command, and remove it
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          function Get-UserPath {
+            (Get-Item HKCU:\Environment).GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+          }
+          # Longer than NSIS can handle, and with a name in it that has to stay.
+          $before = '%USERPROFILE%\mine;' + ((1..100 | ForEach-Object { "C:\some\folder\number$_;" }) -join '')
+          Set-ItemProperty HKCU:\Environment Path $before -Type ExpandString
+          $folder = "$env:LOCALAPPDATA\Programs\Leftovers"
+          foreach ($time in 1, 2) {
+            Start-Process (Get-Item target\installers\*-setup.exe) '/S' -Wait
+            $path = Get-UserPath
+            if ($path -ne "$before$folder\bin") { throw "PATH is $path" }
+          }
+          & "$folder\bin\leftovers.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw 'The command does not run.' }
+          # Without _? it copies itself and returns at once.
+          Start-Process "$folder\uninstall.exe" "/S _?=$folder" -Wait
+          $path = Get-UserPath
+          if ($path -ne $before.TrimEnd(';')) { throw "PATH is $path" }
+          if (Test-Path "$folder\bin") { throw 'The command is still there.' }
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: leftovers-${{ matrix.name }}

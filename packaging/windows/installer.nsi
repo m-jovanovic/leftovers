@@ -53,11 +53,26 @@ VIAddVersionKey "LegalCopyright" "MIT licence"
   ${EndIf}
 !macroend
 
+; Terminals that open from here on know the new PATH.
+!macro ChangePath ACTION
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\path.ps1" "path.ps1"
+  nsExec::Exec 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\path.ps1" ${ACTION} "$INSTDIR\bin"'
+  Pop $0
+  SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
+!macroend
+
 Section
   !insertmacro WaitUntilClosed
   SetOutPath "$INSTDIR"
   File "${BIN}\leftovers-app.exe"
+  ; In a folder of its own, because everything in a folder on PATH is a command.
+  SetOutPath "$INSTDIR\bin"
   File "${BIN}\leftovers.exe"
+  SetOutPath "$INSTDIR"
+  ; Where it was until 0.1.1.
+  Delete "$INSTDIR\leftovers.exe"
+  !insertmacro ChangePath add
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\Leftovers.lnk" "$INSTDIR\leftovers-app.exe"
 
@@ -77,8 +92,10 @@ SectionEnd
 ; Leaves the settings in %APPDATA% alone.
 Section Uninstall
   !insertmacro WaitUntilClosed
+  !insertmacro ChangePath remove
   Delete "$INSTDIR\leftovers-app.exe"
-  Delete "$INSTDIR\leftovers.exe"
+  Delete "$INSTDIR\bin\leftovers.exe"
+  RMDir "$INSTDIR\bin"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\Leftovers.lnk"

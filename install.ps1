@@ -5,10 +5,11 @@
 # It downloads the installer of the release named below from GitHub, checks that
 # it is the very file listed here, and runs it. That puts Leftovers in
 # %LOCALAPPDATA%\Programs\Leftovers and in the Start menu, without administrator
-# rights. It asks before it closes a Leftovers that is open. To remove Leftovers
-# again, use Settings > Apps.
+# rights, and its bin folder on your PATH, for the command "leftovers". It asks
+# before it closes a Leftovers that is open. To remove all of it again, use
+# Settings > Apps.
 
-# In a block of its own, so that nothing here changes the window it runs in.
+# In a block of its own, so that nothing but PATH changes in the window it runs in.
 & {
     $ErrorActionPreference = 'Stop'
     # The progress bar makes downloads many times slower in Windows PowerShell.
@@ -32,13 +33,19 @@
         (Get-ItemProperty $key -ErrorAction SilentlyContinue).InstallLocation
     }
 
+    # The command-line tool. Until 0.1.1 it was next to the app.
+    function Get-Tool($folder) {
+        $tool = Join-Path $folder 'bin\leftovers.exe'
+        if (Test-Path $tool) { $tool } else { Join-Path $folder 'leftovers.exe' }
+    }
+
     function Test-Latest {
         $folder = Get-Folder
         if (-not $folder -or -not (Test-Path (Join-Path $folder 'leftovers-app.exe'))) {
             return $false
         }
         try {
-            (& (Join-Path $folder 'leftovers.exe') --version) -eq "leftovers $version"
+            (& (Get-Tool $folder) --version) -eq "leftovers $version"
         } catch {
             $false # Damaged, so install it again.
         }
@@ -138,6 +145,14 @@
         Write-Host "Installed Leftovers $version in $folder."
         Start-Process (Join-Path $folder 'leftovers-app.exe')
         Write-Host 'Its icon is in the taskbar corner.'
+        $bin = Join-Path $folder 'bin'
+        if (Test-Path $bin) {
+            # Other terminals get it from the installer.
+            if (($env:Path -split ';') -notcontains $bin) {
+                $env:Path += ";$bin"
+            }
+            Write-Host 'In a terminal, type: leftovers --help'
+        }
     } catch {
         $message = "Leftovers was not installed: $_"
         if ($agreed) {
