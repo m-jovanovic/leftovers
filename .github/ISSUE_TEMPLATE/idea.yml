@@ -1,0 +1,16 @@
+name: Idea
+description: Something Leftovers should find, show or do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is left behind, or hard to do today?
+      description: Say which agent or tool leaves it, and how you clean it up now.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: Leftovers never deletes anything on its own, has no telemetry and has no accounts. Ideas that need those will not fit.

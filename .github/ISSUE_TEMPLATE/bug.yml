@@ -1,0 +1,48 @@
+name: Something is wrong
+description: It shows the wrong status, misses something, or does not work.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If Leftovers removed or stopped something it should not have, please say so in the first line.
+        Security problems do not belong here. [Report those privately](https://github.com/m-jovanovic/leftovers/security).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: For a wrong status, include the reason the window shows beside it. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it too?
+      placeholder: |
+        1. Create a worktree with Claude Code
+        2. …
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [Windows, macOS, Linux]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: System version, and desktop on Linux
+      placeholder: Windows 11 25H2, or Ubuntu 26.04 with GNOME
+  - type: input
+    id: leftovers
+    attributes:
+      label: Leftovers version or commit
+      description: "`leftovers --version`, or `git rev-parse --short HEAD` if you built it."
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output of the command-line tool
+      description: Optional. Run `leftovers --root <folder>`. It contains folder and branch names, so take out what is private.
+      render: text

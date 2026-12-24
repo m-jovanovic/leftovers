@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Known limits
+    url: https://github.com/m-jovanovic/leftovers#known-limits
+    about: What Leftovers cannot see, and where it can be wrong. Worth a look before you report a wrong status.
+  - name: Report a security problem privately
+    url: https://github.com/m-jovanovic/leftovers/security
+    about: Please do not open a public issue for these.
