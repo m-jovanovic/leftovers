@@ -14,6 +14,9 @@ pub fn can_show(text: &str) -> bool {
                 | '\u{2028}'..='\u{202e}'
                 | '\u{2060}'..='\u{206f}'
                 | '\u{feff}'
+                // Letters and tags that leave no trace.
+                | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}'
+                | '\u{e0000}'..='\u{e0fff}'
                 // Stands for bytes that are not text.
                 | '\u{fffd}')
             // PowerShell 5 loses these on the way to a program.
@@ -118,7 +121,17 @@ mod tests {
 
     #[test]
     fn text_that_hides_something_is_refused() {
-        for word in ["a\nb", "a\u{1b}[2K", "a\u{202e}b", "a\u{200b}", "a\0", "\u{fffd}", "a\tb"] {
+        for word in [
+            "a\nb",
+            "a\u{1b}[2K",
+            "a\u{202e}b",
+            "a\u{200b}",
+            "a\0",
+            "\u{fffd}",
+            "a\tb",
+            "a\u{3164}",
+            "a\u{e0041}",
+        ] {
             assert!(!can_show(word), "{word:?}");
         }
         for word in ODD.iter().filter(|word| !cfg!(windows) || !word.contains('"')) {
