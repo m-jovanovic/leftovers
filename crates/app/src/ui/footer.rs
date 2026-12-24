@@ -28,10 +28,12 @@ impl MainView {
         let gutter = theme.size.gutter;
         let when = store.scanned_at.filter(|_| warnings.is_empty() || !theme.size.narrow());
         let when = when.map(|at| {
-            if store.scanning {
-                "Scanning".to_owned()
-            } else {
-                format!("Scanned {}", time_ago(at, store.now.max(at)))
+            let ago = time_ago(at, store.now.max(at));
+            match (store.is_stale(), store.scanning) {
+                (true, true) => format!("Checking, last scan {ago}"),
+                (true, false) => format!("Last scan {ago}"),
+                (false, true) => "Scanning".to_owned(),
+                (false, false) => format!("Scanned {ago}"),
             }
         });
         div()

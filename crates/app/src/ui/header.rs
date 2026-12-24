@@ -8,7 +8,7 @@ use gpui::{
 
 use super::{
     MainView,
-    controls::clean_up_button,
+    controls::{CHECKING, clean_up_button},
     shapes,
     theme::{RADIUS_CARD, Theme},
 };
@@ -94,7 +94,11 @@ impl MainView {
             return Some(calm(theme).px(px(20.)).py(px(14.)).child(words).into_any_element());
         }
 
-        let button = clean_up_button("review-all", format!("Clean up {count}…"), theme)
+        let label = match self.store.read(cx).checking_first() {
+            true => CHECKING.into(),
+            false => format!("Clean up {count}…"),
+        };
+        let button = clean_up_button("review-all", label, theme)
             .debug_selector(|| "review-all".into())
             .when(narrow, |button| button.h(px(36.)).px(px(16.)).rounded(px(12.)))
             .aria_description(format!(

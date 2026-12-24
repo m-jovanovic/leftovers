@@ -420,6 +420,9 @@ pub fn icon_chip(
     chip(id, label, false, theme).w(px(40.)).px_0().child(shape)
 }
 
+/// On a button that shows the commands once the first scan is done.
+pub const CHECKING: &str = "Checking first…";
+
 /// The dark one on the banner. It only ever opens the commands.
 pub fn clean_up_button(
     id: impl Into<ElementId>,

@@ -27,6 +27,7 @@ use crate::{
         filter_by_status, group_report, keep_places, narrow_down, search,
     },
     merged::MergedPullRequests,
+    saved::{self, SavedFile},
     settings::{Settings, SettingsFile},
 };
 
@@ -50,12 +51,19 @@ pub trait Machine: Send + Sync + 'static {
         _found: &(dyn Fn(Vec<(Target, Size)>) + Sync),
     ) {
     }
+    /// What was kept the last time. Called before the window opens.
+    fn last_results(&self) -> Option<(Report, Sizes)> {
+        None
+    }
+    /// Keeps these for the next start. Called on a background thread.
+    fn keep_results(&self, _packed: &[u8]) {}
     fn load_settings(&self) -> Result<Settings, String>;
     fn save_settings(&self, settings: Settings) -> Result<Settings, String>;
 }
 
 struct ThisMachine {
     settings: Result<SettingsFile, String>,
+    saved: Option<SavedFile>,
 }
 
 impl Machine for ThisMachine {
@@ -78,6 +86,17 @@ impl Machine for ThisMachine {
         found: &(dyn Fn(Vec<(Target, Size)>) + Sync),
     ) {
         disk::measure(targets, stop, found);
+    }
+
+    fn last_results(&self) -> Option<(Report, Sizes)> {
+        self.saved.as_ref()?.load()
+    }
+
+    fn keep_results(&self, packed: &[u8]) {
+        if let Some(saved) = &self.saved {
+            // The next start just takes longer.
+            let _ = saved.save(packed);
+        }
     }
 
     fn load_settings(&self) -> Result<Settings, String> {
@@ -283,6 +302,11 @@ pub struct Store {
     measuring: Option<Arc<AtomicBool>>,
     /// Measured, or found impossible to measure. Not tried again.
     measured: HashSet<Target>,
+    /// The list is from the last time the app ran. Good to look at, but
+    /// nothing is cleaned up because of it.
+    stale: bool,
+    /// What to show the commands of once the list is fresh.
+    wanted: Option<Vec<Target>>,
 
     // Worked out when something changes, because the window asks on every frame.
     choices: Choices,
@@ -296,13 +320,18 @@ pub struct Store {
 impl Store {
     /// Reads the settings, starts the first scan and keeps time.
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Self::on(Arc::new(ThisMachine { settings: SettingsFile::of_this_user() }), cx)
+        let machine = ThisMachine {
+            settings: SettingsFile::of_this_user(),
+            saved: SavedFile::of_this_user(),
+        };
+        Self::on(Arc::new(machine), cx)
     }
 
     fn on(machine: Arc<dyn Machine>, cx: &mut Context<Self>) -> Self {
         let mut store = Self { machine: Some(machine), now: now(), ..Self::default() };
         store.load_settings();
-        store.scan(Order::Sort, cx);
+        store.show_last_results();
+        store.scan(if store.stale { Order::Keep } else { Order::Sort }, cx);
         cx.spawn(async move |store, cx| {
             loop {
                 cx.background_executor().timer(TICK).await;
@@ -313,6 +342,34 @@ impl Store {
         })
         .detach();
         store
+    }
+
+    fn show_last_results(&mut self) {
+        let Some(machine) = &self.machine else { return };
+        if let Some((report, sizes)) = machine.last_results() {
+            let scanned = Scanned::new(report, &**machine);
+            self.take(scanned, Order::Sort);
+            // Shown until they are measured again.
+            self.sizes = sizes;
+            self.stale = true;
+        }
+    }
+
+    /// Whether the list is still the one from the last time.
+    pub fn is_stale(&self) -> bool {
+        self.stale
+    }
+
+    /// Whether commands are shown as soon as the list is fresh.
+    pub fn checking_first(&self) -> bool {
+        self.wanted.is_some()
+    }
+
+    /// Keeps the results for the next start.
+    fn keep(&self, cx: &mut Context<Self>) {
+        let (Some(machine), Some(report)) = (self.machine.clone(), &self.report) else { return };
+        let packed = saved::pack(report, &self.sizes);
+        cx.background_executor().spawn(async move { machine.keep_results(&packed) }).detach();
     }
 
     /// A store that already has results. It does nothing by itself.
@@ -429,6 +486,7 @@ impl Store {
         }
         let Some(settings) = self.settings.clone() else {
             self.scan_error = self.settings_error.clone();
+            self.wanted = None;
             return;
         };
         self.scanning = true;
@@ -478,10 +536,24 @@ impl Store {
                 }
                 self.take(scanned, order);
                 self.scan_error = None;
+                self.stale = false;
+                self.keep(cx);
+                if let Some(mut wanted) = self.wanted.take() {
+                    let there: HashSet<_> = items(self.groups.as_deref().unwrap_or_default())
+                        .map(|item| &item.target)
+                        .collect();
+                    wanted.retain(|target| there.contains(target));
+                    self.review(&wanted, cx);
+                }
             }
-            Err(error) => self.scan_error = Some(error),
+            Err(error) => {
+                self.scan_error = Some(error);
+                self.wanted = None;
+            }
         }
-        self.measure(cx);
+        if !self.stale {
+            self.measure(cx);
+        }
         cx.notify();
         if let Some(order) = self.queued.take() {
             self.scan(order, cx);
@@ -536,6 +608,7 @@ impl Store {
                 store.measuring = None;
                 if !stop.load(Ordering::Relaxed) {
                     store.measured.extend(targets);
+                    store.keep(cx);
                 }
                 // What a scan found in the meantime.
                 store.measure(cx);
@@ -689,9 +762,13 @@ impl Store {
         self.set_query(String::new(), cx);
     }
 
-    /// Shows the exact commands for these. Runs nothing.
+    /// Shows the exact commands for these. Runs nothing. With a list from the
+    /// last time, it waits for the scan and goes by what that finds.
     pub fn review(&mut self, targets: &[Target], cx: &mut Context<Self>) {
-        if !self.busy_cleaning() {
+        if self.stale {
+            self.wanted = Some(targets.to_vec());
+            self.scan(Order::Keep, cx);
+        } else if !self.busy_cleaning() {
             self.cleanup = self.prepare(targets);
             cx.notify();
         }
@@ -883,6 +960,7 @@ mod tests {
         scans: Mutex<Vec<Options>>,
         ran: Mutex<Vec<Target>>,
         measured: Mutex<Vec<Target>>,
+        kept: Mutex<Vec<u8>>,
     }
 
     fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -960,6 +1038,14 @@ mod tests {
             }
         }
 
+        fn last_results(&self) -> Option<(Report, Sizes)> {
+            saved::unpack(&lock(&self.kept))
+        }
+
+        fn keep_results(&self, packed: &[u8]) {
+            *lock(&self.kept) = packed.to_vec();
+        }
+
         fn load_settings(&self) -> Load {
             lock(&self.loads).pop_front().unwrap_or_else(|| Ok(stored()))
         }
@@ -1024,6 +1110,49 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(lock(&script.measured)[3..], [volume_target("new")]);
         store.read_with(cx, |store, _| assert_eq!(known(store), 3));
+    }
+
+    #[gpui::test]
+    fn shows_the_last_results_until_the_scan_is_done(cx: &mut TestAppContext) {
+        let before = one(vec![worktree("a", ProbablyDone), worktree("b", ProbablyDone)], vec![]);
+        let after = one(vec![worktree("b", ProbablyDone), worktree("c", ProbablyDone)], vec![]);
+        let (script, _store) = open(Script::new([before]), cx);
+        cx.run_until_parked();
+        let kept = lock(&script.kept).clone();
+        let again = |reports: &[Report]| Script {
+            kept: Mutex::new(kept.clone()),
+            ..Script::new(reports.to_vec())
+        };
+
+        let (script, store) = open(again(&[after]), cx);
+        store.update(cx, |store, cx| {
+            assert!(store.scanning && store.is_stale());
+            assert_eq!(names(store), ["a", "b"]);
+            assert_eq!(store.sizes.len(), 2);
+            store.review(&store.all_done_targets(), cx);
+            assert!(store.cleanup.is_none() && store.checking_first(), "a fresh list comes first");
+            store.run_cleanup(cx);
+        });
+        cx.run_until_parked();
+        store.read_with(cx, |store, _| {
+            assert!(!store.is_stale() && !store.checking_first());
+            assert_eq!(names(store), ["b", "c"]);
+            let cleanup = store.cleanup.as_ref().unwrap();
+            let targets: Vec<_> = cleanup.plans.iter().map(|run| &run.plan.target).collect();
+            assert_eq!(targets, [&Target::Worktree(worktree("b", ProbablyDone).path)]);
+            assert!(cleanup.skipped.is_empty(), "nothing about what is gone already");
+        });
+        assert!(lock(&script.ran).is_empty());
+        assert_eq!(lock(&script.measured).len(), 2, "sizes from the last time are only shown");
+
+        let (script, store) = open(again(&[marked("error")]), cx);
+        store.update(cx, |store, cx| store.review(&store.all_done_targets(), cx));
+        cx.run_until_parked();
+        store.read_with(cx, |store, _| {
+            assert!(store.is_stale() && store.cleanup.is_none() && !store.checking_first());
+            assert_eq!(names(store), ["a", "b"]);
+        });
+        assert_eq!(*lock(&script.kept), kept, "a failed scan replaces nothing");
     }
 
     #[gpui::test]

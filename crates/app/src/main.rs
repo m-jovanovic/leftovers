@@ -9,6 +9,7 @@ mod items;
 mod merged;
 mod quit;
 mod sample;
+mod saved;
 mod settings;
 mod single_instance;
 mod store;

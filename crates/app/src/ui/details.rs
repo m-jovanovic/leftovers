@@ -8,7 +8,7 @@ use leftovers::model::{Agent, Container, Port, Process, PullRequest, Status, Vol
 use super::{
     MainView,
     assets::Icon,
-    controls::{bare_soft, code_path, code_words, icon, main_button, ring, soft_button},
+    controls::{CHECKING, bare_soft, code_path, code_words, icon, main_button, ring, soft_button},
     text::visible,
     theme::{CODE, RADIUS, SIZE_SMALL, Theme},
 };
@@ -153,8 +153,11 @@ fn about_process(p: &Process, now: i64) -> Vec<Fact> {
             plural(count, "child process", "child processes")
         ),
     };
-    let mut facts =
-        vec![wide("Command", Value::Command(p.command.clone())), folder(&p.cwd, p.folder_missing)];
+    let mut facts = vec![folder(&p.cwd, p.folder_missing)];
+    // Not known until the first scan is done: it is not kept on the disk.
+    if !p.command.is_empty() {
+        facts.insert(0, wide("Command", Value::Command(p.command.clone())));
+    }
     if !p.ports.is_empty() {
         facts.push(wide(
             if p.ports.len() == 1 { "Port" } else { "Ports" },
@@ -342,8 +345,9 @@ impl MainView {
         if item.status == Status::ProbablyDone && self.store.read(cx).cleanable(item) {
             let target = item.target.clone();
             let focus = self.handle(format!("{}:clean", item.id), cx);
+            let label = if self.store.read(cx).checking_first() { CHECKING } else { "Clean up…" };
             buttons.push(
-                main_button("clean-up", "Clean up…", theme)
+                main_button("clean-up", label, theme)
                     .track_focus(&focus)
                     .aria_description("Shows the commands first")
                     .on_click(cx.listener(move |this, _, _, cx| {

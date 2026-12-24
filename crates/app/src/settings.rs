@@ -1,4 +1,4 @@
-//! The app's own settings file, the only thing it ever writes.
+//! The app's own settings file.
 
 use std::{
     collections::HashSet,

@@ -10,7 +10,7 @@ use gpui::{
 use super::{
     MainView,
     assets::Icon,
-    controls::{icon, ring},
+    controls::{CHECKING, icon, ring},
     menu::{Choice, Which},
     motion::{land, progress},
     theme::{SIZE_SMALL, Theme},
@@ -140,6 +140,7 @@ impl MainView {
             self.bar_since = None;
             return None;
         }
+        let checking = store.checking_first();
         let hidden = store.selected_out_of_sight();
         let mut words = format!("{count} selected");
         if hidden > 0 {
@@ -177,7 +178,7 @@ impl MainView {
         .text_color(theme.done_ink)
         .hover(|style| style.opacity(0.9))
         .on_click(cx.listener(|this, _, _, cx| this.clean_up_ticked(cx)))
-        .child("Clean up…");
+        .child(if checking { CHECKING } else { "Clean up…" });
         let hand_off = part("hand-off", "Hand off to an agent".into())
             .bg(quiet)
             .hover(move |style| style.bg(on_bar.opacity(0.24)))

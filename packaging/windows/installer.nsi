@@ -82,5 +82,9 @@ Section Uninstall
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\Leftovers.lnk"
+  ; The results of the last scan, and what the last update said.
+  Delete "$LOCALAPPDATA\tech.milanjovanovic.leftovers\last-scan"
+  Delete "$LOCALAPPDATA\tech.milanjovanovic.leftovers\update.log"
+  RMDir "$LOCALAPPDATA\tech.milanjovanovic.leftovers"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
 SectionEnd
