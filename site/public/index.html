@@ -19,10 +19,10 @@
 <meta name="theme-color" content="#ffd93f">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="preload" href="/fonts/onest.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/style.css?v=5fec9e9e">
+<link rel="stylesheet" href="/style.css?v=16330518">
 <link rel="alternate" type="text/markdown" href="/index.md" title="This page as Markdown">
 <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebSite", "@id": "https://getleftovers.dev/#site", "url": "https://getleftovers.dev/", "name": "Leftovers", "inLanguage": "en"}, {"@type": "SoftwareApplication", "@id": "https://getleftovers.dev/#app", "name": "Leftovers", "url": "https://getleftovers.dev/", "image": "https://getleftovers.dev/og.png", "description": "A free, open source tray app that shows the git worktrees, dev servers, open ports and Docker containers that coding agents leave behind, and says which are probably done.", "keywords": "git worktrees, dev servers", "applicationCategory": "DeveloperApplication", "operatingSystem": "Windows, macOS, Linux", "downloadUrl": "https://github.com/m-jovanovic/leftovers/releases/latest", "softwareVersion": "0.1.0", "isAccessibleForFree": true, "license": "https://github.com/m-jovanovic/leftovers/blob/main/LICENSE", "sameAs": ["https://github.com/m-jovanovic/leftovers"], "author": {"@id": "https://getleftovers.dev/#milan"}}, {"@type": "SoftwareSourceCode", "name": "Leftovers source code", "codeRepository": "https://github.com/m-jovanovic/leftovers", "programmingLanguage": "Rust", "license": "https://github.com/m-jovanovic/leftovers/blob/main/LICENSE", "author": {"@id": "https://getleftovers.dev/#milan"}}, {"@type": "Person", "@id": "https://getleftovers.dev/#milan", "name": "Milan Jovanović", "url": "https://github.com/m-jovanovic", "sameAs": ["https://github.com/m-jovanovic"]}]}</script>
-<script type="module" src="/install.js?v=bb6ab28f"></script>
+<script type="module" src="/install.js?v=036a4c5b"></script>
 </head>
 <body class="home">
 <a class="skip" href="#main">Skip to content</a>
@@ -37,10 +37,10 @@
 <main id="main">
 <section class="hero">
 <h1>See what your coding agents left behind</h1>
-<p>Claude Code, Codex and Cursor make git worktrees, start dev servers and bring up containers. Leftovers lists what is still there, and tells you which are probably done and why.</p>
+<p>Claude Code, Codex and Cursor leave git worktrees, dev servers and containers on your machine. Leftovers finds them, and says which are probably done and why.</p>
 <div class="install" id="install">
 <fieldset class="tabs"><legend>Your system</legend><label><input type="radio" name="on" id="on-unix" checked>macOS and Linux</label><label><input type="radio" name="on" id="on-windows">Windows</label></fieldset>
-<span role="status"></span><button type="button" hidden>Copy</button>
+<span class="vh" role="status"></span><button type="button" hidden>Copy</button>
 <pre class="unix" tabindex="0" aria-label="Install command for macOS and Linux"><code>curl -fsSL https://getleftovers.dev/install.sh | sh</code></pre>
 <pre class="windows" tabindex="0" aria-label="Install command for Windows PowerShell"><code>irm https://getleftovers.dev/install.ps1 | iex</code></pre>
 </div>
@@ -56,19 +56,19 @@
 <div class="proj"><h3>storefront <span>~/code/storefront</span></h3><ul class="card">
 <li class="row done"><label><input type="checkbox" id="c1" checked><span class="tile g"><svg class="i" aria-hidden="true"><use href="#branch"/></svg><svg class="i" aria-hidden="true"><use href="#tick"/></svg></span><span class="what"><b>fix-cart-rounding</b> <span>PR #431 was merged</span></span> <span class="agent">Claude Code</span> <span class="pill">Probably done <span>2 d</span></span></label></li>
 <li class="row done"><label><input type="checkbox" id="c2" checked><span class="tile o"><svg class="i" aria-hidden="true"><use href="#term"/></svg><svg class="i" aria-hidden="true"><use href="#tick"/></svg></span><span class="what"><b>next dev</b> <span>Claude Code that started it has closed</span></span> <span class="port">:3001</span> <span class="agent">Claude Code</span> <span class="pill">Probably done <span>12 d</span></span></label></li>
-<li class="row done"><label><input type="checkbox" id="c3"><span class="tile b"><svg class="i" aria-hidden="true"><use href="#box"/></svg><svg class="i" aria-hidden="true"><use href="#tick"/></svg></span><span class="what"><b>checkout-address-form-db-1</b> <span>Made by Compose, stopped 9 days ago</span></span> <span class="agent">Claude Code</span> <span class="pill">Probably done <span>9 d</span></span></label></li>
+<li class="row done"><label><input type="checkbox" id="c3"><span class="tile b"><svg class="i" aria-hidden="true"><use href="#box"/></svg><svg class="i" aria-hidden="true"><use href="#tick"/></svg></span><span class="what"><b>address-form-db-1</b> <span>Made by Compose, stopped 9 days ago</span></span> <span class="agent">Claude Code</span> <span class="pill">Probably done <span>9 d</span></span></label></li>
 <li class="row unknown"><div><span class="tile g"><svg class="i" aria-hidden="true"><use href="#branch"/></svg></span><span class="what"><b>storefront</b> <span>4 uncommitted files</span></span> <span class="agent">Codex</span> <span class="pill">Unknown <span>9 d</span></span></div></li>
-<li class="row unknown"><div><span class="tile p"><svg class="i" aria-hidden="true"><use href="#disk"/></svg></span><span class="what"><b>checkout-address-form_pgdata</b> <span>May hold data, only stopped containers use it</span></span> <span class="agent"></span> <span class="pill">Unknown <span>12 d</span></span></div></li>
+<li class="row unknown"><div><span class="tile p"><svg class="i" aria-hidden="true"><use href="#disk"/></svg></span><span class="what"><b>address-form_pgdata</b> <span>May hold data, only stopped containers use it</span></span> <span class="agent"></span> <span class="pill">Unknown <span>12 d</span></span></div></li>
 <li class="row use"><div><span class="tile g"><svg class="i" aria-hidden="true"><use href="#branch"/></svg></span><span class="what"><b>product-search</b> <span>Claude Code is open in it</span></span> <span class="agent">Claude Code</span> <span class="pill">In use <span>4 min</span></span></div></li>
 </ul></div>
 <div class="cmds"><h3>Commands for what you picked</h3>
 <p class="none">Nothing is picked, so there is nothing to run.</p>
 <p class="some">Nothing has run. In the app, these wait for your click.</p>
 <ol>
-<li class="k1"><code>git -C /Users/sam/code/storefront worktree remove /Users/sam/code/storefront/.claude/worktrees/fix-cart-rounding</code></li>
-<li class="k1"><code>git -C /Users/sam/code/storefront branch -D claude/fix-cart-rounding</code></li>
+<li class="k1"><code>git -C /Users/<wbr>sam/<wbr>code/<wbr>storefront worktree remove /Users/<wbr>sam/<wbr>code/<wbr>storefront/<wbr>.claude/<wbr>worktrees/<wbr>fix-cart-rounding</code></li>
+<li class="k1"><code>git -C /Users/<wbr>sam/<wbr>code/<wbr>storefront branch -D claude/<wbr>fix-cart-rounding</code></li>
 <li class="k2"><code>kill 48213 48228 48229 48230</code></li>
-<li class="k3"><code>docker rm checkout-address-form-db-1</code></li>
+<li class="k3"><code>docker rm address-form-db-1</code></li>
 </ol>
 <ul class="warn"><li class="k1">Everything in the worktree folder is deleted for good, also files that git ignores, such as .env. Branch claude/fix-cart-rounding is deleted too. Its commits are in pull request #431.</li><li class="k3">Anything written inside the container is lost.</li></ul>
 </div></div>

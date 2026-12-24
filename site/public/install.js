@@ -11,12 +11,15 @@ copy.addEventListener("click", async () => {
   const command = box.querySelector(`${shown} code`);
   try {
     await navigator.clipboard.writeText(command.textContent);
-    said.textContent = "Copied";
+    copy.textContent = said.textContent = "Copied";
   } catch {
     // Not allowed to copy, so leave it selected for Ctrl+C.
     getSelection().selectAllChildren(command);
-    said.textContent = "Press Ctrl+C or Cmd+C";
+    copy.textContent = said.textContent = "Press Ctrl+C or Cmd+C";
   }
   clearTimeout(timer);
-  timer = setTimeout(() => (said.textContent = ""), 2500);
+  timer = setTimeout(() => {
+    copy.textContent = "Copy";
+    said.textContent = "";
+  }, 2500);
 });
