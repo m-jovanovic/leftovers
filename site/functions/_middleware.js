@@ -33,6 +33,8 @@ export async function onRequest({ request, env, next }) {
     return finish(page, { markdown: true, negotiated: true });
   }
 
+  if (url.pathname.startsWith("/video/")) return video(request, await next());
+
   const response = await next();
   // Pages serves 404.html at /404 with status 200.
   const missing = response.status === 404 || url.pathname === "/404";
@@ -42,6 +44,31 @@ export async function onRequest({ request, env, next }) {
   // Without the client's headers, so that a conditional request gets a body.
   const page = await env.ASSETS.fetch(new Request(new URL("/404.md", url), { method: request.method }));
   return finish(page, { status: 404, markdown: true, negotiated: true });
+}
+
+// Pages ignores Range, and Safari does not play a video without it.
+async function video(request, response) {
+  const wanted = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("Range") ?? "");
+  if (response.status !== 200 || !response.headers.get("Content-Type")?.startsWith("video/")) {
+    return finish(response);
+  }
+  const headers = new Headers(response.headers);
+  headers.set("Accept-Ranges", "bytes");
+  if (request.method !== "GET" || !wanted || (!wanted[1] && !wanted[2])) {
+    return finish(new Response(response.body, { headers }));
+  }
+
+  const file = await response.arrayBuffer();
+  const size = file.byteLength;
+  // "bytes=-500" means the last 500.
+  const start = wanted[1] ? Number(wanted[1]) : Math.max(size - Number(wanted[2]), 0);
+  const end = wanted[1] && wanted[2] ? Math.min(Number(wanted[2]), size - 1) : size - 1;
+  if (start > end) {
+    return finish(new Response(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } }));
+  }
+  headers.set("Content-Range", `bytes ${start}-${end}/${size}`);
+  headers.set("Content-Length", String(end - start + 1));
+  return finish(new Response(file.slice(start, end + 1), { status: 206, headers }));
 }
 
 function finish(response, { status = response.status, markdown = false, negotiated = false } = {}) {
