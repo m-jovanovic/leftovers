@@ -45,10 +45,10 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 1
 .brand { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 700; font-size: 20px; letter-spacing: -.02em; }
 .top nav { display: flex; gap: 6px; }
 .top nav a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 14px; font-weight: 600; }
-.stars { display: inline-flex; align-items: center; gap: 5px; margin-left: 2px; padding: 3px 11px 3px 9px; border-radius: 99px; background: #2b2000; color: #ffd93f; font-size: 15px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.stat { flex: none; display: inline-flex; align-items: center; gap: 5px; margin-left: 2px; padding: 3px 11px 3px 9px; border-radius: 99px; background: #2b2000; color: #ffd93f; font-size: 15px; line-height: 1.4; font-variant-numeric: tabular-nums; }
 .top svg, .top img { flex: none; }
 .top nav a { white-space: nowrap; }
-.stars[hidden] { display: none; }
+.stat[hidden] { display: none; }
 .top nav a:hover { background: #2b200018; }
 
 .hero { position: relative; isolation: isolate; overflow: clip; padding: clamp(36px, 6vw, 76px) var(--gutter) clamp(210px, 24vw, 290px); background: linear-gradient(155deg, #ffd93f, #ffb21c); color: var(--on-yellow); text-align: center; }
@@ -281,8 +281,12 @@ details p { padding: 0 32px 22px 0; color: var(--soft); }
   .foot nav { gap: 0 17px; }
 }
 @media (max-width: 430px) {
-  /* The icon and the count say enough here. The word stays for screen readers. */
-  a:has(> .stars:not([hidden])) .name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  /* The icon and the counts say enough here. The word stays for screen readers. */
+  a:has(> .stat:not([hidden])) .name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .top nav a:has(> .stat:not([hidden])) { gap: 6px; }
+  .stat { gap: 4px; margin-left: 0; padding: 3px 9px 3px 7px; font-size: 14px; }
+  /* No room for both counts and this link. The install box is on the first screen anyway. */
+  nav:has(.stars:not([hidden]) + .downloads:not([hidden])) a[href$="#get"] { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

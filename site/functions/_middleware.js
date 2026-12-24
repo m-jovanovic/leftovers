@@ -48,20 +48,28 @@ export async function onRequest({ request, env, next }) {
     return finish(page, { markdown: true, negotiated: true });
   }
 
-  // The count changes while the file does not, so a page is always sent whole.
+  // The counts change while the file does not, so a page is always sent whole.
   const whole = new Headers(request.headers);
   if (twin) for (const name of ["If-None-Match", "If-Modified-Since"]) whole.delete(name);
-  const [response, count] = await Promise.all([next(new Request(request, { headers: whole })), twin ? stars() : ""]);
+  const [response, ...counts] = await Promise.all([
+    next(new Request(request, { headers: whole })),
+    twin ? count(STARS, 1) : "",
+    twin ? count(DOWNLOADS, 100) : "",
+  ]);
   // Pages serves 404.html at /404 with status 200.
   const missing = response.status === 404 || url.pathname === "/404";
   if (!missing) {
     const page = finish(response, { negotiated: twin !== null });
-    if (!count) return page;
+    const known = [".stars", ".downloads"].map((name, index) => [name, counts[index]]).filter(([, text]) => text);
+    if (known.length === 0) return page;
     page.headers.delete("ETag");
-    return new HTMLRewriter()
-      .on(".stars", { element: (element) => void element.removeAttribute("hidden") })
-      .on(".count", { element: (element) => void element.setInnerContent(count) })
-      .transform(page);
+    const rewriter = new HTMLRewriter();
+    for (const [name, text] of known) {
+      rewriter
+        .on(name, { element: (element) => void element.removeAttribute("hidden") })
+        .on(`${name} .count`, { element: (element) => void element.setInnerContent(text) });
+    }
+    return rewriter.transform(page);
   }
 
   if (!markdown) return finish(response, { status: 404, negotiated: true });
@@ -72,16 +80,20 @@ export async function onRequest({ request, env, next }) {
 
 // GitHub's own API turns away most requests from Cloudflare's shared addresses.
 const STARS = "https://img.shields.io/github/stars/m-jovanovic/leftovers.json";
+// Of every file of every release.
+const DOWNLOADS = "https://img.shields.io/github/downloads/m-jovanovic/leftovers/total.json";
 
-// Such as "12" or "1.2k". Empty when there are none, or when nobody answers.
-async function stars() {
+// Such as "12" or "1.2k". Empty when there are fewer than `least`, or when
+// nobody answers.
+async function count(address, least) {
   try {
-    const response = await fetch(STARS, {
+    const response = await fetch(address, {
       cf: { cacheTtlByStatus: { "200-299": 3600, "300-599": 60 } },
       signal: AbortSignal.timeout(1000),
     });
     const { message } = await response.json();
-    return /^[1-9][\d.]*[kM]?$/.test(message) ? message : "";
+    const [, number, unit] = /^([1-9][\d.]*)([kM]?)$/.exec(message) ?? [];
+    return unit || Number(number) >= least ? message : "";
   } catch {
     return "";
   }

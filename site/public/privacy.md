@@ -21,7 +21,7 @@ This site sets no cookies and has no forms or advertising. Its own script, on th
 
 To see how many people visit, the site uses [Cloudflare Web Analytics](https://www.cloudflare.com/web-analytics/). It adds a small script from Cloudflare that reports the page you opened, the page that linked to it and how fast it loaded. Cloudflare says it uses no cookies or local storage for this and does not fingerprint visitors. This is on the website only. The app and the command-line tool have no analytics.
 
-Cloudflare hosts the site. To deliver a page it processes the request your browser sends, which includes your IP address, as any web host does. Links to GitHub take you to a site with its own rules. The number of GitHub stars comes from Shields.io. The server asks for it, so your browser never contacts them.
+Cloudflare hosts the site. To deliver a page it processes the request your browser sends, which includes your IP address, as any web host does. Links to GitHub take you to a site with its own rules. The numbers of GitHub stars and downloads come from Shields.io. The server asks for them, so your browser never contacts them.
 
 ## Questions and changes
 

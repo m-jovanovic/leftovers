@@ -18,31 +18,32 @@ function serve(path) {
   }
 }
 
-async function get(address, headers = {}, stars = "0") {
-  globalThis.fetch = async () => {
-    if (stars === null) throw new Error("offline");
-    return Response.json({ message: stars });
+async function get(address, headers = {}, { stars = "0", downloads = "0" } = {}) {
+  globalThis.fetch = async (url) => {
+    const message = String(url).includes("/stars/") ? stars : downloads;
+    if (message === null) throw new Error("offline");
+    return Response.json({ message });
   };
   const asset = async (request) => serve(new URL(request.url).pathname);
   const request = new Request(new URL(address, SITE), { headers });
   return onRequest({ request, env: { ASSETS: { fetch: asset } }, next: async (inner) => asset(inner ?? request) });
 }
 
-// Stands in for the one from Cloudflare, for the two uses the site makes of it.
+// Stands in for the one from Cloudflare: says what the page would show.
 globalThis.HTMLRewriter = class {
-  handlers = {};
-  on(selector, handler) {
-    this.handlers[selector] = handler;
+  shown = [];
+  on(selector, { element }) {
+    element({
+      removeAttribute: (name) => this.shown.push(`${selector} without ${name}`),
+      setInnerContent: (content) => this.shown.push(`${selector}: ${content}`),
+    });
     return this;
   }
   transform(response) {
-    let count = "";
-    let hidden = true;
-    this.handlers[".stars"].element({ removeAttribute: () => (hidden = false) });
-    this.handlers[".count"].element({ setInnerContent: (content) => (count = content) });
-    return new Response(`${hidden ? "hidden" : "shown"}: ${count}`, response);
+    return new Response(this.shown.join("\n"), response);
   }
 };
+const shows = (name, count) => `${name} without hidden\n${name} .count: ${count}`;
 
 // Browsers keep the old file for hours, and a new page with old styles looks broken.
 test("every page asks for the current stylesheet", () => {
@@ -50,7 +51,9 @@ test("every page asks for the current stylesheet", () => {
   for (const name of [...Object.values(PAGES), "404"]) {
     const html = read(`${name}.html`);
     assert.ok(html.includes(`href="/style.css?v=${version}"`), `${name}.html needs /style.css?v=${version}`);
-    assert.match(html, /<span class="stars" hidden>.*<span class="count"><\/span><\/span><\/a>/);
+    for (const count of ["stars", "downloads"]) {
+      assert.match(html, new RegExp(`<span class="stat ${count}" hidden><svg.*?</svg><span class="count"></span></span>`));
+    }
   }
 });
 
@@ -122,13 +125,24 @@ test("the old address forwards, and previews do not", async () => {
 });
 
 test("stars show from the first one, and only when they are known", async () => {
-  assert.equal(await (await get("/", {}, "1")).text(), "shown: 1");
-  const page = await get("/", {}, "1.2k");
-  assert.equal(await page.text(), "shown: 1.2k");
+  assert.equal(await (await get("/", {}, { stars: "1" })).text(), shows(".stars", "1"));
+  const page = await get("/", {}, { stars: "1.2k" });
+  assert.equal(await page.text(), shows(".stars", "1.2k"));
   assert.equal(page.headers.get("ETag"), null);
-  for (const answer of ["0", "invalid", null]) {
-    assert.equal(await (await get("/", {}, answer)).text(), read("index.html"));
+  for (const stars of ["0", "invalid", null]) {
+    assert.equal(await (await get("/", {}, { stars })).text(), read("index.html"));
   }
+});
+
+test("downloads show from 100, with or without stars", async () => {
+  for (const downloads of ["100", "999", "1k", "1.2k", "12k", "1M"]) {
+    assert.equal(await (await get("/", {}, { downloads })).text(), shows(".downloads", downloads));
+  }
+  for (const downloads of ["0", "9", "99", "invalid", null]) {
+    assert.equal(await (await get("/", {}, { downloads })).text(), read("index.html"));
+  }
+  const both = await get("/about", {}, { stars: "7", downloads: "250" });
+  assert.equal(await both.text(), `${shows(".stars", "7")}\n${shows(".downloads", "250")}`);
 });
 
 test("the install addresses lead to the scripts on main", async () => {
