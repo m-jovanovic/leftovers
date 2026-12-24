@@ -33,7 +33,7 @@ First match wins.
 | `probably_done` | Clean, every commit on a remote branch, not locked, idle for 3 days | Whatever started it is gone, nothing is connected, and it has run for over 24 hours or its folder was deleted |
 | `unknown` | Everything else | Everything else |
 
-A clean worktree whose commits are all in a merged pull request is `probably_done` at once, unless an agent, editor, shell or a program someone still has open is running in it.
+A clean worktree whose commits are all in a merged pull request is `probably_done` at once, unless an agent, editor, shell, service or a program someone still has open is running in it.
 
 | Status | Container | Volume |
 | --- | --- | --- |

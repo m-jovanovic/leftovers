@@ -212,8 +212,8 @@ impl Listing {
         inside
     }
 
-    /// Processes that nobody holds open any more. Agents, editors, shells and
-    /// other things that are in no row are never among them.
+    /// Processes that nobody holds open any more. Agents, editors, shells,
+    /// services and other things that are in no row are never among them.
     fn abandoned(&self, snapshot: &Snapshot, ctx: &Context) -> HashSet<u32> {
         let worked_in: HashSet<u32> = snapshot
             .processes
@@ -221,12 +221,18 @@ impl Listing {
             .filter(|process| processes::is_worked_in(process))
             .map(|process| process.pid)
             .collect();
+        let is_service = |pid: u32| {
+            let mut processes = snapshot.processes.iter();
+            processes.any(|process| process.pid == pid && process.service == Some(true))
+        };
         let worktrees = self.entries.iter().map(|entry| entry.path.clone()).collect();
         let place = Place { project: self.path.clone(), worktrees };
         processes::rows(snapshot, &[place], ctx)
             .into_iter()
             .flatten()
             .filter(|row| row.status != Status::InUse)
+            // A service manager keeps it running on purpose.
+            .filter(|row| row.started_by.is_none() && !is_service(row.pid))
             .flat_map(|row| {
                 let children = row.children.into_iter().map(|child| child.pid);
                 children.chain([row.pid]).collect::<Vec<_>>()

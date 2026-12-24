@@ -914,6 +914,15 @@ fn only_what_somebody_has_open_keeps_a_merged_worktree() {
     expect(vec![shell(), run(70, 60, "node")], Status::InUse, "zsh is open in it");
     expect(vec![shell(), run(70, 1, "node")], Status::InUse, "zsh is open in it");
     expect(vec![run(60, 1, "vim"), run(70, 1, "node")], Status::InUse, "vim is open in it");
+    // Somebody set these up to keep running.
+    let service = RawProcess { service: Some(true), ..run(70, 1, "node") };
+    expect(vec![service], Status::InUse, "node is open in it");
+    let pm2 = RawProcess {
+        args: vec!["PM2 v5: God Daemon (/home/me/.pm2)".into()],
+        cwd: None,
+        ..run(50, 1, "PM2")
+    };
+    expect(vec![pm2, run(70, 50, "node")], Status::InUse, "node is open in it");
     let agent = run(80, 70, "claude");
     expect(vec![run(70, 1, "node"), agent], Status::InUse, "Claude Code is open in it");
 }

@@ -44,7 +44,7 @@ The first row that matches wins.
 | Probably done | No changed or untracked files, every commit is on a remote branch, not locked, and idle for 3 days | Whatever started it is gone, nothing is connected, and it has run for over 24 hours or its folder was deleted |
 | Unknown | Everything else | Everything else |
 
-A clean worktree whose commits are all in a merged pull request is probably done at once, unless an agent, editor, shell or a program someone still has open is running in it.
+A clean worktree whose commits are all in a merged pull request is probably done at once, unless an agent, editor, shell, service or a program someone still has open is running in it.
 
 | Status | Container | Volume |
 | --- | --- | --- |
