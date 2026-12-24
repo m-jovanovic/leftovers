@@ -49,29 +49,39 @@ fail_if_cleaning() {
     done
 }
 
-# Asks now, so that nobody waits for a download first. Closes nothing yet.
-ask_to_close() {
+# This script itself may be coming in through stdin, so ask the terminal.
+can_ask() { (: </dev/tty) 2>/dev/null; }
+
+# Stops now if it would have to stop after the download anyway.
+fail_if_stuck() {
     running >/dev/null || return 0
     fail_if_cleaning
-    # This script itself may be coming in through stdin, so ask the terminal.
-    if ! (: </dev/tty) 2>/dev/null; then
+    can_ask ||
         fail "it is open. Choose Quit Leftovers from its icon in the tray or menu bar, then run this again."
+}
+
+# $1 is the app and $2 the command-line tool next to it.
+stop_if_latest() {
+    if [ -x "$1" ] && [ "$("$2" --version 2>/dev/null </dev/null)" = "leftovers $version" ]; then
+        say "You already have the latest version, Leftovers $version. Nothing to do."
+        exit 0
     fi
-    printf 'Leftovers is open. Close it and continue? [Y/n] ' >/dev/tty
+}
+
+# Comes last, when everything is ready to take its place.
+close() {
+    running >/dev/null || return 0
+    fail_if_stuck
+    printf 'Leftovers %s is ready. Close Leftovers and update now? [Y/n] ' "$version" >/dev/tty
     read -r answer </dev/tty || answer=n
     case $answer in
-        '' | [Yy] | [Yy][Ee][Ss]) was_open=yes ;;
+        '' | [Yy] | [Yy][Ee][Ss]) ;;
         *)
             say "Nothing was changed."
             exit 0
             ;;
     esac
-}
-
-close() {
-    running >/dev/null || return 0
-    # It was opened after the question.
-    [ -n "$was_open" ] || fail "it was opened in the meantime. Run this again."
+    was_open=yes
     fail_if_cleaning
     say "Closing Leftovers"
     for pid in $(running); do
@@ -128,6 +138,10 @@ install_macos() {
         mkdir -p "$folder"
     fi
 
+    programs=$folder/Leftovers.app/Contents/MacOS
+    stop_if_latest "$programs/leftovers-app" "$programs/leftovers"
+    fail_if_stuck
+
     download "Leftovers_${version}_universal.dmg" "$work/leftovers.dmg" "$macos_sha256"
     mkdir "$work/image"
     hdiutil attach -quiet -nobrowse -readonly -mountpoint "$work/image" "$work/leftovers.dmg" </dev/null ||
@@ -153,11 +167,14 @@ install_linux() {
     data=${XDG_DATA_HOME:-$HOME/.local/share}
     bin=$HOME/.local/bin
     folder=$data/leftovers
+    stop_if_latest "$folder/bin/leftovers-app" "$folder/bin/leftovers"
     for name in leftovers leftovers-app; do
         if [ -e "$bin/$name" ] && [ ! -L "$bin/$name" ]; then
             fail "$bin/$name exists and is not from this installer."
         fi
     done
+
+    fail_if_stuck
 
     download "Leftovers_${version}_x86_64.AppImage" "$work/leftovers.AppImage" "$linux_sha256"
     chmod +x "$work/leftovers.AppImage"
@@ -205,7 +222,6 @@ main() {
     work=$(mktemp -d)
     trap clean_up EXIT
     trap 'exit 1' HUP INT TERM
-    ask_to_close
     case $(uname -s) in
         Darwin) install_macos ;;
         Linux) install_linux ;;

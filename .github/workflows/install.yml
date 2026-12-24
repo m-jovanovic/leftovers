@@ -17,6 +17,8 @@ jobs:
     timeout-minutes: 10
     env:
       SCRIPTS: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}
+      # The scripts as they installed 0.1.0, to have something to update.
+      OLD: https://raw.githubusercontent.com/${{ github.repository }}/98062fa840ea87e21484dab2d9a5109cbd8e1e1c
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,12 +45,13 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           set -x
-          curl -fsSL "$SCRIPTS/install.sh" | sh
+          version=$(sed -n 's/^version=//p' install.sh)
+          curl -fsSL "$OLD/install.sh" | sh
           if [ "$RUNNER_OS" = Linux ]; then
-            ~/.local/bin/leftovers --version
+            tool=~/.local/bin/leftovers
             ~/.local/bin/leftovers-app > /dev/null 2>&1 &
           else
-            /Applications/Leftovers.app/Contents/MacOS/leftovers --version
+            tool=/Applications/Leftovers.app/Contents/MacOS/leftovers
           fi
           sleep 5
           first=$(pgrep -x leftovers-app)
@@ -60,6 +63,10 @@ jobs:
           sleep 5
           second=$(pgrep -x leftovers-app)
           [ "$second" != "$first" ]
+          [ "$($tool --version)" = "leftovers $version" ]
+          # Nothing to do, so nothing to ask, also while it is open.
+          curl -fsSL "$SCRIPTS/install.sh" | sh | grep "already have the latest"
+          [ "$(pgrep -x leftovers-app)" = "$second" ]
 
       # In the PowerShell that comes with Windows.
       - name: Install, and update an open app, on Windows
@@ -67,8 +74,7 @@ jobs:
         shell: powershell
         run: |
           $script = irm "$env:SCRIPTS/install.ps1"
-          $script | iex
-          & "$env:LOCALAPPDATA\Programs\Leftovers\leftovers.exe" --version
+          irm "$env:OLD/install.ps1" | iex
           Start-Sleep 5
           $first = (Get-Process leftovers-app).Id
           # Nobody to ask: the app stays open.
@@ -84,4 +90,13 @@ jobs:
           $answer = ''
           $asks | iex
           Start-Sleep 5
-          if ((Get-Process leftovers-app).Id -eq $first) { throw 'It did not open the new one.' }
+          $second = (Get-Process leftovers-app).Id
+          if ($second -eq $first) { throw 'It did not open the new one.' }
+          $version = [regex]::Match($script, "version = '(.+)'").Groups[1].Value
+          $installed = & "$env:LOCALAPPDATA\Programs\Leftovers\leftovers.exe" --version
+          if ($installed -ne "leftovers $version") { throw "It installed $installed." }
+          # Nothing to do, so nothing to ask, also while it is open.
+          $said = $script | iex 6>&1 | Out-String
+          $said
+          if ($said -notmatch 'already have the latest') { throw 'It did not notice.' }
+          if ((Get-Process leftovers-app).Id -ne $second) { throw 'It closed the app.' }

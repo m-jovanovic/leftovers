@@ -27,6 +27,23 @@
         @(Get-Process leftovers-app -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session })
     }
 
+    function Get-Folder {
+        $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Leftovers'
+        (Get-ItemProperty $key -ErrorAction SilentlyContinue).InstallLocation
+    }
+
+    function Test-Latest {
+        $folder = Get-Folder
+        if (-not $folder -or -not (Test-Path (Join-Path $folder 'leftovers-app.exe'))) {
+            return $false
+        }
+        try {
+            (& (Join-Path $folder 'leftovers.exe') --version) -eq "leftovers $version"
+        } catch {
+            $false # Damaged, so install it again.
+        }
+    }
+
     # A cleanup gets to finish: its commands are children of the app.
     function Assert-NotCleaning {
         foreach ($app in Get-Running) {
@@ -62,17 +79,16 @@
             throw 'it needs 64-bit Windows.'
         }
 
-        # Asks now, so that nobody waits for a download first.
-        $wasOpen = (Get-Running).Count -gt 0
-        if ($wasOpen) {
+        if (Test-Latest) {
+            Write-Host "You already have the latest version, Leftovers $version. Nothing to do."
+            return
+        }
+
+        # Stops now if it would have to stop after the download anyway.
+        if ((Get-Running).Count -gt 0) {
             Assert-NotCleaning
             if (-not $canAsk) {
                 throw "it is open. $quitFirst"
-            }
-            $answer = Read-Host 'Leftovers is open. Close it and continue? [Y/n]'
-            if ($answer -notmatch '^\s*(y|yes)?\s*$') {
-                Write-Host 'Nothing was changed.'
-                return
             }
         }
 
@@ -92,7 +108,16 @@
             throw 'the download is not the file that was released. Nothing was changed.'
         }
 
-        if ($wasOpen) {
+        # Comes last, when everything is ready.
+        if ((Get-Running).Count -gt 0) {
+            if (-not $canAsk) {
+                throw "it is open. $quitFirst"
+            }
+            $answer = Read-Host "Leftovers $version is ready. Close Leftovers and update now? [Y/n]"
+            if ($answer -notmatch '^\s*(y|yes)?\s*$') {
+                Write-Host 'Nothing was changed.'
+                return
+            }
             Close-Running
         }
         # /S installs without asking, and stops if Leftovers is open.
@@ -104,8 +129,7 @@
             throw "the installer ended with $($run.ExitCode). You can download it from $page"
         }
 
-        $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Leftovers'
-        $folder = (Get-ItemProperty $key).InstallLocation
+        $folder = Get-Folder
         Write-Host "Installed Leftovers $version in $folder."
         Start-Process (Join-Path $folder 'leftovers-app.exe')
         Write-Host 'Its icon is in the taskbar corner.'
