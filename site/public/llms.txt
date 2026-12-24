@@ -21,7 +21,7 @@ Do not use it:
 
 How to call it, as an agent:
 
-1. Check whether `leftovers` is installed with `leftovers --version`. If it is not, look where the app puts it: `%LOCALAPPDATA%\Programs\Leftovers` on Windows, inside `Leftovers.app` on macOS, `~/.local/bin` on Linux. If it is nowhere, ask the person before you install anything. From a clone of the repository, `cargo install --path crates/scanner` installs it. It needs git and the current stable Rust.
+1. Check whether `leftovers` is installed with `leftovers --version`. The app's installer sets this command up, but a terminal that was open before does not know it yet. On macOS and Linux, also look in `~/.local/bin`. If it is nowhere, ask the person before you install anything. From a clone of the repository, `cargo install --path crates/scanner` installs it. It needs git and the current stable Rust.
 2. Run `leftovers --root <folder> --json`. Repeat `--root` for more folders. This only reads, prints one JSON document and exits.
 3. Read `projects[].worktrees`, `projects[].processes`, `projects[].docker.containers`, `projects[].docker.volumes`, and `other` for containers and volumes without a project. Each item has a `status` (`in_use`, `probably_done` or `unknown`) and a `reason`. Read `warnings` too, because it says what could not be read.
 4. Add `--github` only if the person agrees. It asks GitHub about merged pull requests through their own `gh`, and it is the only network call of the command-line tool.

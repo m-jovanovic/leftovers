@@ -82,7 +82,7 @@
 <li><b>See what you get back.</b> The top of the window adds up the disk space, ports and memory that clearing would free.</li>
 <li><b>Narrow it down.</b> Filter by status, type, agent or project, or search.</li>
 <li><b>Pick many at once.</b> Select rows, or a whole project, and clean them up together.</li>
-<li><b>Or hand the list to an agent.</b> It opens Claude Code, Codex or Cursor with a prompt filled in. Nothing is sent until you press Enter there.</li>
+<li><b>Or hand the list to an agent.</b> It opens Claude Desktop, Claude CLI or Codex with a prompt filled in, or copies the prompt for any other agent. Nothing is sent until you press Enter there.</li>
 </ul>
 </section>
 
@@ -120,7 +120,7 @@
 
 <section class="get" id="get">
 <h2>Get Leftovers</h2>
-<p>The <a href="#install">command at the top</a> installs the app for you alone, without administrator rights, and checks the download first. Run it again to update.</p>
+<p>The <a href="#install">command at the top</a> installs the app for you alone, without administrator rights, and checks the download first. The <code>leftovers</code> command line tool comes with it, and works in a new terminal. Run the command again to update.</p>
 <dl class="card">
 <div><dt>Windows</dt><dd>64-bit, built for x64. The app opens when it is installed.</dd></div>
 <div><dt>macOS</dt><dd>12 or newer, on Apple silicon and Intel. Tested on Apple silicon only. The app opens when it is installed.</dd></div>
@@ -148,6 +148,7 @@ leftovers --root ~/code --json</code></pre>
 <details><summary>Does it see worktrees inside WSL?</summary><p>No. On Windows, worktrees and processes inside WSL are not scanned.</p></details>
 <details><summary>Why is my squash-merged branch unknown?</summary><p>Its own commits are on no remote branch, so they look unpushed. Switch on the GitHub check, and a merged pull request settles it.</p></details>
 <details><summary>Which folders does it search?</summary><p>The folders you choose, the folders where Codex and Cursor keep their worktrees, and the repositories around running processes and containers.</p></details>
+<details><summary>How do I remove it?</summary><p>On Windows, in Settings &gt; Apps. On macOS and Linux, run <code>curl -fsSL https://getleftovers.dev/install.sh | sh -s uninstall</code></p></details>
 </div>
 </section>
 </main>

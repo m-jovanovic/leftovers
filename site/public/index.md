@@ -41,7 +41,7 @@ If something cannot be read or proven, the item is unknown. "Probably done" is a
 
 The window says how much disk space, how many ports and how much memory you get back by clearing what is probably done. The disk space is that of worktrees and volumes.
 
-The window filters by status, type, agent and project, and has a search. You can select many items at once, to clean them up together or to hand the list to Claude Code, Codex or Cursor. Handing off opens the agent with a prompt filled in. Nothing is sent until you press Enter there. The prompt tells the agent not to remove or stop anything before you say yes.
+The window filters by status, type, agent and project, and has a search. You can select many items at once, to clean them up together or to hand the list to an agent. The menu offers Claude Desktop, Claude CLI and Codex, if they are installed, and opens the one you choose with a prompt filled in. "Copy prompt" is there for any other agent. Nothing is sent until you press Enter there. The prompt tells the agent not to remove or stop anything before you say yes.
 
 ## Cleaning up
 
@@ -79,7 +79,13 @@ It installs the app for you alone, without administrator rights or sudo, and che
 - **macOS**: 12 or newer, on Apple silicon and Intel. Tested on Apple silicon only. The app opens when it is installed.
 - **Linux**: x86_64 with glibc 2.35 or newer, such as Ubuntu 22.04. Open it from the applications menu.
 
-The `leftovers` command-line tool comes with the app, but is not on your `PATH` on Windows and macOS: it is in `%LOCALAPPDATA%\Programs\Leftovers`, and inside `Leftovers.app`. On Linux it is linked from `~/.local/bin`.
+The `leftovers` command-line tool comes with the app and works in a new terminal. On Windows, the installer adds its folder to your `PATH`. On macOS and Linux, the script links it in `~/.local/bin`, and adds one line to your shell's file if that folder is not on your `PATH`.
+
+To remove Leftovers on Windows, use Settings > Apps. On macOS and Linux:
+
+```sh
+curl -fsSL https://getleftovers.dev/install.sh | sh -s uninstall
+```
 
 The installers are not signed yet, so Windows and macOS warn about one that you download in a browser.
 
