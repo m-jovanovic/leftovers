@@ -273,7 +273,8 @@ fn a_missing_folder_only_drops_the_record() {
     let plan = plan_for(&gone()).unwrap();
     assert_eq!(plan.steps.len(), 1);
     assert_eq!(plan.steps[0].args[2..4], ["worktree", "remove"]);
-    assert!(plan.warning.unwrap().contains("drive"));
+    let warning = plan.warning.unwrap();
+    assert!(warning.contains("moved or on a drive"), "{warning}");
     refuses(Worktree { locked: true, ..gone() }, "locked");
     let reason = "Folder is gone, with 1 commit on no branch";
     refuses(Worktree { reason: reason.into(), ..gone() }, reason);

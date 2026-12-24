@@ -269,8 +269,8 @@ impl Plan {
             .push(Action::RemoveWorktree { project: project.clone(), worktree: worktree.clone() });
         if worktree.folder_missing {
             self.warning = Some(
-                "Git forgets this worktree. Only do this if its folder is gone for good, not on a \
-                 drive that is not connected."
+                "Git forgets this worktree. Only do this if its folder is gone for good, not \
+                 moved or on a drive that is not connected."
                     .into(),
             );
             return Ok(());
@@ -617,6 +617,25 @@ impl Plan {
         };
         if let Some(process) = snapshot.processes.iter().find(runs_from) {
             return Err(format!("{} is running from it", process.name));
+        }
+        // An editor or a server can have been given a file in it. The folder
+        // itself says little: terminals keep where they once started.
+        let is_inside = |arg: &str| {
+            let file = Path::new(arg);
+            file.is_absolute() && {
+                let file = normalize(file);
+                file != *path && contains(path, &file) && file.exists()
+            }
+        };
+        let uses_file = |process: &&processes::RawProcess| {
+            let mut args = process.args.iter();
+            !planned.contains(&process.pid)
+                && args.any(|arg| {
+                    is_inside(arg) || arg.split_once('=').is_some_and(|(_, value)| is_inside(value))
+                })
+        };
+        if let Some(process) = snapshot.processes.iter().find(uses_file) {
+            return Err(format!("{} uses a file in it", process.name));
         }
         if !now.folder_missing {
             folder::check(path)?;

@@ -35,6 +35,8 @@ impl Sandbox {
             unsafe {
                 std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
                 std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+                // On another machine, so nothing here ever asks a real Docker.
+                std::env::set_var("DOCKER_HOST", "tcp://docker.invalid:1");
             }
         });
         let dir = tempfile::tempdir().unwrap();
@@ -316,6 +318,26 @@ fn a_program_that_was_started_inside_ends_it() {
     drop(program);
     run(&plan, |_| ()).unwrap();
     assert!(!path.exists());
+}
+
+#[test]
+fn a_program_that_uses_a_file_inside_ends_it() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("fix");
+    let plan = sandbox.plan(&path);
+    // Such as "node /code/fix/server.js", started from somewhere else.
+    let program = Command::new(std::env::current_exe().unwrap())
+        .args(SLEEPER)
+        .arg(path.join("a.txt"))
+        .env("LEFTOVERS_TEST_SLEEPER", "1")
+        .current_dir(&sandbox.root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn();
+    let program = Running(program.unwrap());
+    refuses(&plan, "uses a file in it");
+    drop(program);
+    run(&plan, |_| ()).unwrap();
 }
 
 /// Windows has no shell here that starts something and leaves it behind.
