@@ -63,14 +63,14 @@
 <li class="k2"><code>kill 48213 48228 48229 48230</code></li>
 <li class="k3"><code>docker rm checkout-address-form-db-1</code></li>
 </ol>
-<ul class="warn"><li class="k1">Everything in the worktree folder is deleted for good, also files that git ignores, such as .env.</li><li class="k3">Anything written inside the container is lost.</li></ul>
+<ul class="warn"><li class="k1">Everything in the worktree folder is deleted for good, also files that git ignores, such as .env. Branch claude/fix-cart-rounding is deleted too. Its commits are in pull request #431.</li><li class="k3">Anything written inside the container is lost.</li></ul>
 </div></div>
 <p class="note">A drawing of the app with made-up data. It runs nothing.</p>
 </section>
 
 <section class="shots">
 <h2>One window for all of it</h2>
-<figure><picture><source media="(prefers-color-scheme: dark)" srcset="/screenshots/window-dark-880.webp 880w, /screenshots/window-dark-1760.webp 1760w" sizes="(max-width: 860px) 92vw, 720px"><img src="/screenshots/window-light-880.webp" srcset="/screenshots/window-light-880.webp 880w, /screenshots/window-light-1760.webp 1760w" sizes="(max-width: 860px) 92vw, 720px" width="1760" height="1360" loading="lazy" decoding="async" alt="The Leftovers window. A yellow banner says 11 leftovers are probably done. Below it, worktrees, dev servers and containers are grouped by project, each with its status and the reason."></picture><figcaption>The real app, showing made-up data.</figcaption></figure>
+<figure><video class="light" controls muted loop playsinline preload="none" width="1760" height="1360" poster="/screenshots/window-light-880.webp" aria-label="Silent recording of the app, 18 seconds: rows are ticked, the hand-off menu opens, a cleanup is reviewed and run, and the result is shown."><source src="/screenshots/demo-light.mp4" type="video/mp4"></video><video class="dark" controls muted loop playsinline preload="none" width="1760" height="1360" poster="/screenshots/window-dark-880.webp" aria-label="Silent recording of the app, 18 seconds: rows are ticked, the hand-off menu opens, a cleanup is reviewed and run, and the result is shown."><source src="/screenshots/demo-dark.mp4" type="video/mp4"></video><figcaption>The real app, showing made-up data. 18 seconds, no sound.</figcaption></figure>
 <ul>
 <li><b>Narrow it down.</b> Filter by status, type, agent or project, or search.</li>
 <li><b>Pick many at once.</b> Select rows, or a whole project, and clean them up together.</li>

@@ -116,8 +116,10 @@ section:not(.hero, .demo) { padding: clamp(64px, 9vw, 116px) var(--gutter) 0; }
 .shots h2 { grid-column: 1 / -1; }
 figure { margin: 0; }
 img { max-width: 100%; }
-picture img { display: block; width: 100%; height: auto; border-radius: 18px; box-shadow: 0 0 0 1px var(--line), 0 24px 60px -24px #14232b59; }
+picture img, video { display: block; width: 100%; height: auto; border-radius: 18px; box-shadow: 0 0 0 1px var(--line), 0 24px 60px -24px #14232b59; }
 figcaption { margin-top: 14px; font-size: 15px; color: var(--soft); }
+video.dark { display: none; }
+@media (prefers-color-scheme: dark) { video.light { display: none; } video.dark { display: block; } }
 .shots ul { list-style: none; }
 .shots li { padding: 20px 0; color: var(--soft); }
 .shots li + li { border-top: 1px solid var(--line); }
