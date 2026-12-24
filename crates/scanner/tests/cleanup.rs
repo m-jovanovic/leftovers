@@ -357,15 +357,26 @@ fn stops_what_was_abandoned_inside() {
     let pid: u32 = String::from_utf8_lossy(&output.stdout).trim().parse().unwrap();
 
     // It is left out of the scan in its first seconds.
-    let mut report = sandbox.scan(&processes::snapshot());
+    let mut seen = processes::snapshot();
+    let mut report = sandbox.scan(&seen);
     for _ in 0..50 {
         if !report.projects[0].processes.is_empty() {
             break;
         }
         std::thread::sleep(Duration::from_millis(200));
-        report = sandbox.scan(&processes::snapshot());
+        seen = processes::snapshot();
+        report = sandbox.scan(&seen);
     }
     let found = &report.projects[0].worktrees[0];
+    let program = seen.processes.iter().find(|process| process.pid == pid).unwrap();
+    if program.service == Some(true) {
+        // The tests run in a service, as on GitHub's Linux machines, so all
+        // they start counts as part of it and has to stay.
+        assert_eq!(found.status, leftovers::model::Status::InUse, "{}", found.reason);
+        assert!(plan(&report, &Target::Worktree(path)).is_err());
+        assert!(Command::new("kill").arg(pid.to_string()).status().unwrap().success());
+        return;
+    }
     assert_eq!(found.status, leftovers::model::Status::ProbablyDone, "{}", found.reason);
 
     let plan = plan(&report, &Target::Worktree(path.clone())).unwrap();
