@@ -68,6 +68,15 @@ jobs:
           curl -fsSL "$SCRIPTS/install.sh" | sh | grep "already have the latest"
           [ "$(pgrep -x leftovers-app)" = "$second" ]
 
+          # As the app itself does it: agreed to in its window, nobody to ask.
+          python3 .github/answer.py y sh -c 'curl -fsSL "$OLD/install.sh" | sh'
+          sleep 5
+          [ "$($tool --version)" = "leftovers 0.1.0" ]
+          curl -fsSL "$SCRIPTS/install.sh" | LEFTOVERS_UPDATE=yes sh
+          sleep 5
+          [ "$($tool --version)" = "leftovers $version" ]
+          pgrep -x leftovers-app
+
       # In the PowerShell that comes with Windows.
       - name: Install, and update an open app, on Windows
         if: runner.os == 'Windows'
@@ -100,3 +109,15 @@ jobs:
           $said
           if ($said -notmatch 'already have the latest') { throw 'It did not notice.' }
           if ((Get-Process leftovers-app).Id -ne $second) { throw 'It closed the app.' }
+
+          # As the app itself does it: agreed to in its window, nobody to ask.
+          (irm "$env:OLD/install.ps1") -replace '(\$canAsk = .+)', '$1 -or $true' | iex
+          Start-Sleep 5
+          $tool = "$env:LOCALAPPDATA\Programs\Leftovers\leftovers.exe"
+          if ((& $tool --version) -ne 'leftovers 0.1.0') { throw 'The old one is not back.' }
+          $env:LEFTOVERS_UPDATE = 'yes'
+          powershell -NoProfile -Command "irm $env:SCRIPTS/install.ps1 | iex"
+          if ($LASTEXITCODE -ne 0) { throw "It ended with $LASTEXITCODE." }
+          Start-Sleep 5
+          if ((& $tool --version) -ne "leftovers $version") { throw 'It did not update.' }
+          Get-Process leftovers-app

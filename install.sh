@@ -56,7 +56,7 @@ can_ask() { (: </dev/tty) 2>/dev/null; }
 fail_if_stuck() {
     running >/dev/null || return 0
     fail_if_cleaning
-    can_ask ||
+    [ -n "$agreed" ] || can_ask ||
         fail "it is open. Choose Quit Leftovers from its icon in the tray or menu bar, then run this again."
 }
 
@@ -72,8 +72,12 @@ stop_if_latest() {
 close() {
     running >/dev/null || return 0
     fail_if_stuck
-    printf 'Leftovers %s is ready. Close Leftovers and update now? [Y/n] ' "$version" >/dev/tty
-    read -r answer </dev/tty || answer=n
+    if [ -n "$agreed" ]; then
+        answer=yes
+    else
+        printf 'Leftovers %s is ready. Close Leftovers and update now? [Y/n] ' "$version" >/dev/tty
+        read -r answer </dev/tty || answer=n
+    fi
     case $answer in
         '' | [Yy] | [Yy][Ee][Ss]) ;;
         *)
@@ -219,6 +223,9 @@ install_linux() {
 main() {
     has curl || fail "it needs curl."
     mounted='' staged='' was_open=''
+    # Set by the app, when someone pressed "Update and restart" in it.
+    agreed=${LEFTOVERS_UPDATE:-}
+    unset LEFTOVERS_UPDATE
     work=$(mktemp -d)
     trap clean_up EXIT
     trap 'exit 1' HUP INT TERM

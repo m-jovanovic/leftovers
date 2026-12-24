@@ -71,6 +71,9 @@
         }
     }
 
+    # Set by the app, when someone pressed "Update and restart" in it.
+    $agreed = [bool]$env:LEFTOVERS_UPDATE
+    $env:LEFTOVERS_UPDATE = $null
     # Someone is there to read and answer.
     $canAsk = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
     $work = $null
@@ -87,7 +90,7 @@
         # Stops now if it would have to stop after the download anyway.
         if ((Get-Running).Count -gt 0) {
             Assert-NotCleaning
-            if (-not $canAsk) {
+            if (-not $agreed -and -not $canAsk) {
                 throw "it is open. $quitFirst"
             }
         }
@@ -110,10 +113,12 @@
 
         # Comes last, when everything is ready.
         if ((Get-Running).Count -gt 0) {
-            if (-not $canAsk) {
+            if (-not $agreed -and -not $canAsk) {
                 throw "it is open. $quitFirst"
             }
-            $answer = Read-Host "Leftovers $version is ready. Close Leftovers and update now? [Y/n]"
+            $answer = if (-not $agreed) {
+                Read-Host "Leftovers $version is ready. Close Leftovers and update now? [Y/n]"
+            }
             if ($answer -notmatch '^\s*(y|yes)?\s*$') {
                 Write-Host 'Nothing was changed.'
                 return
@@ -135,6 +140,11 @@
         Write-Host 'Its icon is in the taskbar corner.'
     } catch {
         $message = "Leftovers was not installed: $_"
+        if ($agreed) {
+            # The app shows this line.
+            Write-Host $message
+            exit 1
+        }
         if (-not $canAsk) {
             # A script that runs this one has to notice.
             throw $message
