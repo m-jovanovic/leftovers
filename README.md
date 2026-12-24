@@ -17,11 +17,11 @@ Leftovers finds the ones that are still there, and tells you which are probably 
 [Try it](#try-it) · [What it finds](#what-it-finds) · [Safety](#it-never-surprises-you) · [Command line](#command-line) · [Known limits](#known-limits)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/window-dark.png">
-  <img src="docs/window-light.png" width="880" alt="The Leftovers window. The heading says 11 leftovers are probably done. Below it, worktrees, dev servers and containers are grouped by project, each marked probably done, unknown or in use, with the reason next to it.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.gif">
+  <img src="docs/demo-light.gif" width="880" alt="A recording of Leftovers. Four rows marked probably done are ticked, the Hand off menu opens with Claude Code, Codex and Cursor, then the cleanup panel shows the exact commands, runs them after a click and lists what was freed.">
 </picture>
 
-<sub>The real app, showing made-up data.</sub>
+<sub>The real app, cleaning up made-up data.</sub>
 
 </div>
 
@@ -36,11 +36,21 @@ Leftovers finds the ones that are still there, and tells you which are probably 
 
 Everything is grouped by project and marked **in use**, **probably done** or **unknown**, with the reason beside it: "Pull request #418 was merged", "4 uncommitted files, idle 9 days". When something cannot be read or proven, it says unknown.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/window-dark.png">
+  <img src="docs/window-light.png" width="880" alt="The Leftovers window. The heading says 11 leftovers are probably done. Below it, worktrees, dev servers and containers are grouped by project, each marked probably done, unknown or in use, with the reason next to it.">
+</picture>
+
+Search it, or filter by status, type, agent and project.
+
 It lives in the tray. It searches the folders you choose, the folders where Codex and Cursor keep their worktrees, and the repositories around running processes and containers.
 
-## Clean up when you say so
+## Clean up, or hand it off
 
-For a worktree, process, container or volume, the app shows the exact commands and what cannot be undone. Untick what you want to keep, then click.
+Tick one item, a range with <kbd>Shift</kbd>, or a whole project. Then choose:
+
+- **Clean up** shows the exact commands and what cannot be undone. Untick what you want to keep, then click to run the rest. At the end you see what you got back, such as ports and memory.
+- **Hand off** opens Claude Code, Codex or Cursor with the list and the reasons filled in. The prompt asks the agent to look first and to wait for your yes. Nothing is sent until you press Enter there. For any other agent, copy it as a prompt.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/cleanup-dark.png">
@@ -146,6 +156,7 @@ If something cannot be read or proven, the item is unknown. "Probably done" is a
 - A container is linked to a project by its Compose or dev container labels, or by a folder it mounts. Without those it is listed without a project.
 - If you moved a project, its old containers look as if their folder was deleted.
 - On Windows, worktrees and processes inside WSL are not scanned, and containers started from a folder inside WSL are listed without a project.
+- Handing off to Claude Code works once you have used it in a terminal, and Codex needs its desktop app. If the list is too long for a link, you paste it yourself.
 - On some Linux desktops, such as GNOME with the AppIndicator extension, a click on the tray icon opens its menu. Choose Open Leftovers there. Desktops without tray icons get only the window, and closing it quits the app.
 
 </details>
