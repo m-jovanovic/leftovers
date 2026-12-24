@@ -115,7 +115,9 @@ mod system {
     pub fn show_other(folder: &Path) -> bool {
         let ask = || -> io::Result<bool> {
             let mut stream = UnixStream::connect(socket(folder))?;
-            stream.set_read_timeout(Some(ANSWER_TIME))?;
+            // macOS refuses this once the other side has answered and hung up.
+            // Then the answer is there, and reading it does not wait.
+            let _ = stream.set_read_timeout(Some(ANSWER_TIME));
             let mut answer = [NO];
             stream.read_exact(&mut answer)?;
             Ok(answer == [YES])
