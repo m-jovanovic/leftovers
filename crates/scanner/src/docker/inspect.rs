@@ -19,6 +19,8 @@ pub struct RawContainer {
     pub created_at: Option<i64>,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
+    /// Started with `--rm`.
+    pub removes_itself: bool,
     /// The folder its labels name, as this system spells it.
     pub folder: Option<PathBuf>,
     /// Folders and files of this machine that it can see.
@@ -72,6 +74,7 @@ struct ContainerJson {
     created: Option<String>,
     state: Option<StateJson>,
     config: Option<ConfigJson>,
+    host_config: Option<HostJson>,
     /// Podman only.
     image_name: Option<String>,
     /// Podman only: keeps the network of a pod open.
@@ -94,6 +97,12 @@ struct StateJson {
 struct ConfigJson {
     image: Option<String>,
     labels: Option<Labels>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct HostJson {
+    auto_remove: Option<bool>,
 }
 
 type Labels = HashMap<String, Option<String>>;
@@ -210,6 +219,7 @@ pub fn container(json: Value) -> Option<RawContainer> {
         created_at: when(json.created),
         started_at: when(state.started_at),
         finished_at: when(state.finished_at),
+        removes_itself: json.host_config.is_some_and(|host| host.auto_remove == Some(true)),
         folder,
         binds,
         volumes,
@@ -351,6 +361,17 @@ mod tests {
             assert_eq!(found.recipe.as_deref(), Some(&files[..]));
         }
         assert!(!format!("{found:?}").contains("hunter2"));
+    }
+
+    #[test]
+    fn knows_a_container_that_removes_itself() {
+        let removes_itself = |host: Value| {
+            let json = json!({ "Id": "a", "Mounts": [], "HostConfig": host });
+            container(json).unwrap().removes_itself
+        };
+        assert!(removes_itself(json!({ "AutoRemove": true })));
+        assert!(!removes_itself(json!({ "AutoRemove": false })));
+        assert!(!removes_itself(json!({})) && !removes_itself(json!(null)));
     }
 
     #[test]

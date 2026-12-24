@@ -145,6 +145,14 @@ fn a_deleted_folder_is_told_from_one_that_cannot_be_seen() {
     let outside = disk.one(compose("db", State::Running, disk.outside().join("x").join("y")));
     assert_eq!((outside.status, outside.folder_missing), (Status::InUse, false));
 
+    // A path inside the container that Compose was run in.
+    if cfg!(unix) {
+        for inside in ["/leftovers-no-such-app", "/usr/src/leftovers-no-such-app"] {
+            let running = disk.one(compose("db", State::Running, inside.into()));
+            assert_eq!((running.status, running.folder_missing), (Status::InUse, false));
+        }
+    }
+
     assert!(holds_drives(Path::new("/Volumes")) && holds_drives(Path::new("/media/me")));
     assert!(!holds_drives(Path::new("/home/me")));
 }

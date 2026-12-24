@@ -393,6 +393,7 @@ fn container(name: &str, image: &str, status: Status, reason: &str) -> Container
         reason: reason.into(),
         agent: Agent::Unknown,
         running: false,
+        removes_itself: false,
         created_at: None,
         changed_at: None,
         folder: None,

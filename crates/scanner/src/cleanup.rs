@@ -6,6 +6,7 @@
 //! runs. Any difference, and anything unclear, ends it.
 
 use std::{
+    cell::RefCell,
     collections::HashSet,
     path::{Component, Path, PathBuf},
     process::Command,
@@ -109,7 +110,7 @@ enum Action {
     RemoveContainer(Container),
     RemoveWorktree { project: PathBuf, worktree: Worktree },
     DeleteBranch { project: PathBuf, branch: String },
-    RemoveVolume(String),
+    RemoveVolume(Volume),
 }
 
 impl Step {
@@ -152,7 +153,9 @@ impl Action {
             }
             Self::StopContainer(container) => Step::new("docker", words(&["stop", &container.id])),
             Self::RemoveContainer(container) => Step::new("docker", words(&["rm", &container.id])),
-            Self::RemoveVolume(name) => Step::new("docker", words(&["volume", "rm", name])),
+            Self::RemoveVolume(volume) => {
+                Step::new("docker", words(&["volume", "rm", &volume.name]))
+            }
             Self::RemoveWorktree { project, worktree } => {
                 let (project, path) = (text(project)?, text(&worktree.path)?);
                 Step::new("git", words(&["-C", &project, "worktree", "remove", &path]))
@@ -199,9 +202,14 @@ pub fn plan(report: &Report, target: &Target) -> Result<Plan, String> {
             let container = containers_in(report).find(|row| row.id == *id).ok_or(NOT_FOUND)?;
             plan.title = format!("Remove container {}", container.name);
             plan.actions.extend(remove_container(container)?);
-            plan.warning = Some(
-                "Files that exist only inside the container are deleted. Its volumes stay.".into(),
-            );
+            let volumes = match goes_when_stopped(container) {
+                true => {
+                    "Docker removes it as soon as it stops, with its volumes that have no name."
+                }
+                false => "Its volumes stay.",
+            };
+            plan.warning =
+                Some(format!("Files that exist only inside the container are deleted. {volumes}"));
         }
         Target::Volume(name) => {
             let volume = volumes_in(report).find(|row| row.name == *name).ok_or(NOT_FOUND)?;
@@ -210,7 +218,7 @@ pub fn plan(report: &Report, target: &Target) -> Result<Plan, String> {
                 return Err("Its name is not one that Docker gives".into());
             }
             plan.title = format!("Delete volume {name}");
-            plan.actions.push(Action::RemoveVolume(name.clone()));
+            plan.actions.push(Action::RemoveVolume(volume.clone()));
             plan.warning = Some("All data in it is deleted for good.".into());
         }
     }
@@ -256,6 +264,13 @@ impl Plan {
             containers_in(report).filter(|row| row.worktree_path.as_deref() == Some(path))
         {
             match container.status {
+                Status::ProbablyDone if goes_when_stopped(container) => {
+                    return Err(format!(
+                        "Container {} runs in it, and its data goes when it stops. Remove the \
+                         container first",
+                        container.name
+                    ));
+                }
                 Status::ProbablyDone => self.actions.extend(remove_container(container)?),
                 // One that is not running loses nothing with the folder.
                 _ if !container.running => {}
@@ -375,6 +390,11 @@ fn stop(row: &Process) -> Result<Action, String> {
     Ok(Action::StopProcess { name: row.name.clone(), members })
 }
 
+/// Then "docker rm" has nothing left to do, and would fail.
+fn goes_when_stopped(container: &Container) -> bool {
+    container.running && container.removes_itself
+}
+
 fn remove_container(container: &Container) -> Result<Vec<Action>, String> {
     if container.status == Status::InUse {
         return Err(format!("It is in use. {}", container.reason));
@@ -384,7 +404,9 @@ fn remove_container(container: &Container) -> Result<Vec<Action>, String> {
         return Err("Docker did not give its full id".into());
     }
     let stop = container.running.then(|| Action::StopContainer(container.clone()));
-    Ok(stop.into_iter().chain([Action::RemoveContainer(container.clone())]).collect())
+    let remove =
+        (!goes_when_stopped(container)).then(|| Action::RemoveContainer(container.clone()));
+    Ok(stop.into_iter().chain(remove).collect())
 }
 
 fn check_volume(volume: &Volume) -> Result<(), String> {
@@ -404,9 +426,14 @@ fn is_docker_name(name: &str) -> bool {
 /// Checks that nothing changed since the plan was made, then runs its steps.
 /// Blocks. `done` is called with the number of finished steps.
 pub fn run(plan: &Plan, done: impl FnMut(usize)) -> Result<(), String> {
+    let host = RefCell::new(None);
     let engine = Engine {
-        look: &|places, ctx| docker::assign(docker::snapshot(), places, ctx),
-        run: &|step| execute(step),
+        look: &|places, ctx| {
+            let found = docker::assign(docker::snapshot(), places, ctx);
+            host.replace(found.host.clone());
+            found
+        },
+        run: &|step| execute(step, host.borrow().as_deref()),
     };
     run_with(plan, done, &engine)
 }
@@ -465,7 +492,8 @@ impl Plan {
                 Action::StopContainer(_) | Action::RemoveContainer(_) | Action::RemoveVolume(_)
             )
         };
-        if self.actions.iter().any(is_docker) {
+        let deletes_folder = |action: &Action| matches!(action, Action::RemoveWorktree { worktree, .. } if !worktree.folder_missing);
+        if self.actions.iter().any(|action| is_docker(action) || deletes_folder(action)) {
             let found = (engine.look)(&self.places, &ctx);
             self.check_docker(&found)?;
         }
@@ -501,26 +529,48 @@ impl Plan {
                     if now.status == Status::InUse {
                         return Err(format!("Container {name} is in use now. {}", now.reason));
                     }
-                    let state = |it: &Container| (it.running, it.changed_at, it.status);
+                    let state =
+                        |it: &Container| (it.running, it.changed_at, it.status, it.removes_itself);
                     if state(now) != state(before) {
                         return Err(format!("Container {name} has changed. {}", now.reason));
                     }
                 }
-                Action::RemoveVolume(name) => {
+                Action::RemoveVolume(before) => {
+                    let name = &before.name;
                     let now = dockers()
                         .flat_map(|docker| &docker.volumes)
                         .find(|volume| volume.name == *name)
                         .ok_or_else(|| missing(&format!("Volume {name}")))?;
                     check_volume(now)?;
+                    // Another one can have the name by now, also because
+                    // Docker was switched to another engine.
+                    if now.created_at != before.created_at {
+                        return Err(format!("Volume {name} is not the same one any more"));
+                    }
                     // A container that was not read could be using it.
                     if let Some(warning) = found.warnings.first() {
                         return Err(warning.clone());
+                    }
+                }
+                // Its processes are often hidden, so only Docker can tell.
+                Action::RemoveWorktree { worktree, .. } => {
+                    let running = dockers().flat_map(|docker| &docker.containers).find(|it| {
+                        it.running
+                            && it.worktree_path.as_ref() == Some(&worktree.path)
+                            && !self.stops_container(&it.id)
+                    });
+                    if let Some(container) = running {
+                        return Err(format!("Container {} is running from it", container.name));
                     }
                 }
                 _ => {}
             }
         }
         Ok(())
+    }
+
+    fn stops_container(&self, id: &str) -> bool {
+        self.actions.iter().any(|action| matches!(action, Action::StopContainer(it) if it.id == id))
     }
 
     fn pids(&self) -> HashSet<u32> {
@@ -688,7 +738,7 @@ fn stop_processes(name: &str, members: &[Member], step: &Step) -> Result<(), Str
         Presence::Replaced => return Err(format!("{name} is not running any more")),
         Presence::There => {}
     }
-    let result = execute(step);
+    let result = execute(step, None);
     // It also fails when one of several ended by itself, so what counts is
     // whether they are gone.
     let patience = if result.is_ok() { PATIENCE } else { PATIENCE / 5 };
@@ -778,12 +828,16 @@ fn delete_branch(
     git.change(&step.args).map_err(kept)
 }
 
-/// Runs a step of any program but git, to its end.
-fn execute(step: &Step) -> Result<(), String> {
+/// Runs a step of any program but git, to its end. `host` is the Docker engine
+/// that was looked at.
+fn execute(step: &Step, host: Option<&str>) -> Result<(), String> {
     let program = find_program(&step.program)
         .ok_or_else(|| format!("{} was not found on this computer", step.program))?;
     let mut command = Command::new(program);
     command.args(&step.args).env("DOCKER_CLI_HINTS", "false").env("LC_ALL", "C");
+    if let Some(host) = host {
+        docker::stay_with(&mut command, host);
+    }
     let output = command::run(command, NO_LIMIT).map_err(|failure| failure.about(&step.program))?;
     if output.status.success() {
         return Ok(());

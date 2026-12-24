@@ -74,6 +74,7 @@ fn container(letter: char, inside: Option<&Worktree>) -> Container {
         reason: "Stopped 3 days ago, Compose can recreate it".into(),
         agent: Agent::Unknown,
         running: false,
+        removes_itself: false,
         created_at: None,
         changed_at: Some(5),
         folder: None,
@@ -365,6 +366,28 @@ fn containers_and_volumes_are_removed_without_force() {
     assert!(plan_docker(&volumes(volume("-f")), target("-f")).is_err());
 }
 
+#[test]
+fn a_container_that_removes_itself_takes_its_volumes_along() {
+    let id = "a".repeat(64);
+    let own = Container { removes_itself: true, running: true, ..container('a', None) };
+    let target = Target::Container(id.clone());
+    let plan = plan_docker(&containers(vec![own.clone()]), target.clone()).unwrap();
+    // Nothing would be left to remove.
+    assert_eq!(args(&plan), [["docker", "stop", &id]]);
+    assert!(plan.warning.unwrap().contains("with its volumes that have no name"));
+
+    let stopped = Container { running: false, ..own.clone() };
+    let plan = plan_docker(&containers(vec![stopped]), target).unwrap();
+    assert_eq!(args(&plan), [["docker", "rm", &id]]);
+    assert!(plan.warning.unwrap().contains("Its volumes stay"));
+
+    let tree = merged("fix");
+    let docker = containers(vec![Container { worktree_path: Some(tree.path.clone()), ..own }]);
+    let report = report(vec![tree.clone()], Vec::new(), docker);
+    let error = super::plan(&report, &Target::Worktree(tree.path)).unwrap_err();
+    assert!(error.contains("Remove the container first"), "{error}");
+}
+
 /// Runs a plan against made-up answers of Docker. Gives what it was told to
 /// do, and how that ended.
 fn run_docker(
@@ -421,6 +444,11 @@ fn volumes_must_still_be_unused() {
     let (told, _, result) = run_docker(&plan, volumes(used), 0);
     assert_eq!((told.len(), result), (0, Err("Container db uses it".into())));
 
+    // Another one with the same name, made since or in another engine.
+    let other = Volume { created_at: Some(9), ..volume("data") };
+    let (told, _, result) = run_docker(&plan, volumes(other), 0);
+    assert!(told.is_empty() && result.unwrap_err().contains("not the same one"));
+
     let look = |_: &[Place], _: &Context| docker::Found {
         other: volumes(volume("data")),
         warnings: vec!["Some containers could not be read".into()],
@@ -429,6 +457,15 @@ fn volumes_must_still_be_unused() {
     let engine = Engine { look: &look, run: &|_| panic!("nothing may run") };
     let error = run_with(&plan, |_| (), &engine).unwrap_err();
     assert_eq!(error, "Some containers could not be read");
+}
+
+#[test]
+fn a_container_started_since_keeps_the_worktree() {
+    let tree = worktree("fix");
+    let plan = plan_for(&tree).unwrap();
+    let started = Container { status: Status::InUse, running: true, ..container('a', Some(&tree)) };
+    let (told, _, result) = run_docker(&plan, containers(vec![started]), 0);
+    assert_eq!((told.len(), result), (0, Err("Container app-a is running from it".into())));
 }
 
 #[test]

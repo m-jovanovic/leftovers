@@ -177,6 +177,9 @@ pub struct Container {
     pub reason: String,
     pub agent: Agent,
     pub running: bool,
+    /// Docker removes it as soon as it stops, along with its volumes that have
+    /// no name, as after `docker run --rm`.
+    pub removes_itself: bool,
     pub created_at: Option<i64>,
     /// When it last started, or when it stopped if it is not running.
     pub changed_at: Option<i64>,

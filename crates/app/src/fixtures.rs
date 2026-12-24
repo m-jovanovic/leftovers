@@ -70,6 +70,7 @@ pub fn container(name: &str, status: Status) -> Container {
         reason: "Stopped 5 days ago".into(),
         agent: Agent::Unknown,
         running: false,
+        removes_itself: false,
         created_at: Some(now() - 6 * DAY),
         changed_at: Some(now() - 5 * DAY),
         folder: None,

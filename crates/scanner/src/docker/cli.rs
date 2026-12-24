@@ -29,7 +29,7 @@ pub fn read() -> Result<Snapshot, Stop> {
     let volumes = engine.list(&["volume", "ls", "-q"])?;
     let containers = engine.list(&["ps", "-aq", "--no-trunc"])?;
 
-    let mut found = Snapshot::default();
+    let mut found = Snapshot { host: engine.host.clone(), ..Snapshot::default() };
     let (containers, all) = engine.inspect("container", &containers, inspect::container)?;
     found.containers = containers;
     found.containers_missed = !all;
@@ -45,6 +45,20 @@ struct Engine {
     program: PathBuf,
     /// Options that keep every question with the engine that was checked.
     options: Vec<String>,
+    /// The engine that was checked. `None` for Podman, which needs none.
+    host: Option<String>,
+}
+
+/// The host is given; these would only confuse a local socket.
+const REDIRECTING: [&str; 4] = ["DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS", "DOCKER_TLS_VERIFY"];
+
+/// Keeps a command with the engine that was looked at, also when another
+/// context is chosen in the meantime. `DOCKER_HOST` goes before any context.
+pub fn stay_with(command: &mut Command, host: &str) {
+    for name in REDIRECTING {
+        command.env_remove(name);
+    }
+    command.env("DOCKER_HOST", host);
 }
 
 impl Engine {
@@ -55,7 +69,7 @@ impl Engine {
         if let Some(host) = &host {
             check_host(host)?;
         }
-        let mut engine = Self { program, options: Vec::new() };
+        let mut engine = Self { program, options: Vec::new(), host: None };
 
         // Podman can stand in for Docker. It needs no engine on Linux and
         // always uses a remote one elsewhere.
@@ -87,7 +101,8 @@ impl Engine {
         if would_start(&host) {
             return Err(None);
         }
-        engine.options = vec!["--host".into(), host];
+        engine.options = vec!["--host".into(), host.clone()];
+        engine.host = Some(host);
         Ok(engine)
     }
 
@@ -95,8 +110,7 @@ impl Engine {
         let mut command = Command::new(&self.program);
         command.args(&self.options).args(args).env("DOCKER_CLI_HINTS", "false").env("LC_ALL", "C");
         if !self.options.is_empty() {
-            // The host is given; these would only confuse a local socket.
-            for name in ["DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS", "DOCKER_TLS_VERIFY"] {
+            for name in REDIRECTING {
                 command.env_remove(name);
             }
         }
@@ -245,6 +259,17 @@ mod tests {
         assert_eq!(check_host("unix:///no/such/docker.sock"), Err(None));
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(check_host(&format!("unix://{}", dir.path().display())), Ok(()));
+    }
+
+    #[test]
+    fn a_command_stays_with_the_engine_that_was_checked() {
+        let mut command = Command::new("docker");
+        command.env("DOCKER_CONTEXT", "server").env("DOCKER_HOST", "ssh://me@server");
+        stay_with(&mut command, "unix:///var/run/docker.sock");
+        let set = |name: &str| command.get_envs().find(|(key, _)| *key == name).unwrap().1;
+        assert_eq!(set("DOCKER_HOST").unwrap(), "unix:///var/run/docker.sock");
+        assert_eq!(set("DOCKER_CONTEXT"), None);
+        assert_eq!(set("DOCKER_TLS_VERIFY"), None);
     }
 
     #[test]

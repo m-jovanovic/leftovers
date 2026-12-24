@@ -19,6 +19,7 @@ use crate::{
     paths::{contains, normalize},
     processes::Place,
 };
+pub(crate) use cli::stay_with;
 use inspect::{RawContainer, RawVolume, State};
 
 #[derive(Debug, Default)]
@@ -27,6 +28,8 @@ pub struct Found {
     pub projects: Vec<crate::model::Docker>,
     pub other: crate::model::Docker,
     pub warnings: Vec<String>,
+    /// The engine that was asked. `None` when it is Podman's or was not found.
+    pub host: Option<String>,
 }
 
 /// What Docker says, before anything is decided about it.
@@ -38,6 +41,7 @@ pub struct Snapshot {
     /// belong to one of them.
     containers_missed: bool,
     warnings: Vec<String>,
+    host: Option<String>,
 }
 
 /// Gives up when Docker does not answer. Without Docker there is nothing in it.
@@ -66,6 +70,7 @@ pub fn assign(snapshot: Snapshot, places: &[Place], ctx: &Context) -> Found {
         projects: places.iter().map(|_| Default::default()).collect(),
         other: Default::default(),
         warnings: snapshot.warnings,
+        host: snapshot.host,
     };
 
     let mut owners: Vec<Owner> = Vec::new();
@@ -94,6 +99,7 @@ pub fn assign(snapshot: Snapshot, places: &[Place], ctx: &Context) -> Found {
             reason,
             agent,
             running: raw.state.is_alive(),
+            removes_itself: raw.removes_itself,
             created_at: raw.created_at,
             changed_at: if raw.state.is_alive() { raw.started_at } else { raw.finished_at },
             folder: home.path,
@@ -283,10 +289,12 @@ fn look(path: &Path) -> Sight<'_> {
     Sight::Unclear
 }
 
-/// Something missing here may be a drive that was unplugged.
+/// Something missing here may be a drive that was unplugged. In the first two,
+/// it is likely a path inside a container that uses this engine, such as
+/// "/app" in a dev container where Compose was run.
 fn holds_drives(dir: &Path) -> bool {
     let is = |dir: &Path, names: &[&str]| names.iter().any(|name| dir == Path::new(name));
-    is(dir, &["/Volumes", "/mnt", "/media", "/run/media"])
+    is(dir, &["/", "/usr/src", "/Volumes", "/mnt", "/media", "/run/media"])
         || dir.parent().is_some_and(|above| is(above, &["/media", "/run/media"]))
 }
 
