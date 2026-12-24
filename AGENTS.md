@@ -62,6 +62,18 @@ packaging/linux/package.sh          # installers in target/installers; also maco
 
 On Linux the app needs `libfontconfig-dev`, `libxcb1-dev` and `libxkbcommon-x11-dev` to build. On macOS the Xcode command line tools are enough. On Windows it needs the Windows SDK.
 
+## Test coverage
+
+CI measures on Linux which lines the tests run, and fails below 95%. The badge in the README shows the number from `main`. Tests themselves do not count as code, and neither does code that only macOS or Windows compiles. To see the lines that no test runs:
+
+```sh
+cargo install --locked cargo-llvm-cov
+cargo llvm-cov --workspace --lcov --output-path target/lcov.info
+python3 .github/coverage.py target/lcov.info --missing
+```
+
+CI comes out a little higher, because it also runs the tests that open windows. `crates/app/tests/launch.rs` says how to run those.
+
 ## Working here
 
 - Small commits straight to `main`, each one building. Imperative subject line that says what changed.
