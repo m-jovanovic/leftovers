@@ -19,11 +19,8 @@ impl MainView {
         let grab = self.grab("warnings");
         let store = self.store.read(cx);
         // Without a list, they are in the middle of the window.
-        let warnings = if store.groups.as_ref().is_some_and(|groups| !groups.is_empty()) {
-            store.warnings.clone()
-        } else {
-            Vec::new()
-        };
+        let listed = store.groups.as_ref().is_some_and(|groups| !groups.is_empty());
+        let warnings = if listed { store.warnings.clone() } else { Vec::new() };
         let open = self.warnings_open && !warnings.is_empty();
         let gutter = theme.size.gutter;
         let when = store.scanned_at.filter(|_| warnings.is_empty() || !theme.size.narrow());
@@ -76,6 +73,16 @@ impl MainView {
                     .pb(px(7.))
                     .text_color(theme.ink_soft)
                     .child(div().flex_1().child("Nothing is removed until you say so."))
+                    // For who misses a project. Without a list, there is a button for it.
+                    .children(listed.then(|| {
+                        link("add-a-folder", "Add a folder", theme, theme.ground).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                if !this.sheet_open(cx) {
+                                    this.store.update(cx, |store, cx| store.add_folder(cx));
+                                }
+                            }),
+                        )
+                    }))
                     .children((!warnings.is_empty()).then(|| {
                         let count = plural(warnings.len(), "thing", "things");
                         link(

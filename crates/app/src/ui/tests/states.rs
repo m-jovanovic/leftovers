@@ -85,6 +85,20 @@ fn the_first_run_asks_for_a_folder(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_missing_folder_is_added_below_the_list(cx: &mut TestAppContext) {
+    let (_, store, cx) = open("default", cx);
+    click_on("add-a-folder", cx);
+    cx.simulate_path_prompt_response(|_| Some(vec!["/more".into()]));
+    cx.run_until_parked();
+    assert_eq!(settings(&store, cx).roots.last(), Some(&"/more".into()));
+
+    // Not behind the commands.
+    review_all(&store, cx);
+    click_on("add-a-folder", cx);
+    assert!(!cx.did_prompt_for_paths());
+}
+
+#[gpui::test]
 fn no_folder_changes_nothing(cx: &mut TestAppContext) {
     let (_, store, cx) = open("default", cx);
     let before = settings(&store, cx);
