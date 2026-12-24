@@ -112,6 +112,18 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 1
 .note { margin-top: 16px; text-align: center; font-size: 15px; color: var(--soft); }
 
 section:not(.hero, .demo) { padding: clamp(64px, 9vw, 116px) var(--gutter) 0; }
+.shots { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 32px clamp(28px, 4vw, 56px); align-items: center; }
+.shots h2 { grid-column: 1 / -1; }
+figure { margin: 0; }
+img { max-width: 100%; }
+picture img { display: block; width: 100%; height: auto; border-radius: 18px; box-shadow: 0 0 0 1px var(--line), 0 24px 60px -24px #14232b59; }
+figcaption { margin-top: 14px; font-size: 15px; color: var(--soft); }
+.shots ul { list-style: none; }
+.shots li { padding: 20px 0; color: var(--soft); }
+.shots li + li { border-top: 1px solid var(--line); }
+.shots b { display: block; font-size: 20px; font-weight: 600; letter-spacing: -.015em; color: var(--ink); }
+.never picture img { margin-top: 32px; box-shadow: none; }
+
 .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 36px; }
 .three article { display: flex; flex-direction: column; padding: 28px; border-radius: 26px; }
 .three h3 { font-size: 27px; }
@@ -127,7 +139,7 @@ section:not(.hero, .demo) { padding: clamp(64px, 9vw, 116px) var(--gutter) 0; }
 .finds dt { display: flex; align-items: center; gap: 16px; font-size: 21px; font-weight: 600; letter-spacing: -.015em; }
 .finds dd { color: var(--soft); }
 
-.never { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(32px, 6vw, 88px); margin-top: clamp(64px, 9vw, 116px); padding-block: clamp(64px, 8vw, 104px) !important; background: var(--dark); color: #edf4f7; }
+.never { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(32px, 6vw, 88px); align-items: center; margin-top: clamp(64px, 9vw, 116px); padding-block: clamp(64px, 8vw, 104px) !important; background: var(--dark); color: #edf4f7; }
 .never h2 { font-size: clamp(34px, 5vw, 58px); }
 .never p { margin-top: 22px; font-size: 18px; color: #c3d1d8; }
 .never ul { list-style: none; }
@@ -165,7 +177,7 @@ details p { padding: 0 32px 22px 0; color: var(--soft); }
 .page code { overflow-wrap: anywhere; }
 
 @media (max-width: 860px) {
-  .three, .two, .never, .faq { grid-template-columns: minmax(0, 1fr); }
+  .shots, .three, .two, .never, .faq { grid-template-columns: minmax(0, 1fr); }
   .row > * { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 4px 12px; }
   .agent { display: none; }
   .pill { grid-column: 3; gap: 8px; padding: 5px 12px; }

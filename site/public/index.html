@@ -68,6 +68,16 @@
 <p class="note">A drawing of the app with made-up data. It runs nothing.</p>
 </section>
 
+<section class="shots">
+<h2>One window for all of it</h2>
+<figure><picture><source media="(prefers-color-scheme: dark)" srcset="/screenshots/window-dark-880.webp 880w, /screenshots/window-dark-1760.webp 1760w" sizes="(max-width: 860px) 92vw, 720px"><img src="/screenshots/window-light-880.webp" srcset="/screenshots/window-light-880.webp 880w, /screenshots/window-light-1760.webp 1760w" sizes="(max-width: 860px) 92vw, 720px" width="1760" height="1360" loading="lazy" decoding="async" alt="The Leftovers window. A yellow banner says 11 leftovers are probably done. Below it, worktrees, dev servers and containers are grouped by project, each with its status and the reason."></picture><figcaption>The real app, showing made-up data.</figcaption></figure>
+<ul>
+<li><b>Narrow it down.</b> Filter by status, type, agent or project, or search.</li>
+<li><b>Pick many at once.</b> Select rows, or a whole project, and clean them up together.</li>
+<li><b>Or hand the list to an agent.</b> It opens Claude Code, Codex or Cursor with a prompt filled in. Nothing is sent until you press Enter there.</li>
+</ul>
+</section>
+
 <section class="why">
 <h2>Every status comes with a reason</h2>
 <div class="three">
@@ -89,7 +99,8 @@
 
 <section class="never">
 <div><h2>It never cleans up on its own</h2>
-<p>A scan only looks. When you want something gone, Leftovers shows the exact command, tells you what cannot be undone, and waits for your click. Right before it runs, it checks again that nothing has changed.</p></div>
+<p>A scan only looks. When you want something gone, Leftovers shows the exact command, tells you what cannot be undone, and waits for your click. Right before it runs, it checks again that nothing has changed.</p>
+<picture><source media="(prefers-color-scheme: dark)" srcset="/screenshots/cleanup-dark-880.webp 880w, /screenshots/cleanup-dark-1760.webp 1760w" sizes="(max-width: 860px) 92vw, 520px"><img src="/screenshots/cleanup-light-880.webp" srcset="/screenshots/cleanup-light-880.webp 880w, /screenshots/cleanup-light-1760.webp 1760w" sizes="(max-width: 860px) 92vw, 520px" width="1760" height="1360" loading="lazy" decoding="async" alt="The cleanup panel, listing the exact kill and docker commands for each item, with a warning where something would be lost."></picture></div>
 <ul>
 <li><b>No timers.</b> Nothing is stopped or deleted while you are away.</li>
 <li><b>No forced removal.</b> If git or Docker refuses to remove something, it stays.</li>

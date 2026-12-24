@@ -37,6 +37,10 @@ A container that Compose did not make stays unknown after it stops, because chan
 
 If something cannot be read or proven, the item is unknown. "Probably done" is a hint, so look before you remove anything. The 3 days, and the 24 hours for processes, can be changed.
 
+## Choosing and handing off
+
+The window filters by status, type, agent and project, and has a search. You can select many items at once, to clean them up together or to hand the list to Claude Code, Codex or Cursor. Handing off opens the agent with a prompt filled in. Nothing is sent until you press Enter there. The prompt tells the agent not to remove or stop anything before you say yes.
+
 ## Cleaning up
 
 Only the app can clean up. The command-line tool only looks.
