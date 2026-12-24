@@ -105,6 +105,7 @@ To make installers, run `packaging/linux/package.sh`, or the one for macOS or Wi
 - What the scanner knows about remote branches is as old as your last `git fetch`.
 - When the program that started a process exits, the link between them is often lost. The process may then be listed without an agent.
 - Repositories more than five folders below a chosen folder are not found that way.
+- Before you clean up a worktree, know what the check cannot see: a git repository of its own below an ignored folder such as `node_modules` or `build`, a program that another user runs in it, and an editor that has the folder open but runs nothing inside it.
 - Docker is read through the `docker` command. Podman works through its own `docker` command on Linux only, unless the real one is set to use Podman's socket.
 - A container is linked to a project by its Compose or dev container labels, or by a folder it mounts. Without those it is listed without a project.
 - If you moved a project, its old containers look as if their folder was deleted.
