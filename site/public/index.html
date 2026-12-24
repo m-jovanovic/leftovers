@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Leftovers: see what your coding agents left behind</title>
+<title>Leftovers: git worktrees and dev servers your agents left behind</title>
 <meta name="description" content="Leftovers is a free, open source tray app that shows the git worktrees, dev servers and Docker containers your coding agents left behind, and which are probably done.">
 <link rel="canonical" href="https://getleftovers.dev/">
 <meta property="og:type" content="website">
@@ -21,7 +21,7 @@
 <link rel="preload" href="/fonts/onest.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css">
 <link rel="alternate" type="text/markdown" href="/index.md" title="This page as Markdown">
-<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebSite", "@id": "https://getleftovers.dev/#site", "url": "https://getleftovers.dev/", "name": "Leftovers", "inLanguage": "en"}, {"@type": "SoftwareApplication", "@id": "https://getleftovers.dev/#app", "name": "Leftovers", "url": "https://getleftovers.dev/", "image": "https://getleftovers.dev/og.png", "description": "A free, open source tray app that shows the git worktrees, dev servers, open ports and Docker containers that coding agents leave behind, and says which are probably done.", "keywords": "git worktrees, dev servers, coding agents, Claude Code, Codex, Cursor", "applicationCategory": "DeveloperApplication", "operatingSystem": "Windows, macOS, Linux", "softwareVersion": "0.1.0", "isAccessibleForFree": true, "license": "https://github.com/m-jovanovic/leftovers/blob/main/LICENSE", "sameAs": ["https://github.com/m-jovanovic/leftovers"], "author": {"@id": "https://getleftovers.dev/#milan"}}, {"@type": "SoftwareSourceCode", "name": "Leftovers source code", "codeRepository": "https://github.com/m-jovanovic/leftovers", "programmingLanguage": "Rust", "license": "https://github.com/m-jovanovic/leftovers/blob/main/LICENSE", "author": {"@id": "https://getleftovers.dev/#milan"}}, {"@type": "Person", "@id": "https://getleftovers.dev/#milan", "name": "Milan Jovanović", "url": "https://github.com/m-jovanovic", "sameAs": ["https://github.com/m-jovanovic"]}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebSite", "@id": "https://getleftovers.dev/#site", "url": "https://getleftovers.dev/", "name": "Leftovers", "inLanguage": "en"}, {"@type": "SoftwareApplication", "@id": "https://getleftovers.dev/#app", "name": "Leftovers", "url": "https://getleftovers.dev/", "image": "https://getleftovers.dev/og.png", "description": "A free, open source tray app that shows the git worktrees, dev servers, open ports and Docker containers that coding agents leave behind, and says which are probably done.", "keywords": "git worktrees, dev servers", "applicationCategory": "DeveloperApplication", "operatingSystem": "Windows, macOS, Linux", "softwareVersion": "0.1.0", "isAccessibleForFree": true, "license": "https://github.com/m-jovanovic/leftovers/blob/main/LICENSE", "sameAs": ["https://github.com/m-jovanovic/leftovers"], "author": {"@id": "https://getleftovers.dev/#milan"}}, {"@type": "SoftwareSourceCode", "name": "Leftovers source code", "codeRepository": "https://github.com/m-jovanovic/leftovers", "programmingLanguage": "Rust", "license": "https://github.com/m-jovanovic/leftovers/blob/main/LICENSE", "author": {"@id": "https://getleftovers.dev/#milan"}}, {"@type": "Person", "@id": "https://getleftovers.dev/#milan", "name": "Milan Jovanović", "url": "https://github.com/m-jovanovic", "sameAs": ["https://github.com/m-jovanovic"]}]}</script>
 </head>
 <body class="home">
 <a class="skip" href="#main">Skip to content</a>
@@ -88,7 +88,7 @@
 </section>
 
 <section class="finds">
-<h2>What it finds, grouped by project</h2>
+<h2>Git worktrees, dev servers and Docker, by project</h2>
 <dl class="card">
 <div><dt><span class="tile g"><svg class="i" aria-hidden="true"><use href="#branch"/></svg></span>Worktrees</dt><dd>Every linked worktree, with its branch, the agent that made it, uncommitted files and unpushed commits.</dd></div>
 <div><dt><span class="tile o"><svg class="i" aria-hidden="true"><use href="#term"/></svg></span>Dev servers</dt><dd>Programs running inside your repositories, with their open ports, their memory and what started them.</dd></div>
