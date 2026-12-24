@@ -405,6 +405,20 @@ fn a_folder_that_lost_its_link_is_not_mistaken_for_the_checkout_around_it() {
 }
 
 #[test]
+fn a_worktree_whose_files_are_said_to_be_elsewhere_is_unknown() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("moved");
+    let elsewhere = sandbox.app.parent().unwrap().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    git(&sandbox.app, &["config", "extensions.worktreeConfig", "true"]);
+    git(&path, &["config", "--worktree", "core.worktree", elsewhere.to_str().unwrap()]);
+    age(&path, 9);
+    let found = sandbox.only();
+    assert_eq!(found.status, Status::Unknown);
+    assert!(found.reason.contains("no longer linked"), "{}", found.reason);
+}
+
+#[test]
 fn unreadable_repositories_are_unknown() {
     let sandbox = Sandbox::new();
     let path = sandbox.worktree("broken");

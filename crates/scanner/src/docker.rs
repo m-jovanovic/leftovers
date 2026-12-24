@@ -47,7 +47,17 @@ pub struct Snapshot {
 
 /// Gives up when Docker does not answer. Without Docker there is nothing in it.
 pub fn snapshot() -> Snapshot {
-    let mut snapshot = cli::read().unwrap_or_else(|why| Snapshot {
+    read(None)
+}
+
+/// The same with only these volumes. Many take long to read, and this happens
+/// before each cleanup.
+pub fn snapshot_with(volumes: &[String]) -> Snapshot {
+    read(Some(volumes))
+}
+
+fn read(volumes: Option<&[String]>) -> Snapshot {
+    let mut snapshot = cli::read(volumes).unwrap_or_else(|why| Snapshot {
         warnings: why.into_iter().collect(),
         ..Snapshot::default()
     });

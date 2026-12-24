@@ -9,7 +9,7 @@ use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Condvar, Mutex},
+    sync::{Condvar, Mutex, OnceLock},
     time::Duration,
 };
 
@@ -21,7 +21,10 @@ use crate::{
 const TIME_LIMIT: Duration = Duration::from_secs(30);
 
 /// How many git commands may run at once, over all threads.
-const MAX_RUNNING: usize = 8;
+fn max_running() -> usize {
+    static CORES: OnceLock<usize> = OnceLock::new();
+    *CORES.get_or_init(crate::threads)
+}
 
 /// The only inherited `GIT_*` variables that git gets to see: they say where
 /// the user's own configuration and git's own programs are.
@@ -46,6 +49,7 @@ pub struct Git {
     overrides: Vec<String>,
     has_remote: bool,
     keeps_reflogs: bool,
+    names_folder: bool,
 }
 
 /// One checkout from `git worktree list`. The first one is the main checkout,
@@ -164,7 +168,7 @@ fn parse_worktree_list(output: &[u8], separator: u8) -> Result<Vec<Entry>, Strin
 impl Git {
     /// Reads the configuration that applies in `dir`, without acting on it.
     pub fn open(dir: &Path) -> Result<Self, String> {
-        let wanted = r"^(filter\.|remote\..*\.url$|core\.logallrefupdates$)";
+        let wanted = r"^(filter\.|remote\..*\.url$|core\.(logallrefupdates|worktree)$)";
         let output =
             run(dir, &[], &["config", "--show-scope", "-z", "--includes", "--get-regexp", wanted])?;
         let listing = match output.status.code() {
@@ -179,6 +183,7 @@ impl Git {
             overrides: config.overrides,
             has_remote: config.has_remote,
             keeps_reflogs: config.keeps_reflogs,
+            names_folder: config.names_folder,
         })
     }
 
@@ -189,6 +194,12 @@ impl Git {
     /// Whether git writes down when HEAD moves.
     pub fn keeps_reflogs(&self) -> bool {
         self.keeps_reflogs
+    }
+
+    /// Whether the configuration says where the files are, which can be
+    /// somewhere else than around `.git`.
+    pub fn names_folder(&self) -> bool {
+        self.names_folder
     }
 
     fn run(&self, args: &[&str]) -> Result<Output, String> {
@@ -231,9 +242,8 @@ impl Git {
         let resets = moves.windows(2).filter(|pair| detached && pair[0].1.starts_with("reset: "));
         let left: BTreeSet<&str> = moves
             .iter()
-            .filter_map(|(_, what)| what.strip_prefix("checkout: moving from ")?.split(' ').next())
+            .filter_map(|(_, what)| left_commit(what))
             .chain(resets.map(|pair| pair[1].0))
-            .filter(|from| is_commit_id(from))
             .chain(more.iter().copied())
             .collect();
         let left: Vec<&str> = left.into_iter().collect();
@@ -421,12 +431,18 @@ struct Config {
     overrides: Vec<String>,
     has_remote: bool,
     keeps_reflogs: bool,
+    names_folder: bool,
 }
 
 impl Config {
     /// Reads "<scope>\0<key>\n<value>\0" repeated.
     fn parse(listing: &[u8]) -> Result<Self, String> {
-        let mut config = Self { overrides: Vec::new(), has_remote: false, keeps_reflogs: true };
+        let mut config = Self {
+            overrides: Vec::new(),
+            has_remote: false,
+            keeps_reflogs: true,
+            names_folder: false,
+        };
         let mut names: Vec<&str> = Vec::new();
         let mut fields = listing.split(|byte| *byte == 0);
         while let (Some(scope), Some(pair)) = (fields.next(), fields.next()) {
@@ -437,6 +453,8 @@ impl Config {
             if key == b"core.logallrefupdates" {
                 config.keeps_reflogs =
                     !matches!(value.as_deref(), Some(b"false" | b"no" | b"off" | b"0" | b""));
+            } else if key == b"core.worktree" {
+                config.names_folder = true;
             } else if key.starts_with(b"remote.") {
                 config.has_remote = true;
             } else if let Some(rest) = key.strip_prefix(b"filter.") {
@@ -556,7 +574,7 @@ static FREED: Condvar = Condvar::new();
 impl Turn {
     fn wait() -> Self {
         let running = RUNNING.lock().unwrap();
-        *FREED.wait_while(running, |running| *running >= MAX_RUNNING).unwrap() += 1;
+        *FREED.wait_while(running, |running| *running >= max_running()).unwrap() += 1;
         Self
     }
 }
@@ -566,6 +584,33 @@ impl Drop for Turn {
         *RUNNING.lock().unwrap() -= 1;
         FREED.notify_one();
     }
+}
+
+/// Where the `.git` file of a linked worktree leads to.
+pub(crate) fn linked_git_dir(dir: &Path) -> Result<PathBuf, String> {
+    let link = path_in(&dir.join(".git"))?;
+    let bytes = link.as_os_str().as_encoded_bytes();
+    let target = bytes.strip_prefix(b"gitdir: ").ok_or("its .git file leads nowhere")?;
+    Ok(normalize(&dir.join(path_from(target)?)))
+}
+
+/// The commit, not a branch, that a line of the history says was left.
+fn left_commit(what: &str) -> Option<&str> {
+    let from = what.strip_prefix("checkout: moving from ")?.split(' ').next()?;
+    is_commit_id(from).then_some(from)
+}
+
+/// Whether the history of HEAD in `git_dir` is there and tells of no commit
+/// that was checked out without a branch. Most worktrees only ever had their
+/// one branch, and this saves starting git for them.
+pub(crate) fn never_left_a_commit(git_dir: &Path) -> bool {
+    let Ok(history) = std::fs::read(git_dir.join("logs").join("HEAD")) else { return false };
+    let history = String::from_utf8_lossy(&history);
+    // "<old> <new> <who> <when>\t<what>"
+    !history.is_empty()
+        && history
+            .lines()
+            .all(|line| line.split_once('\t').is_some_and(|(_, what)| left_commit(what).is_none()))
 }
 
 /// Reads one of git's files that hold nothing but a path.
@@ -606,6 +651,32 @@ mod tests {
         assert_eq!(explain(b""), "git failed without saying why");
         let no_tools = b"xcode-select: note: no developer tools were found\n";
         assert_eq!(explain(no_tools), "git is not installed");
+    }
+
+    #[test]
+    fn a_short_look_at_the_history_only_answers_when_it_is_sure() {
+        let dir = tempfile::tempdir().unwrap();
+        let sure = || never_left_a_commit(dir.path());
+        assert!(!sure(), "there is no history");
+        std::fs::create_dir(dir.path().join("logs")).unwrap();
+        let id = "1234567890123456789012345678901234567890";
+        for (what, expected) in [
+            ("", false),
+            ("no message", false),
+            ("\tcommit: One", true),
+            ("\tcheckout: moving from main to fix", true),
+            (&format!("\tcheckout: moving from {id} to fix"), false),
+            (
+                &format!(
+                    "\tcommit: One\n{id} {id} Me <me@x> 1 +0000\tcheckout: moving from {id} to fix"
+                ),
+                false,
+            ),
+        ] {
+            let line = if what.is_empty() { "" } else { "a b Me <me@x> 1 +0000" };
+            std::fs::write(dir.path().join("logs").join("HEAD"), format!("{line}{what}")).unwrap();
+            assert_eq!(sure(), expected, "{what}");
+        }
     }
 
     #[test]

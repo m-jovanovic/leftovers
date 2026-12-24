@@ -75,7 +75,7 @@ jobs:
           RUSTFLAGS= cargo install --locked cargo-llvm-cov@0.9.4
           cargo llvm-cov clean --workspace
           cargo llvm-cov --no-report --locked --workspace --no-fail-fast
-          dbus-run-session -- xvfb-run --auto-servernum \
+          dbus-run-session -- xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" \
             cargo llvm-cov --no-report --locked -p leftovers-app --test launch -- --ignored
           cargo llvm-cov report --lcov --output-path target/lcov.info
           python3 .github/coverage.py target/lcov.info --missing --min 95 --badge target/coverage.json

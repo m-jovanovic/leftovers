@@ -405,6 +405,13 @@ fn look_at(
         return facts;
     };
     let Some(git) = facts.note("its git settings", Git::open(&entry.path)) else { return facts };
+    if git.names_folder()
+        && let Some(top) = facts.note("it", git::top_level(&entry.path))
+        && top != entry.path
+    {
+        facts.note("it", Err::<(), _>(NOT_LINKED.into()));
+        return facts;
+    }
 
     // Git before 2.31 does not list locks.
     facts.locked |= git_dir.join("locked").exists();
@@ -415,8 +422,12 @@ fn look_at(
     }
     facts.merged = merged(&git);
     if facts.unpushed == Some(0) || facts.merged.is_some() {
-        facts.left =
-            facts.note("which commits it had before", git.left_commits(entry.branch.is_none()));
+        let detached = entry.branch.is_none();
+        facts.left = if !detached && git::never_left_a_commit(&git_dir) {
+            Some(0)
+        } else {
+            facts.note("which commits it had before", git.left_commits(detached))
+        };
     }
 
     let changes = facts.note("its changes", git.changes());
@@ -471,17 +482,18 @@ fn record_of(path: &Path, common_dir: &Path) -> Result<PathBuf, String> {
     }
 }
 
+const NOT_LINKED: &str = "the folder is no longer linked to this repository";
+
 /// The git directory of the worktree at `path`, after making sure that it is
 /// this repository's. When its `.git` file is lost, git would look further up
-/// and answer for whatever checkout is around it.
+/// and answer for whatever checkout is around it. Read without git, because
+/// starting it twice for every worktree takes long on Windows.
 fn own_git_dir(path: &Path, common_dir: &Path) -> Result<PathBuf, String> {
-    let git_dir = git::git_dir(path)?;
-    let ours = git_dir.parent() == Some(&normalize(&common_dir.join("worktrees")));
-    if ours && git::top_level(path)? == path {
-        Ok(git_dir)
-    } else {
-        Err("the folder is no longer linked to this repository".into())
-    }
+    git::linked_git_dir(path)
+        .ok()
+        .filter(|git_dir| git_dir.parent() == Some(&normalize(&common_dir.join("worktrees"))))
+        .filter(|git_dir| git_dir.join("HEAD").exists())
+        .ok_or_else(|| NOT_LINKED.into())
 }
 
 fn unfinished(git_dir: &Path) -> Option<&'static str> {

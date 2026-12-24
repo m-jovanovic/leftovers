@@ -427,9 +427,17 @@ fn is_docker_name(name: &str) -> bool {
 /// Blocks. `done` is called with the number of finished steps.
 pub fn run(plan: &Plan, done: impl FnMut(usize)) -> Result<(), String> {
     let host = RefCell::new(None);
+    let volumes: Vec<String> = plan
+        .actions
+        .iter()
+        .filter_map(|action| match action {
+            Action::RemoveVolume(volume) => Some(volume.name.clone()),
+            _ => None,
+        })
+        .collect();
     let engine = Engine {
         look: &|places, ctx| {
-            let found = docker::assign(docker::snapshot(), places, ctx);
+            let found = docker::assign(docker::snapshot_with(&volumes), places, ctx);
             host.replace(found.host.clone());
             found
         },

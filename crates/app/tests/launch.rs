@@ -3,14 +3,18 @@
 //! D-Bus session, `gdbus` and `xwininfo`:
 //!
 //! ```sh
-//! dbus-run-session -- xvfb-run cargo test -p leftovers-app --test launch -- --ignored
+//! dbus-run-session -- xvfb-run --server-args="-screen 0 1280x1024x24 -noreset" \
+//!   cargo test -p leftovers-app --test launch -- --ignored
 //! ```
+//!
+//! Without `-noreset`, the screen starts over whenever the last program on it
+//! ends, such as `xwininfo`, and an app that starts at that moment has none.
 //!
 //! The app gets a home folder of its own, and a Docker that is out of reach.
 #![cfg(target_os = "linux")]
 
 use std::{
-    fs,
+    fs::{self, File},
     os::unix::fs::PermissionsExt,
     path::Path,
     process::{Child, Command, Output, Stdio},
@@ -70,6 +74,17 @@ impl App {
     fn runs(&mut self) -> bool {
         self.0.try_wait().unwrap().is_none()
     }
+
+    /// Fails with what it said if it has ended, and there is no point in
+    /// waiting any longer.
+    #[track_caller]
+    fn has_ended(&mut self, home: &Path) -> bool {
+        if let Some(status) = self.0.try_wait().unwrap() {
+            let said = fs::read_to_string(home.join("said")).unwrap_or_default();
+            panic!("the app ended with {status}: {said}");
+        }
+        false
+    }
 }
 
 fn app(home: &Path) -> Command {
@@ -85,7 +100,7 @@ fn app(home: &Path) -> Command {
         .env("DOCKER_HOST", "tcp://docker.invalid:1")
         .env_remove("WAYLAND_DISPLAY")
         .current_dir(home)
-        .stderr(Stdio::null());
+        .stderr(File::create(home.join("said")).map_or_else(|_| Stdio::null(), Stdio::from));
     command
 }
 
@@ -151,7 +166,7 @@ fn lives_in_the_tray_until_told_to_quit() {
     let home = home();
     let mut first = App(app(home.path()).spawn().unwrap());
     wait_until("a tray icon", || first.menu().is_some());
-    wait_until("a window", has_window);
+    wait_until("a window", || has_window() || first.has_ended(home.path()));
     let menu = first.menu().unwrap();
     for label in ["Open Leftovers", "Refresh", "Quit Leftovers"] {
         assert!(menu.contains(label), "{menu}");
@@ -173,8 +188,8 @@ fn lives_in_the_tray_until_told_to_quit() {
 
     // Not on the session bus: it runs without an icon.
     let bus = "unix:path=/no/such/bus";
-    let third = App(app(home.path()).env("DBUS_SESSION_BUS_ADDRESS", bus).spawn().unwrap());
-    wait_until("a window without a tray", has_window);
+    let mut third = App(app(home.path()).env("DBUS_SESSION_BUS_ADDRESS", bus).spawn().unwrap());
+    wait_until("a window without a tray", || has_window() || third.has_ended(home.path()));
     assert!(third.menu().is_none());
     drop(third);
     wait_until("its end", || !has_window());
@@ -202,8 +217,8 @@ fn shows_made_up_data_next_to_the_real_app() {
     let home = home();
     for theme in ["dark", "light", "neither"] {
         let sample = app(home.path()).arg("--sample").env("LEFTOVERS_THEME", theme).spawn();
-        let sample = App(sample.unwrap());
-        wait_until("a window", has_window);
+        let mut sample = App(sample.unwrap());
+        wait_until("a window", || has_window() || sample.has_ended(home.path()));
         assert!(sample.menu().is_none(), "no tray icon of its own");
         // Long enough to draw it.
         thread::sleep(Duration::from_millis(500));

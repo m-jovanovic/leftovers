@@ -26,11 +26,15 @@ const MAX_ARGUMENTS: usize = 16_000;
 /// installed, or not running.
 type Stop = Option<String>;
 
-pub fn read() -> Result<Snapshot, Stop> {
+/// All containers, and all volumes or only the ones with these names.
+pub fn read(only: Option<&[String]>) -> Result<Snapshot, Stop> {
     let engine = Engine::connect()?;
     // Volumes first: one made in between is then not listed at all, instead
     // of without the container that uses it.
-    let volumes = engine.list(&["volume", "ls", "-q"])?;
+    let volumes = match only {
+        Some(names) => names.to_vec(),
+        None => engine.list(&["volume", "ls", "-q"])?,
+    };
     let containers = engine.list(&["ps", "-aq", "--no-trunc"])?;
 
     let mut found = Snapshot { host: engine.host.clone(), ..Snapshot::default() };

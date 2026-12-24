@@ -176,8 +176,13 @@ fn nothing_goes_once_docker_stops_answering() {
     let why = "No permission to use Docker, so its containers and volumes are not shown.";
     assert_eq!(run(&container, |_| ()).unwrap_err(), why);
     stubs.forget("ps.err");
-    stubs.answer("volume-ls", "");
+    stubs.answer("volume-inspect", "[]");
+    stubs.answer("volume-inspect.err", "Error: No such volume: data");
+    stubs.asked();
     assert_eq!(run(&volume, |_| ()).unwrap_err(), "Volume data is not there any more");
+    let asked = stubs.asked();
+    assert!(asked.contains("data") && !asked.contains("volume ls"), "only asks about it: {asked}");
+    assert!(!asked.contains("volume rm"), "{asked}");
 }
 
 #[test]
