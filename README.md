@@ -14,7 +14,7 @@ Leftovers finds the ones that are still there, and tells you which are probably 
 ![Windows, macOS and Linux](https://img.shields.io/badge/runs%20on-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-1f3642)
 ![100% Rust](https://img.shields.io/badge/100%25-Rust-b7410e)
 
-[Website](https://getleftovers.dev) · [Try it](#try-it) · [What it finds](#what-it-finds) · [Safety](#it-never-surprises-you) · [Command line](#command-line) · [Known limits](#known-limits)
+[Website](https://getleftovers.dev) · [Install](#try-it) · [What it finds](#what-it-finds) · [Safety](#it-never-surprises-you) · [Command line](#command-line) · [Known limits](#known-limits)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.gif">
@@ -67,8 +67,32 @@ Tick one item, a range with <kbd>Shift</kbd>, or a whole project. Then choose:
 
 ## Try it
 
+**Windows**, in PowerShell:
+
+```powershell
+irm https://getleftovers.dev/install.ps1 | iex
+```
+
+**macOS and Linux**:
+
+```sh
+curl -fsSL https://getleftovers.dev/install.sh | sh
+```
+
+This installs or updates Leftovers for your user only, without administrator rights. It checks the download against a known SHA-256, and stops if Leftovers is open. You can read [install.ps1](install.ps1) and [install.sh](install.sh) first.
+
+| System | What it needs |
+| --- | --- |
+| Windows | 64-bit |
+| macOS | 12 or newer, Apple silicon or Intel |
+| Linux | x86_64 with glibc 2.35 or newer, such as Ubuntu 22.04 and later |
+
+Or download it from the [latest release](https://github.com/m-jovanovic/leftovers/releases/latest). The installers are not signed, so Windows and macOS warn you about a file that came through the browser.
+
 > [!NOTE]
-> This is an early version, and you have to build it from source. The tests run on all three systems, but they use stand-ins for Docker and GitHub, and neither has been tried for real yet.
+> This is an early version. The tests run on all three systems, but they use stand-ins for Docker and GitHub, and neither has been tried for real yet.
+
+### Build it from source
 
 You need git and the current stable [Rust](https://rustup.rs) (run `rustup update stable`, because 1.97 is already too old). Docker and `gh` are optional.
 
@@ -101,11 +125,13 @@ To make installers, run `packaging/linux/package.sh`, or the one for macOS or Wi
 
 ## Command line
 
-The same scan, without the window. It only looks, and never cleans up.
+The same scan, without the window. It only looks, and never cleans up. On Linux, the install script links it as `~/.local/bin/leftovers`. Elsewhere, install it with Rust from a clone of this repository:
 
 ```sh
-cargo install --path crates/scanner # installs it as `leftovers`
+cargo install --path crates/scanner
+```
 
+```sh
 leftovers --root ~/code          # scan and print a summary
 leftovers --root ~/code --json   # the same as JSON, for scripts and agents
 leftovers --root ~/code --github # also ask GitHub about merged pull requests

@@ -14,4 +14,4 @@ If that page does not let you report, open an issue that only asks for a private
 
 ## Supported versions
 
-This is an early version. Fixes go to `main` and into the next release.
+This is an early version. Fixes go to `main` and into the next [release](https://github.com/m-jovanovic/leftovers/releases).
