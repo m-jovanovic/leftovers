@@ -222,6 +222,14 @@ pub(crate) fn is_skipped(path: &Path, home: Option<&Path>) -> bool {
         || (matches!(&*name, "Library" | "AppData") && path.parent() == home)
 }
 
+/// Whether tools fill this folder with downloaded repositories, which nobody
+/// works in.
+pub(crate) fn holds_dependencies(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else { return false };
+    SKIPPED.contains(&name)
+        || matches!(name, ".build" | ".direnv" | ".nox" | ".terraform" | ".tox" | ".venv")
+}
+
 /// A repository here would swallow everything below it: dotfiles kept in the
 /// home folder, or a system folder under version control.
 fn is_ignored(dir: &Path, home: Option<&Path>) -> bool {
