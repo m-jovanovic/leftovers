@@ -49,6 +49,12 @@ pub fn inner_ring(theme: &Theme) -> impl FnOnce(StyleRefinement) -> StyleRefinem
     move |style| style.shadow(vec![line])
 }
 
+/// Where every control starts. Tests find it by its id.
+pub fn named(id: impl Into<ElementId>) -> Stateful<Div> {
+    let id = id.into();
+    div().id(id.clone()).debug_selector(move || id.to_string())
+}
+
 /// A button without its text, on `ground`.
 fn bare_button(
     id: impl Into<ElementId>,
@@ -56,8 +62,7 @@ fn bare_button(
     theme: &Theme,
     ground: Hsla,
 ) -> Stateful<Div> {
-    div()
-        .id(id)
+    named(id)
         .role(Role::Button)
         .aria_label(label)
         .tab_index(0)
@@ -108,8 +113,7 @@ pub fn link(
 ) -> Stateful<Div> {
     let label = label.into();
     let ink = theme.ink;
-    div()
-        .id(id)
+    named(id)
         .role(Role::Button)
         .aria_label(label.clone())
         .tab_index(0)
@@ -131,8 +135,7 @@ pub fn icon_button(
     ground: Hsla,
 ) -> Stateful<Div> {
     let press = theme.press;
-    div()
-        .id(id)
+    named(id)
         .role(Role::Button)
         .aria_label(label)
         .tab_index(0)
@@ -332,8 +335,7 @@ pub fn reveal(
 /// Soft words that do something small, without a line under them.
 pub fn quiet(id: impl Into<ElementId>, words: &'static str, theme: &Theme) -> Stateful<Div> {
     let (ink, chip) = (theme.ink, theme.chip);
-    div()
-        .id(id)
+    named(id)
         .role(Role::Button)
         .aria_label(words)
         .tab_index(0)
@@ -355,8 +357,7 @@ fn bare_pill(
     label: impl Into<SharedString>,
     theme: &Theme,
 ) -> Stateful<Div> {
-    div()
-        .id(id)
+    named(id)
         .role(Role::Button)
         .aria_label(label)
         .tab_index(0)
@@ -456,20 +457,17 @@ pub fn soft_button(
     theme: &Theme,
 ) -> Stateful<Div> {
     let label = label.into();
-    bare_soft(id, label.clone(), theme).child(label)
+    let press = theme.press;
+    bare_soft(id, label.clone(), theme).hover(move |style| style.bg(press)).child(label)
 }
 
-/// The same without its text.
+/// The same without its text, and without an answer to the mouse.
 pub fn bare_soft(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     theme: &Theme,
 ) -> Stateful<Div> {
-    let press = theme.press;
-    rounded_button(id, label.into(), theme)
-        .bg(theme.chip)
-        .border_color(theme.line)
-        .hover(move |style| style.bg(press))
+    rounded_button(id, label.into(), theme).bg(theme.chip).border_color(theme.line)
 }
 
 /// The yellow one: what the screen is there for.

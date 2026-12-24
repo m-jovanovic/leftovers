@@ -7,7 +7,7 @@ use gpui::{
 use super::{
     MainView, art,
     assets::Icon,
-    controls::{Scroll, icon_button, reveal, ring, scrollbar, soft_button, tip},
+    controls::{Scroll, icon_button, named, reveal, ring, scrollbar, soft_button, tip},
     keys::{Down, Left, Right, Up},
     text::visible,
     theme::{RADIUS, SIZE_PROJECT, Theme},
@@ -318,8 +318,7 @@ impl MainView {
             .map(|(ix, (hours_, handle))| {
                 let on = *hours_ == chosen;
                 let (press, choose) = (theme.press, choose.clone());
-                div()
-                    .id(SharedString::from(format!("{legend}:{hours_}")))
+                named(SharedString::from(format!("{legend}:{hours_}")))
                     .role(Role::RadioButton)
                     .aria_label(hours(*hours_))
                     .aria_toggled(if on { Toggled::True } else { Toggled::False })
@@ -414,8 +413,7 @@ impl MainView {
         let focus = self.handle(id, cx);
         div()
             .child(
-                div()
-                    .id(id)
+                named(id)
                     .role(Role::Switch)
                     .aria_label(label)
                     .aria_description(about)

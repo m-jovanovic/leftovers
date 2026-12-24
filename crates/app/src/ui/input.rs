@@ -870,4 +870,189 @@ mod tests {
             });
         });
     }
+
+    fn selection(input: &Entity<TextInput>, cx: &mut VisualTestContext) -> Range<usize> {
+        cx.update(|_, cx| input.read(cx).selected.clone())
+    }
+
+    /// Asks like the system does for an input method. It counts in UTF-16.
+    fn ask<R>(
+        input: &Entity<TextInput>,
+        cx: &mut VisualTestContext,
+        ask: impl FnOnce(&mut TextInput, &mut Window, &mut Context<TextInput>) -> R,
+    ) -> R {
+        let answer = cx.update(|window, cx| input.update(cx, |input, cx| ask(input, window, cx)));
+        cx.run_until_parked();
+        answer
+    }
+
+    /// The same key with Option on macOS and Ctrl elsewhere.
+    fn by_word(key: &str) -> String {
+        format!("{}-{key}", if cfg!(target_os = "macos") { "alt" } else { "ctrl" })
+    }
+
+    #[gpui::test]
+    fn moves_and_selects_by_letter_word_and_line(cx: &mut TestAppContext) {
+        let (input, cx) = input(cx);
+        cx.simulate_input("fix the login");
+        for (keys, start, end) in [
+            (by_word("left"), 8, 8),
+            (by_word("left"), 4, 4),
+            (by_word("right"), 7, 7),
+            ("right".into(), 8, 8),
+            ("left".into(), 7, 7),
+            (by_word("shift-right"), 7, 13),
+            ("left".into(), 7, 7),
+            (by_word("shift-left"), 4, 7),
+            ("right".into(), 7, 7),
+            ("shift-right".into(), 7, 8),
+            ("shift-left shift-left".into(), 6, 7),
+            ("shift-home".into(), 0, 7),
+            ("shift-end".into(), 7, 13),
+            ("end".into(), 13, 13),
+            (by_word("right"), 13, 13),
+        ] {
+            cx.simulate_keystrokes(&keys);
+            assert_eq!(selection(&input, cx), start..end, "{keys}");
+        }
+        cx.simulate_keystrokes(&by_word("backspace"));
+        assert_eq!(text(&input, cx), "fix the ");
+        cx.simulate_keystrokes("home");
+        cx.simulate_keystrokes(&by_word("delete"));
+        assert_eq!(text(&input, cx), " the ");
+        cx.simulate_keystrokes("end");
+        cx.dispatch_action(DeleteToStart);
+        assert_eq!(text(&input, cx), "");
+    }
+
+    #[gpui::test]
+    fn copies_without_a_change(cx: &mut TestAppContext) {
+        let (input, cx) = input(cx);
+        cx.simulate_input("fix login");
+        cx.simulate_keystrokes("shift-home");
+        cx.simulate_keystrokes(secondary!("c"));
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("fix login"));
+        assert_eq!(text(&input, cx), "fix login");
+        // Nothing left to take back or to do again.
+        cx.simulate_keystrokes(secondary!("shift-z"));
+        assert_eq!(text(&input, cx), "fix login");
+    }
+
+    #[gpui::test]
+    fn remembers_only_so_much(cx: &mut TestAppContext) {
+        let (input, cx) = input(cx);
+        ask(&input, cx, |input, _, cx| {
+            (0..150).for_each(|at| input.set_text(&at.to_string(), cx));
+            assert_eq!(input.undo.len(), 100);
+        });
+    }
+
+    #[gpui::test]
+    fn the_mouse_places_and_selects(cx: &mut TestAppContext) {
+        let (input, cx) = input(cx);
+        cx.simulate_input("fix the login");
+        cx.run_until_parked();
+        let at = |byte: usize, cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let input = input.read(cx);
+                let (bounds, line) = (input.bounds.unwrap(), input.line.as_ref().unwrap());
+                point(bounds.left() + line.x_for_index(byte) + px(0.5), bounds.center().y)
+            })
+        };
+        let down = |byte, count, shift, cx: &mut VisualTestContext| {
+            let position = at(byte, cx);
+            cx.simulate_event(MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                modifiers: gpui::Modifiers { shift, ..Default::default() },
+                click_count: count,
+                first_mouse: false,
+            });
+        };
+        let up = |cx: &mut VisualTestContext| {
+            let position = at(0, cx);
+            cx.simulate_mouse_up(position, MouseButton::Left, Default::default());
+        };
+        down(4, 1, false, cx);
+        assert_eq!(selection(&input, cx), 4..4);
+        let to = at(7, cx);
+        cx.simulate_mouse_move(to, MouseButton::Left, Default::default());
+        assert_eq!(selection(&input, cx), 4..7);
+        up(cx);
+        let to = at(13, cx);
+        cx.simulate_mouse_move(to, None, Default::default());
+        assert_eq!(selection(&input, cx), 4..7, "let go");
+        down(10, 1, true, cx);
+        up(cx);
+        assert_eq!(selection(&input, cx), 4..10);
+        down(5, 2, false, cx);
+        up(cx);
+        assert_eq!(selection(&input, cx), 4..7, "a word");
+        down(5, 3, false, cx);
+        up(cx);
+        assert_eq!(selection(&input, cx), 0..13);
+
+        cx.simulate_keystrokes("backspace");
+        let place = cx.update(|_, cx| input.read(cx).bounds.unwrap().center());
+        cx.simulate_click(place, Default::default());
+        assert_eq!(selection(&input, cx), 0..0, "the placeholder is not text");
+    }
+
+    #[gpui::test]
+    fn composes_with_an_input_method(cx: &mut TestAppContext) {
+        let (input, cx) = input(cx);
+        cx.simulate_input("👩 ");
+        // The first letters of a word, still underlined.
+        ask(&input, cx, |input, window, cx| {
+            input.replace_and_mark_text_in_range(None, "に", Some(1..1), window, cx);
+        });
+        assert_eq!(text(&input, cx), "👩 に");
+        let (marked, length, selected) = ask(&input, cx, |input, window, cx| {
+            (
+                input.marked_text_range(window, cx),
+                input.text_length_utf16(window, cx),
+                input.selected_text_range(false, window, cx).unwrap(),
+            )
+        });
+        assert_eq!((marked, length), (Some(3..4), Some(4)));
+        assert_eq!((selected.range, selected.reversed), (4..4, false));
+        // The next one takes the place of what is underlined.
+        ask(&input, cx, |input, window, cx| {
+            input.replace_and_mark_text_in_range(None, "日本", None, window, cx);
+        });
+        assert_eq!(text(&input, cx), "👩 日本");
+        ask(&input, cx, |input, window, cx| {
+            input.unmark_text(window, cx);
+            assert_eq!(input.marked_text_range(window, cx), None);
+            let mut actual = None;
+            assert_eq!(
+                input.text_for_range(3..5, &mut actual, window, cx).as_deref(),
+                Some("日本")
+            );
+            assert_eq!(actual, Some(3..5));
+            input.set_selected_text_range(0..2, window, cx);
+            input.replace_text_in_range(None, "", window, cx);
+        });
+        assert_eq!(text(&input, cx), " 日本");
+        cx.simulate_keystrokes(secondary!("z"));
+        assert_eq!(text(&input, cx), "👩 日本");
+    }
+
+    #[gpui::test]
+    fn tells_the_system_where_the_text_is(cx: &mut TestAppContext) {
+        let (input, cx) = input(cx);
+        cx.simulate_input("fix login");
+        cx.run_until_parked();
+        ask(&input, cx, |input, window, cx| {
+            let bounds = input.bounds.unwrap();
+            let word = input.selection_bounds_for_range(4..9, bounds, window, cx);
+            assert_eq!(word.len(), 1);
+            assert!(word[0].left() > bounds.left() && word[0].size.width > px(0.));
+            let start = point(word[0].left() + px(0.5), word[0].center().y);
+            assert_eq!(input.character_index_for_point(start, window, cx), Some(4));
+            let outside = point(bounds.right() + px(50.), bounds.bottom() + px(50.));
+            assert_eq!(input.character_index_for_point(outside, window, cx), None);
+        });
+    }
 }

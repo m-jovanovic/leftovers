@@ -8,6 +8,9 @@ use gpui::{
 use super::*;
 use crate::{sample, store::Store};
 
+mod controls;
+mod states;
+
 fn open<'a>(
     state: &str,
     cx: &'a mut TestAppContext,
@@ -50,6 +53,44 @@ fn click(name: &'static str, count: usize, cx: &mut VisualTestContext) {
         modifiers: Modifiers::none(),
         click_count: count,
     });
+}
+
+/// The same with a name that is put together, once everything has settled.
+#[track_caller]
+fn click_on(name: &str, cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    let name: &'static str = name.to_owned().leak();
+    assert!(cx.debug_bounds(name).is_some(), "{name} is not on screen");
+    click(name, 1, cx);
+    cx.run_until_parked();
+}
+
+fn is_shown(name: &'static str, cx: &mut VisualTestContext) -> bool {
+    cx.run_until_parked();
+    cx.debug_bounds(name).is_some()
+}
+
+fn clipboard(cx: &mut VisualTestContext) -> String {
+    cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default()
+}
+
+/// Changes the store like a scan or a setting does.
+fn change(
+    store: &Entity<Store>,
+    cx: &mut VisualTestContext,
+    how: impl FnOnce(&mut Store, &mut Context<Store>),
+) {
+    cx.update(|_, cx| {
+        store.update(cx, |store, cx| {
+            how(store, cx);
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+}
+
+fn read<R>(store: &Entity<Store>, cx: &mut VisualTestContext, ask: impl FnOnce(&Store) -> R) -> R {
+    cx.update(|_, cx| ask(store.read(cx)))
 }
 
 fn focused(name: &str, view: &Entity<MainView>, cx: &mut VisualTestContext) -> bool {

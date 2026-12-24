@@ -8,7 +8,7 @@ use leftovers::model::Status;
 use super::{
     MainView,
     assets::Icon,
-    controls::{busy_icon, chip, icon, icon_chip, ring, segment, tip},
+    controls::{busy_icon, chip, icon, icon_chip, named, ring, segment, tip},
     keys::Find,
     menu::Which,
     theme::{CODE, RADIUS, SIZE_SMALL, Theme},
@@ -239,8 +239,7 @@ impl MainView {
                     .child("/")
                     .into_any_element()
             } else {
-                div()
-                    .id("clear-search")
+                named("clear-search")
                     .role(Role::Button)
                     .aria_label("Clear search")
                     .tab_index(0)

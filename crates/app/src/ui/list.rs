@@ -54,7 +54,7 @@ pub enum Gone {
 
 impl Line {
     /// The same line may be somewhere else after a scan.
-    fn key(&self) -> (u8, &str) {
+    pub(super) fn key(&self) -> (u8, &str) {
         match self {
             Self::Hint => (0, ""),
             Self::Heading { key, .. } => (1, key),

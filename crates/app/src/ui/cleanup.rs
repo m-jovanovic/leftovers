@@ -13,7 +13,8 @@ use super::{
     MainView, art,
     assets::Icon,
     controls::{
-        Scroll, busy_icon, code_words, icon, main_button, reveal, ring, scrollbar, soft_button,
+        Scroll, busy_icon, code_words, icon, main_button, named, reveal, ring, scrollbar,
+        soft_button,
     },
     result,
     text::visible,
@@ -498,8 +499,7 @@ impl MainView {
         let copied = self.just_copied(&name);
         let focus = self.handle(name.clone(), cx);
         let (ink, press) = (theme.ink, theme.press);
-        div()
-            .id(name.clone())
+        named(name.clone())
             .role(Role::Button)
             .aria_label(if copied {
                 "Copied".into()

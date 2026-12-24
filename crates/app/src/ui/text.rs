@@ -58,6 +58,7 @@ mod tests {
     #[test]
     fn a_name_cannot_start_a_new_line_or_hide() {
         assert_eq!(visible("a\nrm -rf ~"), "a\\nrm -rf ~");
+        assert_eq!(visible("a\r\tb"), "a\\r\\tb");
         assert_eq!(visible("a\u{2028}b\u{85}c"), "a\\u{2028}b\\u{85}c");
         assert_eq!(visible("a\u{202e}b\u{200b}c\u{a0}d"), "a\\u{202e}b\\u{200b}c\\u{a0}d");
         assert_eq!(visible("fix/čćž 🍋"), "fix/čćž 🍋");

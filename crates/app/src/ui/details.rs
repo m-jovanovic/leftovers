@@ -8,7 +8,9 @@ use leftovers::model::{Agent, Container, Port, Process, PullRequest, Status, Vol
 use super::{
     MainView,
     assets::Icon,
-    controls::{CHECKING, bare_soft, code_path, code_words, icon, main_button, ring, soft_button},
+    controls::{
+        CHECKING, bare_soft, code_path, code_words, icon, main_button, named, ring, soft_button,
+    },
     text::visible,
     theme::{CODE, RADIUS, SIZE_SMALL, Theme},
 };
@@ -291,8 +293,7 @@ impl MainView {
         let copied = self.just_copied(&name);
         let focus = self.handle(name.clone(), cx);
         let press = theme.press;
-        let copy = div()
-            .id(name.clone())
+        let copy = named(name.clone())
             .role(Role::Button)
             .aria_label(if copied {
                 "Copied".into()
@@ -414,13 +415,13 @@ impl MainView {
         let done_face = || face().child(icon(Icon::Check, theme.card)).child(done);
         bare_soft(name.clone(), if copied { done } else { label }, theme)
             .track_focus(&focus)
-            .when(copied, |button| {
-                let ink = theme.ink;
-                button
-                    .bg(ink)
-                    .border_color(ink)
-                    .text_color(theme.card)
-                    .hover(move |style| style.bg(ink))
+            .map(|button| {
+                let (ink, press) = (theme.ink, theme.press);
+                if copied {
+                    button.bg(ink).border_color(ink).text_color(theme.card)
+                } else {
+                    button.hover(move |style| style.bg(press))
+                }
             })
             .on_click(cx.listener(move |this, _, _, cx| this.copy(name.clone(), value.clone(), cx)))
             .child(

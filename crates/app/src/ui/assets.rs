@@ -68,3 +68,17 @@ pub fn fonts() -> Vec<Cow<'static, [u8]>> {
     .map(Cow::Borrowed)
     .to_vec()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_icon_is_listed_and_can_be_loaded() {
+        let listed = Assets.list("icons/").unwrap();
+        assert_eq!(listed.len(), ICONS.len());
+        assert!(listed.iter().all(|path| Assets.load(path).unwrap().is_some()));
+        assert!(Assets.list("fonts/").unwrap().is_empty());
+        assert!(Assets.load("icons/none.svg").unwrap().is_none());
+    }
+}
