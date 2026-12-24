@@ -88,6 +88,9 @@ jobs:
           pkill -x leftovers-app
           sleep 2
           curl -fsSL "$OLD/install.sh" | sh
+          # On macOS it opens the app.
+          pkill -x leftovers-app || true
+          sleep 2
           curl -fsSL "$SCRIPTS/install.sh" | SHELL=/bin/$shell sh
           curl -fsSL "$SCRIPTS/install.sh" | SHELL=/bin/$shell sh
           [ "$(terminal 'leftovers --version')" = "leftovers $version" ]
