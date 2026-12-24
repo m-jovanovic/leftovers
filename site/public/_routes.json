@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "include": ["/*"],
+  "exclude": [
+    "/fonts/*",
+    "/screenshots/*",
+    "/style.css",
+    "/icon.svg",
+    "/og.png",
+    "/index.md",
+    "/about.md",
+    "/privacy.md",
+    "/contact.md",
+    "/404.md",
+    "/llms.txt",
+    "/robots.txt",
+    "/sitemap.xml"
+  ]
+}

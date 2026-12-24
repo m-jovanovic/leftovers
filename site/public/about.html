@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>About Leftovers</title>
+  <meta name="description" content="Why Leftovers exists, how it decides what is probably done, who makes it, and what state this early version is in.">
+  <link rel="canonical" href="https://leftovers-app.pages.dev/about">
+  <link rel="alternate" type="text/markdown" href="/about.md">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <meta name="theme-color" content="#ffd93f">
+  <meta name="theme-color" content="#ffd93f">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Leftovers">
+  <meta property="og:title" content="About Leftovers">
+  <meta property="og:description" content="Why Leftovers exists, how it decides what is probably done, who makes it, and what state this early version is in.">
+  <meta property="og:url" content="https://leftovers-app.pages.dev/about">
+  <meta property="og:image" content="https://leftovers-app.pages.dev/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Leftovers, a tray app that shows what coding agents leave behind.">
+  <meta name="twitter:card" content="summary_large_image">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/icon.svg" alt="" width="32" height="32">Leftovers</a>
+    <nav aria-label="Main">
+      <a href="/#get">Get it</a>
+      <a href="https://github.com/m-jovanovic/leftovers">GitHub</a>
+    </nav>
+  </header>
+  <main id="main" class="page">
+    <h1>About Leftovers</h1>
+    <p>Leftovers is a free, open source tray app that shows what coding agents such as Claude Code, Codex and Cursor leave behind on your machine: git worktrees, dev servers, open ports, and Docker containers and volumes. A command-line tool prints the same report.</p>
+    <h2>Why it exists</h2>
+    <p>Agents create worktrees, start dev servers and bring up containers while they work, and often leave them there afterwards. What remains is spread over many folders and tools, and it is hard to tell which of it still matters. Leftovers lists it in one window, grouped by project, and says for each item whether it is in use, probably done or unknown, and why.</p>
+    <h2>How it decides</h2>
+    <p>The status comes from fixed rules, not from a guess by a language model. A worktree is probably done only when it has no changed or untracked files, every commit is on a remote branch, it is not locked, and nothing happened in it for 3 days. The one shortcut is a clean worktree whose commits are all in a merged pull request, which Leftovers checks only if you let it ask GitHub.</p>
+    <p>Anything the scanner cannot read or prove is unknown. "Probably done" is still a hint, so look before you remove anything.</p>
+    <h2>What state it is in</h2>
+    <p>This is an early version. There are no published installers, so you build it from source with Rust. The scanner and the app are covered by automated tests, but the Docker and GitHub parts have not been tried against real Docker or real GitHub data yet. On Windows, worktrees and processes inside WSL are not scanned.</p>
+    <h2>Who makes it</h2>
+    <p>Leftovers is made by Milan Jovanović, <a href="https://github.com/m-jovanovic">m-jovanovic</a> on GitHub. The app and the scanner are written in Rust, and the code is on <a href="https://github.com/m-jovanovic/leftovers">GitHub</a> under the MIT licence. It has no accounts and no telemetry.</p>
+  </main>
+  <footer class="foot">
+    <p>Free and open source under the MIT licence.</p>
+    <nav aria-label="Footer">
+      <a href="/about">About</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/contact">Contact</a>
+      <a href="/llms.txt">llms.txt</a>
+      <a href="https://github.com/m-jovanovic/leftovers">GitHub</a>
+    </nav>
+  </footer>
+</body>
+</html>
