@@ -104,6 +104,33 @@ jobs:
           terminal 'alias mine'
           if [ -e "$tool" ] || [ -L ~/.local/bin/leftovers ]; then exit 1; fi
 
+      # Closing the app looks for its main thread while others come and go.
+      - name: Find the main thread when another one has just ended, on Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $code = [scriptblock]::Create((irm "$env:SCRIPTS/install.ps1"))
+          $find = $code.Ast.Find({ param($node) $node.Name -eq 'Get-MainThread' }, $true)
+          . ([scriptblock]::Create($find.Extent.Text))
+          Add-Type 'using System.Threading;
+            public static class Short {
+              static ManualResetEvent done = new ManualResetEvent(false);
+              static Thread thread = new Thread(() => done.WaitOne());
+              public static void Start() { thread.Start(); }
+              public static void End() { done.Set(); thread.Join(); }
+            }'
+          $main = Get-MainThread (Get-Process -Id $PID)
+          [Short]::Start()
+          $app = Get-Process -Id $PID
+          $listed = $app.Threads.Count
+          [Short]::End()
+          Start-Sleep 1
+          $failed = $false
+          try { $app.Threads | Sort-Object StartTime -ErrorAction Stop | Out-Null } catch { $failed = $true; "$_" }
+          if (-not $failed) { throw "All $listed threads are still there, so this tests nothing." }
+          $found = Get-MainThread $app
+          if (-not $main -or $found -ne $main) { throw "It found $found, not $main." }
+
       # In the PowerShell that comes with Windows.
       - name: Install, and update an open app, on Windows
         if: runner.os == 'Windows'

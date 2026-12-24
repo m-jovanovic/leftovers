@@ -61,6 +61,16 @@
         }
     }
 
+    # The one that started first. Others come and go, and one that has ended
+    # since they were listed does not say when it started.
+    function Get-MainThread($app) {
+        $threads = foreach ($thread in $app.Threads) {
+            $started = try { $thread.StartTime } catch { $null }
+            if ($started) { [pscustomobject]@{ Id = $thread.Id; Started = $started } }
+        }
+        ($threads | Sort-Object Started | Select-Object -First 1).Id
+    }
+
     # The same as Quit Leftovers in its menu.
     function Close-Running {
         Assert-NotCleaning
@@ -70,8 +80,10 @@
             public static extern bool PostThreadMessage(uint thread, uint message, UIntPtr w, IntPtr l);'
         $quit = 0x0012
         foreach ($app in Get-Running) {
-            $main = $app.Threads | Sort-Object StartTime | Select-Object -First 1
-            [void][Leftovers.Native]::PostThreadMessage($main.Id, $quit, [UIntPtr]::Zero, [IntPtr]::Zero)
+            $main = Get-MainThread $app
+            if ($main) {
+                [void][Leftovers.Native]::PostThreadMessage($main, $quit, [UIntPtr]::Zero, [IntPtr]::Zero)
+            }
             if (-not $app.WaitForExit(15000)) {
                 throw "it did not close. $quitFirst"
             }
