@@ -1,40 +1,113 @@
+<div align="center">
+
+<img src="crates/app/icons/128x128@2x.png" width="96" alt="">
+
 # Leftovers
 
-Coding agents such as Claude Code, Codex and Cursor create git worktrees, start dev servers and bring up Docker containers, and often leave them behind. Leftovers shows what is still there, grouped by project, and says for each item whether it looks in use, probably done or unknown, and why. When you want something gone, it shows the exact command and runs it after you click.
+**See what your coding agents left behind, and clean it up safely.**
+
+Claude Code, Codex and Cursor create git worktrees, start dev servers and bring up containers.<br>
+Leftovers finds the ones that are still there, and tells you which are probably done, and why.
+
+[![CI](https://github.com/m-jovanovic/leftovers/actions/workflows/ci.yml/badge.svg)](https://github.com/m-jovanovic/leftovers/actions/workflows/ci.yml)
+[![MIT licence](https://img.shields.io/badge/licence-MIT-ffcb1f)](LICENSE)
+![Windows, macOS and Linux](https://img.shields.io/badge/runs%20on-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-1f3642)
+![100% Rust](https://img.shields.io/badge/100%25-Rust-b7410e)
+
+[Try it](#try-it) · [What it finds](#what-it-finds) · [Safety](#it-never-surprises-you) · [Command line](#command-line) · [Known limits](#known-limits)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/window-dark.png">
-  <img src="docs/window-light.png" width="880" alt="The Leftovers window. The heading says 7 leftovers are probably done. Below it, worktrees and dev servers are grouped by project, each with a label that says probably done, unknown or in use, and the reason next to it.">
+  <img src="docs/window-light.png" width="880" alt="The Leftovers window. The heading says 11 leftovers are probably done. Below it, worktrees, dev servers and containers are grouped by project, each marked probably done, unknown or in use, with the reason next to it.">
 </picture>
 
-It is a tray app with one window, plus a command-line tool that prints the same report. Both are written in Rust and run on Windows, macOS and Linux.
+<sub>The real app, showing made-up data.</sub>
 
-This is an early version. You have to build it from source.
+</div>
 
-## What it shows
+## What it finds
 
-- **Worktrees**: every linked git worktree of the repositories it finds, with its branch, the agent that made it, uncommitted files and unpushed commits.
-- **Processes**: programs running inside those repositories, such as dev servers, with their open ports and what started them.
-- **Docker**: containers and volumes, listed with the project they were started for. Those that lead to no project come last.
-- **Merged pull requests**: whether all commits of a worktree are in one. This asks GitHub through your own [`gh`](https://cli.github.com), and is off until you switch it on.
+| | |
+| --- | --- |
+| **Worktrees** | Every linked git worktree, with its branch, the agent that made it, uncommitted files and unpushed commits. |
+| **Dev servers and ports** | Programs running inside your repositories, their open ports and what started them. |
+| **Docker** | Containers and volumes, next to the project they were started for. |
+| **Merged pull requests** | Whether all commits of a worktree are in one. Asks GitHub through your own [`gh`](https://cli.github.com), and is off until you switch it on. |
 
-It searches the folders you choose, the folders where Codex and Cursor keep their worktrees, and the repositories around running processes and containers.
+Everything is grouped by project and marked **in use**, **probably done** or **unknown**, with the reason beside it: "Pull request #418 was merged", "4 uncommitted files, idle 9 days". When something cannot be read or proven, it says unknown.
 
-## Cleaning up
+It lives in the tray. It searches the folders you choose, the folders where Codex and Cursor keep their worktrees, and the repositories around running processes and containers.
 
-Only the app can clean up. The command-line tool only looks.
+## Clean up when you say so
 
-For a worktree, process, container or volume, the app shows the exact commands and what cannot be undone. Nothing runs until you click. Right before it runs them, it checks that nothing has changed since.
+For a worktree, process, container or volume, the app shows the exact commands and what cannot be undone. Untick what you want to keep, then click.
 
-## What it never does
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/cleanup-dark.png">
+  <img src="docs/cleanup-light.png" width="880" alt="The cleanup panel. It lists the exact git, kill and docker commands for each item, with a warning where something would be lost.">
+</picture>
 
-- It never deletes or stops anything on its own. There are no timers, and it never forces git or Docker. On Windows, `taskkill` needs `/F` to stop a program without a window, and the command you see says so.
-- It never changes anything while scanning. It reads git with hooks, filters and background writes switched off, and never fetches.
-- It never starts Docker and never connects to Docker on another machine.
-- It never stores or shows the environment variables or commands of containers.
-- It has no telemetry and no accounts. The only network call is the one to GitHub, if you switch it on.
+## It never surprises you
+
+- **Nothing is deleted or stopped on its own.** There are no timers. You see the exact commands first, and nothing runs until you click.
+- **It checks again.** Right before a command runs, it makes sure nothing has changed since you looked.
+- **It never forces git or Docker.** On Windows, `taskkill` needs `/F` to stop a program without a window, and the command you see says so.
+- **Scanning only looks.** It reads git with hooks, filters and background writes switched off, and never fetches. It never starts Docker or connects to Docker on another machine.
+- **Your data stays yours.** No telemetry and no accounts. It never stores or shows the environment variables or commands of containers. Its only network call is the one to GitHub, if you switch it on.
+
+## Try it
+
+> [!NOTE]
+> This is an early version, and you have to build it from source. The tests run on all three systems, but they use stand-ins for Docker and GitHub, and neither has been tried for real yet.
+
+You need git and the current stable [Rust](https://rustup.rs) (run `rustup update stable`, because 1.97 is already too old). Docker and `gh` are optional.
+
+```sh
+git clone https://github.com/m-jovanovic/leftovers
+cd leftovers
+cargo run -p leftovers-app -- --sample # look around with made-up data
+cargo run -p leftovers-app             # the real thing
+```
+
+<details>
+<summary><b>What your system needs to build the window</b></summary>
+<br>
+
+The window is drawn with [GPUI](https://gpui.rs), which needs a few things from your system:
+
+- **Linux**: a Vulkan driver for your graphics card, and these packages on Debian and Ubuntu:
+
+  ```sh
+  sudo apt install build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
+    libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan1
+  ```
+
+- **macOS**: Xcode or its command line tools.
+- **Windows**: the "Desktop development with C++" workload of Visual Studio or its Build Tools.
+
+To make installers, run `packaging/linux/package.sh`, or the one for macOS or Windows. They end up in `target/installers`, and they are not signed.
+
+</details>
+
+## Command line
+
+The same scan, without the window. It only looks, and never cleans up.
+
+```sh
+cargo install --path crates/scanner # installs it as `leftovers`
+
+leftovers --root ~/code          # scan and print a summary
+leftovers --root ~/code --json   # the same as JSON, for scripts and agents
+leftovers --root ~/code --github # also ask GitHub about merged pull requests
+```
+
+Repeat `--root` to search more than one folder. `leftovers --help` lists the other options.
 
 ## How an item gets its status
+
+<details>
+<summary><b>The exact rules</b></summary>
+<br>
 
 The first row that matches wins.
 
@@ -56,50 +129,13 @@ A container that Compose did not make stays unknown after it stops, because chan
 
 If something cannot be read or proven, the item is unknown. "Probably done" is a hint, so look before you remove anything. The 3 days, and the 24 hours for processes, can be changed.
 
-## Build and run
-
-You need git and a recent stable [Rust](https://rustup.rs). Docker and `gh` are optional.
-
-### Command line
-
-```sh
-cargo run -- --root ~/code          # scan and print a summary
-cargo run -- --root ~/code --json   # the same as JSON
-cargo run -- --root ~/code --github # also ask GitHub about merged pull requests
-cargo install --path crates/scanner # install it as `leftovers`
-```
-
-Repeat `--root` to search more than one folder. `leftovers --help` lists the other options.
-
-### App
-
-```sh
-cargo run -p leftovers-app             # the app
-cargo run -p leftovers-app -- --sample # the window with made-up data
-```
-
-The window is drawn with [GPUI](https://gpui.rs), which needs a few things from your system:
-
-- **Linux**: a Vulkan driver for your graphics card, and these packages on Debian and Ubuntu:
-
-  ```sh
-  sudo apt install build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
-    libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan1
-  ```
-
-- **macOS**: Xcode or its command line tools.
-- **Windows**: the "Desktop development with C++" workload of Visual Studio or its Build Tools.
-
-### Tests
-
-```sh
-cargo test              # the scanner
-cargo test --workspace  # the app too
-```
-
-To make installers, run `packaging/linux/package.sh`, or the one for macOS or Windows. They end up in `target/installers`.
+</details>
 
 ## Known limits
+
+<details>
+<summary><b>What it cannot see, and where it can be wrong</b></summary>
+<br>
 
 - With GitHub switched off, a branch that was squash-merged and then deleted on the remote looks unpushed, because its own commits are on no remote branch.
 - What the scanner knows about remote branches is as old as your last `git fetch`.
@@ -111,6 +147,17 @@ To make installers, run `packaging/linux/package.sh`, or the one for macOS or Wi
 - If you moved a project, its old containers look as if their folder was deleted.
 - On Windows, worktrees and processes inside WSL are not scanned, and containers started from a folder inside WSL are listed without a project.
 - On some Linux desktops, such as GNOME with the AppIndicator extension, a click on the tray icon opens its menu. Choose Open Leftovers there. Desktops without tray icons get only the window, and closing it quits the app.
+
+</details>
+
+## Contributing
+
+Issues and pull requests are welcome. [AGENTS.md](AGENTS.md) has the layout, the rules that never bend and the commands, for people and agents alike.
+
+```sh
+cargo test              # the scanner
+cargo test --workspace  # the app too
+```
 
 ## Licence
 
