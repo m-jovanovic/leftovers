@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="crates/app/icons/128x128@2x.png" width="96" alt="">
+<img src="docs/social-preview.png" width="880" alt="Leftovers. See what your coding agents left behind. Free and open source, for Windows, macOS and Linux.">
 
 # Leftovers
 
