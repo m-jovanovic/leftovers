@@ -56,7 +56,7 @@ cargo run -p leftovers-app -- --sample   # the window with made-up data
 packaging/linux/package.sh          # installers in target/installers; also macos, windows
 ```
 
-On Linux the app needs `libxcb1-dev` and `libxkbcommon-x11-dev` to build. On macOS the Xcode command line tools are enough. On Windows it needs the Windows SDK.
+On Linux the app needs `libfontconfig-dev`, `libxcb1-dev` and `libxkbcommon-x11-dev` to build. On macOS the Xcode command line tools are enough. On Windows it needs the Windows SDK.
 
 ## Working here
 

@@ -32,7 +32,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libxcb1-dev libxkbcommon-x11-dev
+          sudo apt-get install --yes --no-install-recommends libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev
 
       - name: Add both Mac targets
         if: runner.os == 'macOS'
