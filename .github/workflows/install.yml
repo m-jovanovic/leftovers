@@ -18,46 +18,70 @@ jobs:
     env:
       SCRIPTS: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}
     steps:
-      - name: Install on Linux
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check that the scripts name the latest release
         if: runner.os == 'Linux'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          curl -fsSL "$SCRIPTS/install.sh" | sh
-          # The script must name the latest release.
-          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
-          curl -fsSL "$SCRIPTS/install.sh" | grep -Fx "version=${latest#v}"
-          curl -fsSL "$SCRIPTS/install.ps1" | grep -F "\$version = '${latest#v}'"
-          ~/.local/bin/leftovers --version
-          # Again, as an update.
-          curl -fsSL "$SCRIPTS/install.sh" | sh
+          latest=$(gh release view --json tagName --jq .tagName)
+          grep -Fx "version=${latest#v}" install.sh
+          grep -F "\$version = '${latest#v}'" install.ps1
 
-      - name: Install on macOS
-        if: runner.os == 'macOS'
+      - name: Prepare a screen
+        if: runner.os == 'Linux'
         run: |
-          curl -fsSL "$SCRIPTS/install.sh" | sh
-          /Applications/Leftovers.app/Contents/MacOS/leftovers --version
-          sleep 5
-          pgrep -x leftovers-app
-          # An open app is left alone.
-          if curl -fsSL "$SCRIPTS/install.sh" | sh; then exit 1; fi
-          pkill -x leftovers-app
-          sleep 2
-          curl -fsSL "$SCRIPTS/install.sh" | sh
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends xvfb libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers
+          Xvfb :9 -screen 0 1280x1024x24 &
+          echo DISPLAY=:9 >> "$GITHUB_ENV"
 
-      # The PowerShell that comes with Windows.
-      - name: Install on Windows
+      - name: Install, and update an open app
+        if: runner.os != 'Windows'
+        run: |
+          set -x
+          curl -fsSL "$SCRIPTS/install.sh" | sh
+          if [ "$RUNNER_OS" = Linux ]; then
+            ~/.local/bin/leftovers --version
+            ~/.local/bin/leftovers-app > /dev/null 2>&1 &
+          else
+            /Applications/Leftovers.app/Contents/MacOS/leftovers --version
+          fi
+          sleep 5
+          first=$(pgrep -x leftovers-app)
+          # Nobody to ask, or a no: the app stays open.
+          if curl -fsSL "$SCRIPTS/install.sh" | sh; then exit 1; fi
+          python3 .github/answer.py n sh -c 'curl -fsSL "$SCRIPTS/install.sh" | sh'
+          [ "$(pgrep -x leftovers-app)" = "$first" ]
+          python3 .github/answer.py y sh -c 'curl -fsSL "$SCRIPTS/install.sh" | sh'
+          sleep 5
+          second=$(pgrep -x leftovers-app)
+          [ "$second" != "$first" ]
+
+      # In the PowerShell that comes with Windows.
+      - name: Install, and update an open app, on Windows
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          irm "$env:SCRIPTS/install.ps1" | iex
+          $script = irm "$env:SCRIPTS/install.ps1"
+          $script | iex
           & "$env:LOCALAPPDATA\Programs\Leftovers\leftovers.exe" --version
           Start-Sleep 5
-          Get-Process leftovers-app
-          # An open app is left alone.
+          $first = (Get-Process leftovers-app).Id
+          # Nobody to ask: the app stays open.
           $refused = $false
-          try { irm "$env:SCRIPTS/install.ps1" | iex } catch { $refused = $true; "$_" }
-          if (-not $refused) { exit 1 }
-          Stop-Process -Name leftovers-app
-          Start-Sleep 2
-          irm "$env:SCRIPTS/install.ps1" | iex
+          try { $script | iex } catch { $refused = $true; "$_" }
+          if (-not $refused) { throw 'It did not stop.' }
+          # There is no terminal here to type an answer in.
+          $asks = $script -replace '(\$canAsk = .+)', '$1 -or $true'
+          function Read-Host($question) { Write-Host "$question $answer"; $answer }
+          $answer = 'n'
+          $asks | iex
+          if ((Get-Process leftovers-app).Id -ne $first) { throw 'It closed the app.' }
+          $answer = ''
+          $asks | iex
+          Start-Sleep 5
+          if ((Get-Process leftovers-app).Id -eq $first) { throw 'It did not open the new one.' }

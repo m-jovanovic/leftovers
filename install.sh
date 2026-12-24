@@ -11,8 +11,8 @@
 #   Linux   ~/.local/share/leftovers, with links in ~/.local/bin and an entry
 #           in the applications menu
 #
-# It never uses sudo, and never closes a Leftovers that is open. To remove
-# Leftovers again, delete what is listed above.
+# It never uses sudo, and asks before it closes a Leftovers that is open. To
+# remove Leftovers again, delete what is listed above.
 set -eu
 
 # Of the latest release. After publishing one, change these and install.ps1.
@@ -37,11 +37,59 @@ clean_up() {
     [ -z "$staged" ] || rm -rf "$staged"
 }
 
-fail_if_open() {
-    # It may be in the middle of a cleanup.
-    if has pgrep && pgrep -u "$(id -u)" -x leftovers-app >/dev/null; then
+running() { has pgrep && pgrep -u "$(id -u)" -x leftovers-app; }
+
+# A cleanup gets to finish: its commands are children of the app.
+fail_if_cleaning() {
+    for pid in $(running); do
+        if ps -A -o ppid= -o args= | awk -v app="$pid" '$1 == app' |
+            grep -qE 'worktree remove|branch -D|docker.* (stop|rm) '; then
+            fail "it is cleaning up right now. Run this again when it is done."
+        fi
+    done
+}
+
+# Asks now, so that nobody waits for a download first. Closes nothing yet.
+ask_to_close() {
+    running >/dev/null || return 0
+    fail_if_cleaning
+    # This script itself may be coming in through stdin, so ask the terminal.
+    if ! (: </dev/tty) 2>/dev/null; then
         fail "it is open. Choose Quit Leftovers from its icon in the tray or menu bar, then run this again."
     fi
+    printf 'Leftovers is open. Close it and continue? [Y/n] ' >/dev/tty
+    read -r answer </dev/tty || answer=n
+    case $answer in
+        '' | [Yy] | [Yy][Ee][Ss]) was_open=yes ;;
+        *)
+            say "Nothing was changed."
+            exit 0
+            ;;
+    esac
+}
+
+close() {
+    running >/dev/null || return 0
+    # It was opened after the question.
+    [ -n "$was_open" ] || fail "it was opened in the meantime. Run this again."
+    fail_if_cleaning
+    say "Closing Leftovers"
+    for pid in $(running); do
+        if [ "$(uname -s)" = Darwin ]; then
+            # The same as Quit in its menu.
+            osascript -l JavaScript -e 'function run(pid) {
+                ObjC.import("AppKit")
+                $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(pid[0])).terminate
+            }' "$pid" </dev/null >/dev/null 2>&1 || true
+        else
+            kill "$pid" 2>/dev/null || true
+        fi
+    done
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+        running >/dev/null || return 0
+        sleep 1
+    done
+    fail "it did not close. Choose Quit Leftovers from its icon in the tray or menu bar, then run this again."
 }
 
 # Downloads the file $1 of the release to $2, and stops if its SHA-256 is not $3.
@@ -90,7 +138,7 @@ install_macos() {
     ditto "$work/image/Leftovers.app" "$staged" || fail "$folder could not be written."
     codesign --verify --deep --strict "$staged" || fail "the app in the download is damaged."
 
-    fail_if_open
+    close
     replace "$staged" "$folder/Leftovers.app"
     say "Installed Leftovers $version in $folder."
     open "$folder/Leftovers.app" || say "Open it from there."
@@ -125,7 +173,7 @@ install_linux() {
     cp -R "$new/usr" "$staged" || fail "$data could not be written."
     chmod 755 "$staged"
 
-    fail_if_open
+    close
     replace "$staged" "$folder"
     for name in leftovers leftovers-app; do
         ln -sf "$folder/bin/$name" "$bin/$name"
@@ -140,19 +188,24 @@ install_linux() {
     } >"$data/applications/$id.desktop"
 
     say "Installed Leftovers $version in $folder."
-    say "Open it from your applications menu, or run: $bin/leftovers-app"
     missing=$(ldd "$folder/bin/leftovers-app" | awk '/not found/ { printf " %s", $1 }')
     [ -z "$missing" ] || say "The window needs libraries that this system does not have:$missing"
+    if [ -n "$was_open" ] && [ -z "$missing" ]; then
+        nohup "$folder/bin/leftovers-app" </dev/null >/dev/null 2>&1 &
+        say "It is open again."
+    else
+        say "Open it from your applications menu, or run: $bin/leftovers-app"
+    fi
 }
 
 # Called on the last line, so that half a download of this script does nothing.
 main() {
     has curl || fail "it needs curl."
-    mounted='' staged=''
+    mounted='' staged='' was_open=''
     work=$(mktemp -d)
     trap clean_up EXIT
     trap 'exit 1' HUP INT TERM
-    fail_if_open
+    ask_to_close
     case $(uname -s) in
         Darwin) install_macos ;;
         Linux) install_linux ;;
