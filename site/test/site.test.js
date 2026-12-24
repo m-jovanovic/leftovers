@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { onRequest, prefersMarkdown } from "../functions/_middleware.js";
@@ -27,23 +28,31 @@ async function get(address, headers = {}, stars = "0") {
   return onRequest({ request, env: { ASSETS: { fetch: asset } }, next: async (inner) => asset(inner ?? request) });
 }
 
-// Stands in for the one from Cloudflare, for the single use the site makes of it.
+// Stands in for the one from Cloudflare, for the two uses the site makes of it.
 globalThis.HTMLRewriter = class {
+  handlers = {};
   on(selector, handler) {
-    assert.equal(selector, ".stars");
-    this.handler = handler;
+    this.handlers[selector] = handler;
     return this;
   }
   transform(response) {
-    let text = "";
+    let count = "";
     let hidden = true;
-    this.handler.element({
-      removeAttribute: () => (hidden = false),
-      setInnerContent: (content) => (text = content),
-    });
-    return new Response(`${hidden ? "hidden" : "shown"}: ${text}`, response);
+    this.handlers[".stars"].element({ removeAttribute: () => (hidden = false) });
+    this.handlers[".count"].element({ setInnerContent: (content) => (count = content) });
+    return new Response(`${hidden ? "hidden" : "shown"}: ${count}`, response);
   }
 };
+
+// Browsers keep the old file for hours, and a new page with old styles looks broken.
+test("every page asks for the current stylesheet", () => {
+  const version = createHash("sha256").update(read("style.css")).digest("hex").slice(0, 8);
+  for (const name of [...Object.values(PAGES), "404"]) {
+    const html = read(`${name}.html`);
+    assert.ok(html.includes(`href="/style.css?v=${version}"`), `${name}.html needs /style.css?v=${version}`);
+    assert.match(html, /<span class="stars" hidden>.*<span class="count"><\/span><\/span><\/a>/);
+  }
+});
 
 for (const [path, name] of Object.entries(PAGES)) {
   test(`${path} says what it is and where it lives`, () => {
@@ -94,9 +103,9 @@ test("the old address forwards, and previews do not", async () => {
 });
 
 test("stars show from the first one, and only when they are known", async () => {
-  assert.equal(await (await get("/", {}, "1")).text(), "shown: 1 star");
+  assert.equal(await (await get("/", {}, "1")).text(), "shown: 1");
   const page = await get("/", {}, "1.2k");
-  assert.equal(await page.text(), "shown: 1.2k stars");
+  assert.equal(await page.text(), "shown: 1.2k");
   assert.equal(page.headers.get("ETag"), null);
   for (const answer of ["0", "invalid", null]) {
     assert.equal(await (await get("/", {}, answer)).text(), read("index.html"));

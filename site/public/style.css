@@ -44,7 +44,7 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 1
 .brand { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 700; font-size: 20px; letter-spacing: -.02em; }
 .top nav { display: flex; gap: 6px; }
 .top nav a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 14px; font-weight: 600; }
-.stars { padding: 1px 9px; border-radius: 99px; background: #2b200018; font-size: 15px; }
+.stars { display: inline-flex; align-items: center; gap: 5px; margin-left: 2px; padding: 3px 11px 3px 9px; border-radius: 99px; background: #2b2000; color: #ffd93f; font-size: 15px; line-height: 1.4; font-variant-numeric: tabular-nums; }
 .top svg, .top img { flex: none; }
 .top nav a { white-space: nowrap; }
 .stars[hidden] { display: none; }
@@ -196,8 +196,6 @@ details p { padding: 0 32px 22px 0; color: var(--soft); }
   .row :has(> .port) .tile, .row :has(> .port) .what { grid-row: 1 / span 2; }
 }
 @media (max-width: 600px) {
-  /* The icon and the count say enough here. The word stays for screen readers. */
-  a:has(> .stars:not([hidden])) .name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .top nav a { padding: 0 11px; }
   .btn { width: 100%; justify-content: center; }
   .tabs { width: 100%; justify-content: space-between; }
@@ -209,6 +207,10 @@ details p { padding: 0 32px 22px 0; color: var(--soft); }
   .cmds { padding: 20px 18px; }
   .finds dl { padding: 6px 18px; }
   .finds dl > div { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+}
+@media (max-width: 430px) {
+  /* The icon and the count say enough here. The word stays for screen readers. */
+  a:has(> .stars:not([hidden])) .name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

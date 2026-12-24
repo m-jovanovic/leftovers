@@ -50,12 +50,10 @@ export async function onRequest({ request, env, next }) {
     const page = finish(response, { negotiated: twin !== null });
     if (!count) return page;
     page.headers.delete("ETag");
-    return new HTMLRewriter().on(".stars", {
-      element(element) {
-        element.removeAttribute("hidden");
-        element.setInnerContent(`${count} ${count === "1" ? "star" : "stars"}`);
-      },
-    }).transform(page);
+    return new HTMLRewriter()
+      .on(".stars", { element: (element) => void element.removeAttribute("hidden") })
+      .on(".count", { element: (element) => void element.setInnerContent(count) })
+      .transform(page);
   }
 
   if (!markdown) return finish(response, { status: 404, negotiated: true });
