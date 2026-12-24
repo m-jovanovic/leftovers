@@ -163,12 +163,9 @@ If something cannot be read or proven, the item is unknown. "Probably done" is a
 
 ## Contributing
 
-Issues and pull requests are welcome. [AGENTS.md](AGENTS.md) has the layout, the rules that never bend and the commands, for people and agents alike.
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](.github/CONTRIBUTING.md) says how to start, and [AGENTS.md](AGENTS.md) has the layout and the rules that never bend, for people and coding agents alike.
 
-```sh
-cargo test              # the scanner
-cargo test --workspace  # the app too
-```
+Found a security problem? Please [report it privately](.github/SECURITY.md).
 
 ## Licence
 
