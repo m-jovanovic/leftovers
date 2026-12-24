@@ -46,6 +46,7 @@ use crate::{
     items::{Counts, Filter, Group},
     store::{Order, Store},
     summary::{Summary, summarise},
+    window::may_close,
 };
 
 /// Loads fonts and key bindings. Called once, before the first window.
@@ -276,7 +277,11 @@ impl Render for MainView {
             .on_action(
                 cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
             )
-            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_action(|_: &CloseWindow, window, _| {
+                if may_close(window) {
+                    window.remove_window();
+                }
+            })
             .on_action(cx.listener(Self::dismiss))
             .on_action(
                 cx.listener(|this, _: &FocusNext, window, cx| this.move_focus(true, window, cx)),

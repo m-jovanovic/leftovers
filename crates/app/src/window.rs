@@ -54,6 +54,10 @@ pub fn init(store: &Entity<Store>, cx: &mut App) {
             return;
         }
         shell.window = None;
+        // Closing the window is no answer to the commands in it. They would be
+        // old when it opens again, and all ticked. Running ones go on.
+        let store = shell.store.clone();
+        store.update(cx, |store, cx| store.close_cleanup(cx));
         // Asked each time, because trays come and go on Linux. GPUI looks at
         // this right after.
         let can_reopen = tray::can_reopen(cx);
@@ -165,7 +169,7 @@ const WINDOW_ICON: &[u8] = include_bytes!("../icons/128x128.png");
 
 /// Closing a full-screen window on macOS leaves an empty black space behind,
 /// so the first try only leaves full screen.
-fn may_close(window: &mut Window) -> bool {
+pub fn may_close(window: &mut Window) -> bool {
     if cfg!(target_os = "macos") && window.is_fullscreen() {
         window.toggle_fullscreen();
         return false;
@@ -258,6 +262,22 @@ mod tests {
 
     const SECOND: Duration = Duration::from_secs(1);
     const MOMENT: Duration = Duration::from_millis(100);
+
+    #[gpui::test]
+    fn closing_the_window_forgets_commands_that_did_not_run(cx: &mut gpui::TestAppContext) {
+        let store = cx.new(|cx| crate::sample::store("cleanup", cx));
+        assert!(store.read_with(cx, |store, _| store.cleanup.is_some()));
+        cx.update(|cx| {
+            init(&store, cx);
+            open(cx);
+        });
+        cx.run_until_parked();
+        let window = cx.update(|cx| cx.global::<Shell>().window).expect("it is open");
+        cx.update(|cx| window.update(cx, |_, window, _| window.remove_window()).unwrap());
+        cx.run_until_parked();
+        assert!(cx.update(|cx| cx.global::<Shell>().window).is_none());
+        assert!(store.read_with(cx, |store, _| store.cleanup.is_none()));
+    }
 
     #[test]
     fn a_click_opens_and_closes() {
