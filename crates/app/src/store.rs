@@ -306,6 +306,24 @@ impl Scanned {
             .collect();
         Self { report, groups, cleanable }
     }
+
+    fn leave_out(&mut self, gone: &HashSet<Target>) {
+        let report = &mut self.report;
+        let mut dockers = vec![&mut report.other];
+        for project in &mut report.projects {
+            project.worktrees.retain(|it| !gone.contains(&Target::Worktree(it.path.clone())));
+            project.processes.retain(|it| {
+                !gone.contains(&Target::Process { pid: it.pid, started_at: it.started_at })
+            });
+            dockers.push(&mut project.docker);
+        }
+        for docker in dockers {
+            docker.containers.retain(|it| !gone.contains(&Target::Container(it.id.clone())));
+            docker.volumes.retain(|it| !gone.contains(&Target::Volume(it.name.clone())));
+        }
+        self.cleanable.retain(|target| !gone.contains(target));
+        self.groups = group_report(report);
+    }
 }
 
 /// Observe it with `cx.observe`; every change calls `cx.notify`.
@@ -357,6 +375,8 @@ pub struct Store {
     /// The list is from the last time the app ran. Good to look at, but
     /// nothing is cleaned up because of it.
     stale: bool,
+    /// Cleaned up since the running scan started, which may still have seen it.
+    gone: HashSet<Target>,
     /// Set while results are being kept. `true` in it is for newer ones after that.
     keeping: Option<bool>,
     /// When to ask for a new version again. `None` for as soon as possible.
@@ -653,6 +673,7 @@ impl Store {
             return;
         };
         self.scanning = true;
+        self.gone.clear();
         let options = Options {
             roots: settings.roots,
             limits: Limits {
@@ -687,7 +708,10 @@ impl Store {
         self.scanning = false;
         self.now = now();
         match result {
-            Ok(scanned) => {
+            Ok(mut scanned) => {
+                if !self.gone.is_empty() {
+                    scanned.leave_out(&self.gone);
+                }
                 let news = self.merged.update(&scanned.report, asked_github, in_tray(cx));
                 if let Some(news) = news {
                     cx.show_system_notification(SystemNotification {
@@ -1078,7 +1102,11 @@ impl Store {
                 }
                 let result = run.await;
                 let _ = store.update(cx, |store, cx| {
+                    let worked = result.is_ok();
                     store.update_run(index, |run| run.result = Some(result), cx);
+                    if worked {
+                        store.forget(index, cx);
+                    }
                 });
             }
             let _ = store.update(cx, |store, cx| {
@@ -1089,6 +1117,27 @@ impl Store {
             });
         })
         .detach();
+    }
+
+    /// Takes what a plan has cleaned up out of the list, without waiting for a
+    /// scan. If it is still there after all, the next one brings it back.
+    fn forget(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(run) = self.cleanup.as_ref().and_then(|cleanup| cleanup.plans.get(index)) else {
+            return;
+        };
+        let gone: HashSet<Target> = items(self.groups.as_deref().unwrap_or_default())
+            .filter(|item| item.target == run.plan.target || covers(&run.plan, item))
+            .map(|item| item.target.clone())
+            .collect();
+        let Some(report) = self.report.take() else { return };
+        let cleanable = std::mem::take(&mut self.cleanable);
+        let mut left = Scanned { report, groups: Vec::new(), cleanable };
+        left.leave_out(&gone);
+        self.take(left, Order::Keep);
+        self.sizes.retain(|target, _| !gone.contains(target));
+        self.gone.extend(gone);
+        self.keep(cx);
+        cx.notify();
     }
 
     fn update_run(
@@ -1827,6 +1876,43 @@ mod tests {
             assert!(store.cleanup.is_none());
         });
         assert!(lock(&script.ran).is_empty(), "reviewing runs nothing");
+    }
+
+    #[gpui::test]
+    fn what_is_cleaned_up_leaves_before_the_next_scan(cx: &mut TestAppContext) {
+        // The second scan began before the cleanup and still saw everything.
+        // The one after the cleanup fails.
+        let (script, store) = open(Script::new([messy(), messy(), marked("error")]), cx);
+        cx.run_until_parked();
+        let kept = ["dirty", "fails", "panics"];
+        store.update(cx, |store, cx| {
+            let targets = store.all_done_targets();
+            store.select(items(&store.visible()).map(|item| item.id.as_str()), true, cx);
+            store.scan(Order::Keep, cx);
+            store.review(&targets, cx);
+            store.run_cleanup(cx);
+        });
+        while store.read_with(cx, |store, _| store.busy_cleaning()) {
+            assert!(cx.executor().tick());
+        }
+        store.read_with(cx, |store, _| {
+            let names = names(store);
+            assert!(kept.iter().all(|kept| names.iter().any(|name| name == kept)), "{names:?}");
+            assert!(!names.iter().any(|name| ["a", "inside", "data"].contains(&&**name)));
+            assert_eq!(store.selected.len(), names.len(), "only what is left stays ticked");
+            assert_eq!(store.all_done_targets().len(), 2);
+        });
+        cx.run_until_parked();
+        assert_eq!(script.scan_count(), 3);
+
+        // Nor does it come back at the next start, until a scan finds it there.
+        let next = Script::new([messy()]);
+        *lock(&next.kept) = lock(&script.kept).clone();
+        let (_, next) = open(next, cx);
+        let gone = |store: &Store| !names(store).iter().any(|name| name == "a");
+        assert!(next.read_with(cx, |store, _| store.is_stale() && gone(store)));
+        cx.run_until_parked();
+        assert!(!next.read_with(cx, |store, _| gone(store)));
     }
 
     #[gpui::test]

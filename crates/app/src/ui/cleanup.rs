@@ -5,7 +5,8 @@ use std::{ops::Range, time::Duration};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, BoxShadow, ClickEvent, Context, Div, FontWeight, Hsla,
-    Pixels, Role, SharedString, Toggled, Window, div, ease_out_quint, prelude::*, px, relative,
+    Pixels, Role, SharedString, Toggled, Window, deferred, div, ease_out_quint, prelude::*, px,
+    relative,
 };
 use leftovers::cleanup::Target;
 
@@ -193,7 +194,8 @@ impl MainView {
                         .px(gutter)
                         .pb(px(10.))
                         .child(cards)
-                        .child(art::confetti(theme))
+                        // In front of what comes after it too.
+                        .child(deferred(art::confetti(theme)))
                         .into_any_element(),
                 );
             }

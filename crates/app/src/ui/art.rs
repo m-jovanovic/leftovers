@@ -223,7 +223,7 @@ pub fn confetti(theme: &Theme) -> impl IntoElement + use<> {
     ];
     div().absolute().inset_0().with_animation(
         "confetti",
-        Animation::new(Duration::from_millis(1200)),
+        Animation::new(Duration::from_millis(1600)),
         move |place, t| {
             if t >= 1. {
                 return place;
@@ -251,10 +251,11 @@ fn burst(pen: &mut Pen, width: f32, t: f32, colors: &[Hsla]) {
     for ix in 0..PIECES {
         // The same for every burst, and spread well enough.
         let chance = |salt: f32| ((ix as f32 * 12.9898 + salt).sin() * 43758.547).fract().abs();
-        let (side, up, turn) = (chance(1.), chance(2.), chance(3.));
+        let (side, up, turn, weight) = (chance(1.), chance(2.), chance(3.), chance(4.));
         let out = 1. - (1. - t).powi(3);
-        let x = width * (0.5 + (side - 0.5) * (0.25 + 0.8 * out));
-        let y = 130. - (30. + 90. * up) * out + 280. * t * t;
+        let x = width * (0.5 + (side - 0.5) * (0.15 + 0.8 * out));
+        // Not all as fast, or they would come down as one line.
+        let y = 130. - (20. + 150. * up) * out + (190. + 230. * weight) * t * t;
         let seen = 1. - ((t - 0.65) / 0.35).clamp(0., 1.);
         let color = colors[ix % colors.len()].opacity(seen);
         let angle = turn * 6. + t * (4. + 8. * side);
