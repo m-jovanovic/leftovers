@@ -3,9 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", LICENSE, "docs/**", "site/**", ".github/ISSUE_TEMPLATE/**"]
+    paths-ignore: ["**.md", LICENSE, "docs/**", "site/**", ".github/ISSUE_TEMPLATE/**", "install.*", ".github/workflows/install.yml"]
   pull_request:
-    paths-ignore: ["**.md", LICENSE, "docs/**", "site/**", ".github/ISSUE_TEMPLATE/**"]
+    paths-ignore: ["**.md", LICENSE, "docs/**", "site/**", ".github/ISSUE_TEMPLATE/**", "install.*", ".github/workflows/install.yml"]
   workflow_dispatch:
 
 concurrency:

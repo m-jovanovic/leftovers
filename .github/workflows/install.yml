@@ -1,0 +1,57 @@
+name: Install scripts
+
+# Runs the scripts on main against the latest public release. By hand, after a
+# release or a change to a script.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      SCRIPTS: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}
+    steps:
+      - name: Install on Linux
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL "$SCRIPTS/install.sh" | sh
+          ~/.local/bin/leftovers --version
+          # Again, as an update.
+          curl -fsSL "$SCRIPTS/install.sh" | sh
+
+      - name: Install on macOS
+        if: runner.os == 'macOS'
+        run: |
+          curl -fsSL "$SCRIPTS/install.sh" | sh
+          /Applications/Leftovers.app/Contents/MacOS/leftovers --version
+          sleep 5
+          pgrep -x leftovers-app
+          # An open app is left alone.
+          if curl -fsSL "$SCRIPTS/install.sh" | sh; then exit 1; fi
+          pkill -x leftovers-app
+          sleep 2
+          curl -fsSL "$SCRIPTS/install.sh" | sh
+
+      # The PowerShell that comes with Windows.
+      - name: Install on Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          irm "$env:SCRIPTS/install.ps1" | iex
+          & "$env:LOCALAPPDATA\Programs\Leftovers\leftovers.exe" --version
+          Start-Sleep 5
+          Get-Process leftovers-app
+          # An open app is left alone.
+          $refused = $false
+          try { irm "$env:SCRIPTS/install.ps1" | iex } catch { $refused = $true; "$_" }
+          if (-not $refused) { exit 1 }
+          Stop-Process -Name leftovers-app
+          Start-Sleep 2
+          irm "$env:SCRIPTS/install.ps1" | iex
