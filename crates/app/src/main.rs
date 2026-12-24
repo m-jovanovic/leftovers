@@ -55,10 +55,12 @@ fn main() {
     };
 
     let app = gpui_platform::application().with_assets(ui::Assets);
+    // No Dock icon. Has to be said before `run`: GPUI starts as an app with one,
+    // whatever Info.plist says. On Linux this would mean no windows at all.
+    #[cfg(target_os = "macos")]
+    let app = app.with_windowing(gpui::WindowingRequest::Headless);
     app.on_reopen(window::show);
     app.run(move |cx: &mut App| {
-        // No Dock icon. Info.plist says so too, for the moment before this.
-        cx.set_activation_policy(gpui::ActivationPolicy::Accessory);
         cx.set_app_identity(APP_ID, "Leftovers");
         cx.on_system_notification_response(|_, cx| window::show(cx));
         ui::init(cx);
