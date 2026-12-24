@@ -79,7 +79,7 @@ irm https://getleftovers.dev/install.ps1 | iex
 curl -fsSL https://getleftovers.dev/install.sh | sh
 ```
 
-This installs or updates Leftovers for your user only, without administrator rights. It checks the download against a known SHA-256, and stops if Leftovers is open. You can read [install.ps1](install.ps1) and [install.sh](install.sh) first.
+This installs or updates Leftovers for your user only, without administrator rights. It checks the download against a known SHA-256, and asks before it closes a Leftovers that is open. You can read [install.ps1](install.ps1) and [install.sh](install.sh) first.
 
 | System | What it needs |
 | --- | --- |
