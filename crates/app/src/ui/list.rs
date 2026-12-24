@@ -77,7 +77,12 @@ impl MainView {
             .settings
             .as_ref()
             .is_some_and(|settings| !settings.github && !settings.roots.is_empty());
-        if off && worktrees && store.query.is_empty() && store.filter == Filter::All {
+        if off
+            && worktrees
+            && store.query.is_empty()
+            && store.filter == Filter::All
+            && store.narrow.is_empty()
+        {
             lines.push(Line::Hint);
         }
         for (at, group) in self.groups.iter().enumerate() {
@@ -95,7 +100,7 @@ impl MainView {
             lines.push(Line::Gap { key });
         }
 
-        let shown_for = (store.filter, store.query.clone());
+        let shown_for = (store.filter, store.narrow.clone(), store.query.clone());
         if shown_for == self.shown_for {
             let same = self
                 .lines

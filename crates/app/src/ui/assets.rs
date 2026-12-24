@@ -30,6 +30,7 @@ icons! {
     Close = "close",
     Container = "container",
     Copy = "copy",
+    Down = "down",
     Process = "process",
     Refresh = "refresh",
     Search = "search",

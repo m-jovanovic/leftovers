@@ -14,7 +14,9 @@ mod keys;
 mod label;
 mod list;
 mod long_list;
+mod menu;
 mod row;
+mod selection;
 mod settings;
 mod text;
 mod theme;
@@ -37,14 +39,17 @@ use gpui::{
 
 pub use assets::Assets;
 use input::TextInput;
-use keys::{CloseWindow, Dismiss, Down, Find, FocusNext, FocusPrevious, OpenSettings, Scan};
+use keys::{
+    CloseWindow, Dismiss, Down, Find, FocusNext, FocusPrevious, OpenSettings, Scan, SelectShown,
+    Tick,
+};
 use list::Line;
 use long_list::LongList;
 pub use text::visible;
 use theme::{LINE, SIZE_BODY, TEXT, Theme};
 
 use crate::{
-    items::{Counts, Filter, Group},
+    items::{Counts, Filter, Group, Narrow},
     store::{Order, Store},
     summary::{Summary, summarise},
     window::may_close,
@@ -72,7 +77,7 @@ pub struct MainView {
     summary: Option<Summary>,
     lines: Vec<Line>,
     list: LongList,
-    shown_for: (Filter, String),
+    shown_for: (Filter, Narrow, String),
     /// The one row that Tab reaches; arrow keys move it.
     chosen: Option<String>,
 
@@ -87,6 +92,13 @@ pub struct MainView {
     warnings_scroll: ScrollHandle,
     settings_open: bool,
     sheet: Sheet,
+    menu: Option<menu::Open>,
+    /// The menu that the mouse button closed on its way down.
+    menu_put_away: Option<menu::Which>,
+    /// Where a selection with Shift starts.
+    last_ticked: Option<String>,
+    /// What the bar at the bottom says for a while.
+    said: Option<(SharedString, Task<()>)>,
     /// The copy button that was just pressed.
     copied: Option<(SharedString, Task<()>)>,
 }
@@ -143,6 +155,10 @@ impl MainView {
                 stage: cleanup::Stage::Closed,
                 left_out: HashSet::new(),
             },
+            menu: None,
+            menu_put_away: None,
+            last_ticked: None,
+            said: None,
             copied: None,
             store: store.clone(),
         };
@@ -216,7 +232,10 @@ impl MainView {
         } else if self.warnings_open {
             self.warnings_open = false;
             cx.notify();
-        } else if !store.query.is_empty() || store.filter != Filter::All {
+        } else if !store.selected.is_empty() {
+            self.store.update(cx, Store::clear_selection);
+        } else if !store.query.is_empty() || store.filter != Filter::All || !store.narrow.is_empty()
+        {
             self.store.update(cx, Store::show_everything);
         } else {
             window.focus(&self.focus, cx);
@@ -272,6 +291,13 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &Scan, _, cx| {
                 if !this.sheet_open(cx) {
                     this.scan(cx);
+                }
+            }))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.menu_put_away = None))
+            .on_action(cx.listener(|this, _: &Tick, window, cx| this.tick_chosen(window, cx)))
+            .on_action(cx.listener(|this, _: &SelectShown, _, cx| {
+                if !this.sheet_open(cx) {
+                    this.tick_shown(None, cx);
                 }
             }))
             .on_action(cx.listener(Self::find))

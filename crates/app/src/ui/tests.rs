@@ -249,3 +249,63 @@ fn draws_every_state_at_every_size(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn a_menu_narrows_the_list(cx: &mut TestAppContext) {
+    let (view, store, cx) = open("default", cx);
+    let menu = |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).menu.is_some());
+    click("narrow-0", 1, cx);
+    cx.run_until_parked();
+    assert!(menu(cx));
+    // A second click on the button only closes it.
+    click("narrow-0", 1, cx);
+    cx.run_until_parked();
+    assert!(!menu(cx));
+
+    let all = cx.update(|_, cx| store.read(cx).counts().all);
+    click("narrow-0", 1, cx);
+    cx.run_until_parked();
+    press("down", cx);
+    press("enter", cx);
+    assert!(!menu(cx));
+    let (narrow, count) = cx.update(|_, cx| {
+        let store = store.read(cx);
+        (store.narrow.clone(), store.counts().all)
+    });
+    assert_eq!(narrow.sort, Some(crate::items::Sort::Worktree));
+    assert!(count > 0 && count < all);
+    press("escape", cx);
+    assert!(cx.update(|_, cx| store.read(cx).narrow.is_empty()));
+}
+
+#[gpui::test]
+fn ticked_rows_are_reviewed_and_handed_off(cx: &mut TestAppContext) {
+    let (view, store, cx) = open("default", cx);
+    let ids: Vec<String> = cx.update(|_, cx| {
+        let groups = store.read(cx).visible();
+        groups.iter().flat_map(|group| &group.items).map(|item| item.id.clone()).collect()
+    });
+    let ticked = |cx: &mut VisualTestContext| cx.update(|_, cx| store.read(cx).selected.len());
+    press("down", cx);
+    press("x", cx);
+    assert_eq!(ticked(cx), 1);
+    cx.update(|_, cx| view.update(cx, |view, cx| view.tick(&ids[2], true, cx)));
+    cx.run_until_parked();
+    assert_eq!(ticked(cx), 3, "with everything in between");
+
+    click("hand-off", 1, cx);
+    cx.run_until_parked();
+    click("choice-0", 1, cx);
+    cx.run_until_parked();
+    assert!(cx.opened_url().is_some_and(|url| url.starts_with("claude-cli://open?q=")));
+    let copied = cx.read_from_clipboard().and_then(|item| item.text()).unwrap();
+    assert!(copied.contains("\n3. ") && !copied.contains("\n4. "));
+    assert!(untouched(&store, cx));
+
+    click("clean-up-selected", 1, cx);
+    cx.run_until_parked();
+    assert!(is_open(&store, cx) && untouched(&store, cx), "shown, not run");
+    press("escape", cx);
+    press("escape", cx);
+    assert_eq!(ticked(cx), 0);
+}

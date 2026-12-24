@@ -38,6 +38,9 @@ actions!(
         Last,
         Left,
         Right,
+        /// Selects the row with the focus.
+        Tick,
+        SelectShown,
     ]
 );
 
@@ -60,6 +63,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("end", Last, not_typing),
         KeyBinding::new("left", Left, not_typing),
         KeyBinding::new("right", Right, not_typing),
+        KeyBinding::new("x", Tick, not_typing),
+        KeyBinding::new(secondary!("a"), SelectShown, not_typing),
     ]);
     input::bind_keys(cx);
     cx.on_action(|_: &Quit, cx| cx.quit());

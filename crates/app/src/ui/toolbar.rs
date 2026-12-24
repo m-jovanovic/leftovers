@@ -1,12 +1,13 @@
 //! Filters with their counts, and the search.
 
-use gpui::{Context, FontWeight, Role, Toggled, Window, div, prelude::*, px};
+use gpui::{Anchor, Context, FontWeight, Role, Toggled, Window, div, prelude::*, px};
 use leftovers::model::Status;
 
 use super::{
     MainView,
     assets::Icon,
-    controls::{icon, ring},
+    controls::{button, icon, ring},
+    menu::Which,
     theme::{CODE, RADIUS, SIZE_SMALL, Theme},
 };
 use crate::{
@@ -150,6 +151,17 @@ impl MainView {
                     .into_any_element()
             });
 
+        let narrowing = [Which::Sort, Which::Agent, Which::Project].map(|which| {
+            let (words, on) = self.narrowed_to(which, cx);
+            let menu = self.menu(which, Anchor::TopLeft, theme, cx);
+            button(("narrow", which as usize), words, theme, theme.steel)
+                .debug_selector(move || format!("narrow-{}", which as usize))
+                .when(on, |button| button.border_color(theme.ink))
+                .on_click(cx.listener(move |this, _, window, cx| this.open_menu(which, window, cx)))
+                .child(icon(Icon::Down, theme.ink_soft))
+                .children(menu)
+        });
+
         let filters = div()
             .id("filters")
             .role(Role::Group)
@@ -177,6 +189,7 @@ impl MainView {
                         .justify_between()
                         .gap(px(16.))
                         .child(filters)
+                        .child(div().flex().gap(px(6.)).mb(px(8.)).children(narrowing))
                         .child(search.flex_none().w(px(220.)).mb(px(8.)))
                 }
             })

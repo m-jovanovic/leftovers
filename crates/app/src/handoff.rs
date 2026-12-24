@@ -10,7 +10,7 @@ use std::{
 use leftovers::model::Agent;
 
 use crate::{
-    format::full_date,
+    format::{capital, full_date},
     items::{Group, Item, Kind, agent_label, status_label},
     ui::visible,
 };
@@ -189,11 +189,6 @@ pub fn prompt(chosen: &[(&Group, &Item)], scanned_at: i64) -> String {
 /// In quotes that the text cannot end by itself.
 fn quoted(text: &str) -> String {
     format!("\"{}\"", visible(text).replace('"', "'"))
-}
-
-fn capital(word: &str) -> String {
-    let mut letters = word.chars();
-    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
 #[cfg(test)]

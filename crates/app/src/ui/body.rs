@@ -32,13 +32,14 @@ impl MainView {
         } else {
             div().into_any_element()
         };
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .children(problems)
-            .child(div().relative().flex_1().min_h_0().child(content))
+        div().flex().flex_col().flex_1().min_h_0().children(problems).child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(content)
+                .children(self.selection_bar(theme, cx)),
+        )
     }
 
     fn problems(&self, theme: &Theme, cx: &mut Context<Self>) -> Vec<impl IntoElement + use<>> {
@@ -81,7 +82,7 @@ impl MainView {
     fn no_match(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let query = &self.store.read(cx).query;
         let words: SharedString = if query.trim().is_empty() {
-            "Nothing here has that status.".into()
+            "Nothing here fits these filters.".into()
         } else {
             format!("Nothing here matches “{}”.", visible(query)).into()
         };
