@@ -3,10 +3,13 @@
 
 use std::{
     any::Any,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -14,6 +17,7 @@ use gpui::{App, Context, PathPromptOptions, SystemNotification};
 use leftovers::{
     Options,
     cleanup::{self, Plan, Target},
+    disk::{self, Size},
     model::{Limits, Report, Status},
 };
 
@@ -38,6 +42,14 @@ pub trait Machine: Send + Sync + 'static {
     fn scan(&self, options: &Options) -> Result<Report, String>;
     fn plan(&self, report: &Report, target: &Target) -> Result<Plan, String>;
     fn run(&self, plan: &Plan, done: &mut dyn FnMut(usize)) -> Result<(), String>;
+    /// Blocks, for minutes if need be. Ends early once `stop` is set.
+    fn measure(
+        &self,
+        _targets: &[Target],
+        _stop: &AtomicBool,
+        _found: &(dyn Fn(Vec<(Target, Size)>) + Sync),
+    ) {
+    }
     fn load_settings(&self) -> Result<Settings, String>;
     fn save_settings(&self, settings: Settings) -> Result<Settings, String>;
 }
@@ -57,6 +69,15 @@ impl Machine for ThisMachine {
 
     fn run(&self, plan: &Plan, done: &mut dyn FnMut(usize)) -> Result<(), String> {
         cleanup::run(plan, done)
+    }
+
+    fn measure(
+        &self,
+        targets: &[Target],
+        stop: &AtomicBool,
+        found: &(dyn Fn(Vec<(Target, Size)>) + Sync),
+    ) {
+        disk::measure(targets, stop, found);
     }
 
     fn load_settings(&self) -> Result<Settings, String> {
@@ -107,10 +128,59 @@ pub struct Frees {
     pub ports: Vec<u16>,
     /// Of the processes. What a container uses is not known.
     pub memory: u64,
+    pub disk: Room,
+}
+
+/// Disk space of worktrees and of volumes. Apart, because on Windows Docker
+/// keeps what a volume leaves for itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Room {
+    pub worktrees: Size,
+    pub volumes: Size,
+}
+
+/// What is known so far.
+pub type Sizes = HashMap<Target, Size>;
+
+impl Room {
+    pub fn add(&mut self, item: &Item, sizes: &Sizes) {
+        let room = match &item.kind {
+            // Git only has to forget it.
+            Kind::Worktree(worktree) if worktree.folder_missing => return,
+            Kind::Worktree(_) => &mut self.worktrees,
+            Kind::Volume(_) => &mut self.volumes,
+            _ => return,
+        };
+        match sizes.get(&item.target) {
+            Some(size) => add(room, *size),
+            None => room.at_least = true,
+        }
+    }
+
+    /// What to say about it: an amount, and where that comes free. Nothing
+    /// that is too little to matter.
+    pub fn parts(self, docker_apart: bool) -> Vec<(Size, &'static str)> {
+        let Self { worktrees: mut disk, volumes } = self;
+        let mut parts = Vec::new();
+        if docker_apart {
+            parts.push((volumes, "inside Docker"));
+        } else {
+            add(&mut disk, volumes);
+        }
+        parts.insert(0, (disk, "of disk space"));
+        parts.retain(|(size, _)| size.bytes >= 1 << 20);
+        parts
+    }
+}
+
+fn add(sum: &mut Size, size: Size) {
+    sum.bytes += size.bytes;
+    sum.at_least |= size.at_least;
 }
 
 impl Frees {
-    fn add(&mut self, item: &Item) {
+    fn add(&mut self, item: &Item, sizes: &Sizes) {
+        self.disk.add(item, sizes);
         match &item.kind {
             Kind::Worktree(_) => self.worktrees += 1,
             Kind::Process { process, .. } => {
@@ -135,6 +205,8 @@ impl Frees {
         self.volumes += other.volumes;
         self.ports.extend(&other.ports);
         self.memory += other.memory;
+        add(&mut self.disk.worktrees, other.disk.worktrees);
+        add(&mut self.disk.volumes, other.disk.volumes);
     }
 }
 
@@ -197,6 +269,8 @@ pub struct Store {
     pub open: HashSet<String>,
     /// Set while the commands are on screen.
     pub cleanup: Option<Cleanup>,
+    /// How much room things take, as far as it was measured.
+    pub sizes: Sizes,
     /// Ticks along, for "scanned 2 minutes ago".
     pub now: i64,
 
@@ -205,6 +279,10 @@ pub struct Store {
     queued: Option<Order>,
     last_scan: Option<Instant>,
     merged: MergedPullRequests,
+    /// Set while sizes are being measured. `true` in it ends that.
+    measuring: Option<Arc<AtomicBool>>,
+    /// Measured, or found impossible to measure. Not tried again.
+    measured: HashSet<Target>,
 
     // Worked out when something changes, because the window asks on every frame.
     choices: Choices,
@@ -403,10 +481,67 @@ impl Store {
             }
             Err(error) => self.scan_error = Some(error),
         }
+        self.measure(cx);
         cx.notify();
         if let Some(order) = self.queued.take() {
             self.scan(order, cx);
         }
+    }
+
+    /// Finds out in the background how much room there is to win. Only looks
+    /// at worktrees that are probably done: the others may be large, busy and
+    /// are not about to go. Docker measures all volumes at once anyway.
+    fn measure(&mut self, cx: &mut Context<Self>) {
+        let Some(machine) = self.machine.clone() else { return };
+        let worth = |item: &&Item| match &item.kind {
+            Kind::Worktree(worktree) => {
+                item.status == Status::ProbablyDone && !worktree.folder_missing
+            }
+            Kind::Volume(_) => true,
+            _ => false,
+        };
+        let there: HashSet<Target> = items(self.groups.as_deref().unwrap_or_default())
+            .filter(worth)
+            .map(|item| item.target.clone())
+            .collect();
+        // One that is used again is measured again once it is done.
+        self.measured.retain(|target| there.contains(target));
+        self.sizes.retain(|target, _| there.contains(target));
+        let targets: Vec<Target> = there.difference(&self.measured).cloned().collect();
+        if self.measuring.is_some() || self.busy_cleaning() || targets.is_empty() {
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        self.measuring = Some(stop.clone());
+        let (sender, found) = async_channel::unbounded();
+        let work = targets.clone();
+        let stopped = stop.clone();
+        cx.background_executor()
+            .spawn(async move {
+                let found = |some| drop(sender.try_send(some));
+                let measure = || machine.measure(&work, &stopped, &found);
+                let _ = catch_unwind(AssertUnwindSafe(measure));
+            })
+            .detach();
+        cx.spawn(async move |store, cx| {
+            // Ends when the work does, which drops the sender.
+            while let Ok(some) = found.recv().await {
+                let _ = store.update(cx, |store, cx| {
+                    store.measured.extend(some.iter().map(|(target, _)| target.clone()));
+                    store.sizes.extend(some);
+                    cx.notify();
+                });
+            }
+            let _ = store.update(cx, |store, cx| {
+                store.measuring = None;
+                if !stop.load(Ordering::Relaxed) {
+                    store.measured.extend(targets);
+                }
+                // What a scan found in the meantime.
+                store.measure(cx);
+            });
+        })
+        .detach();
     }
 
     fn take(&mut self, scanned: Scanned, order: Order) {
@@ -600,7 +735,7 @@ impl Store {
                 let mut frees = Frees::default();
                 let inside = items(self.groups.as_deref().unwrap_or_default())
                     .filter(|item| covers(&plan, item));
-                item.into_iter().chain(inside).for_each(|item| frees.add(item));
+                item.into_iter().chain(inside).for_each(|item| frees.add(item, &self.sizes));
                 PlannedRun { plan, done: 0, result: None, frees }
             })
             .collect();
@@ -621,6 +756,9 @@ impl Store {
             return;
         }
         cleanup.running = true;
+        if let Some(measuring) = &self.measuring {
+            measuring.store(true, Ordering::Relaxed);
+        }
         cx.notify();
         let plans: Vec<Plan> = cleanup.plans.iter().map(|run| run.plan.clone()).collect();
         cx.spawn(async move |store, cx| {
@@ -744,6 +882,7 @@ mod tests {
         disk_full: bool,
         scans: Mutex<Vec<Options>>,
         ran: Mutex<Vec<Target>>,
+        measured: Mutex<Vec<Target>>,
     }
 
     fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -809,6 +948,18 @@ mod tests {
             }
         }
 
+        fn measure(
+            &self,
+            targets: &[Target],
+            _: &AtomicBool,
+            found: &(dyn Fn(Vec<(Target, Size)>) + Sync),
+        ) {
+            lock(&self.measured).extend(targets.iter().cloned());
+            for target in targets.iter().filter(|target| **target != volume_target("odd")) {
+                found(vec![(target.clone(), Size { bytes: 5 << 20, at_least: false })]);
+            }
+        }
+
         fn load_settings(&self) -> Load {
             lock(&self.loads).pop_front().unwrap_or_else(|| Ok(stored()))
         }
@@ -839,6 +990,40 @@ mod tests {
 
     fn marked(mark: &str) -> Report {
         Report { warnings: vec![mark.into()], ..report(vec![]) }
+    }
+
+    fn volume_target(name: &str) -> Target {
+        Target::Volume(name.into())
+    }
+
+    #[gpui::test]
+    fn measures_each_thing_once(cx: &mut TestAppContext) {
+        let gone = Worktree { folder_missing: true, ..worktree("gone", ProbablyDone) };
+        let worktrees = vec![worktree("done", ProbablyDone), worktree("busy", InUse), gone];
+        let mut first = one(worktrees.clone(), vec![process(1, ProbablyDone)]);
+        first.other.volumes = vec![volume("data", Unknown), volume("odd", ProbablyDone)];
+        let mut second = first.clone();
+        second.other.volumes.push(volume("new", Unknown));
+        let (script, store) = open(Script::new([first, second]), cx);
+        cx.run_until_parked();
+        let known = |store: &Store| store.sizes.len();
+        // Not the one in use, the one without a folder or the process.
+        assert_eq!(lock(&script.measured).len(), 3);
+        store.read_with(cx, |store, _| {
+            assert_eq!(known(store), 2);
+            let frees = &store.prepare(&store.all_done_targets()).unwrap().plans;
+            let mut room = Room::default();
+            frees.iter().for_each(|run| {
+                add(&mut room.worktrees, run.frees.disk.worktrees);
+                add(&mut room.volumes, run.frees.disk.volumes);
+            });
+            assert_eq!(room.worktrees, Size { bytes: 5 << 20, at_least: false });
+            assert_eq!(room.volumes, Size { bytes: 0, at_least: true });
+        });
+        store.update(cx, |store, cx| store.scan(Order::Keep, cx));
+        cx.run_until_parked();
+        assert_eq!(lock(&script.measured)[3..], [volume_target("new")]);
+        store.read_with(cx, |store, _| assert_eq!(known(store), 3));
     }
 
     #[gpui::test]
@@ -987,6 +1172,10 @@ mod tests {
                 processes: 1,
                 ports: vec![5173],
                 memory: 200 << 20,
+                disk: Room {
+                    worktrees: Size { bytes: 5 << 20, at_least: false },
+                    volumes: Size::default(),
+                },
                 ..Frees::default()
             };
             assert_eq!(freed, expected, "each thing once");

@@ -20,6 +20,7 @@ use crate::{
     processes::Place,
 };
 pub(crate) use cli::stay_with;
+pub use cli::volume_sizes;
 use inspect::{RawContainer, RawVolume, State};
 
 #[derive(Debug, Default)]
@@ -117,7 +118,7 @@ pub fn assign(snapshot: Snapshot, places: &[Place], ctx: &Context) -> Found {
         let mut users: Vec<&Owner> =
             owners.iter().filter(|owner| owner.volumes.contains(&raw.name)).collect();
         users.sort_by_key(|user| (!user.state.is_alive(), &user.name));
-        let (status, reason) = volume_status(&raw, &users, snapshot.containers_missed);
+        let (status, reason) = volume_status(&raw, &users, snapshot.containers_missed, ctx);
         let siblings: Vec<&Owner> = owners
             .iter()
             .filter(|owner| {
@@ -371,7 +372,12 @@ fn container_status(raw: &RawContainer, home: &Home, ctx: &Context) -> (Status, 
 }
 
 /// `users` are sorted with the running ones first.
-fn volume_status(raw: &RawVolume, users: &[&Owner], containers_missed: bool) -> (Status, String) {
+fn volume_status(
+    raw: &RawVolume,
+    users: &[&Owner],
+    containers_missed: bool,
+    ctx: &Context,
+) -> (Status, String) {
     if let Some(user) = users.first() {
         let more = match users.len() - 1 {
             0 => String::new(),
@@ -387,7 +393,16 @@ fn volume_status(raw: &RawVolume, users: &[&Owner], containers_missed: bool) -> 
         return (Status::Unknown, "Could not tell whether a container uses it".into());
     }
     if raw.anonymous {
-        return (Status::ProbablyDone, "It has no name, and no container uses it".into());
+        // Its container is gone, but maybe only since a moment ago. When a
+        // volume was last used, Docker does not say.
+        let Some(age) = raw.created_at.map(|time| (ctx.now - time).max(0)) else {
+            return (Status::Unknown, "Unused and unnamed, but its age is not known".into());
+        };
+        return if age >= i64::from(ctx.limits.worktree_idle_hours) * HOUR {
+            (Status::ProbablyDone, format!("Unused and unnamed, made {} ago", duration(age)))
+        } else {
+            (Status::Unknown, format!("Unused and unnamed, but only made {} ago", duration(age)))
+        };
     }
     (Status::Unknown, "No container uses it, but it may hold data".into())
 }

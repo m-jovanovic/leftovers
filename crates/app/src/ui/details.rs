@@ -13,7 +13,7 @@ use super::{
     theme::{CODE, RADIUS, SIZE_SMALL, Theme},
 };
 use crate::{
-    format::{bytes, full_date, plural, time_ago},
+    format::{amount, bytes, capital, full_date, plural, time_ago},
     items::{Item, Kind, agent_label},
 };
 
@@ -225,13 +225,16 @@ impl MainView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let now = self.store.read(cx).listed_at();
-        let facts = match &item.kind {
+        let store = self.store.read(cx);
+        let now = store.listed_at();
+        let room = store.sizes.get(&item.target).copied();
+        let mut facts = match &item.kind {
             Kind::Worktree(worktree) => about_worktree(worktree, now),
             Kind::Process { process, .. } => about_process(process, now),
             Kind::Container(container) => about_container(container, now),
             Kind::Volume(volume) => about_volume(volume, now),
         };
+        facts.extend(room.map(|room| fact("Disk space", text(capital(&amount(room))))));
         let size = theme.size;
         let (blocks, mut short): (Vec<Fact>, Vec<Fact>) =
             facts.into_iter().partition(|fact| fact.wide && fact.value.in_a_block());

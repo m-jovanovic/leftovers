@@ -1,5 +1,5 @@
 //! What the person got back, once the commands have run. Only what is known to
-//! be gone counts, and nothing is said about disk space, which is not measured.
+//! be gone counts, and disk space only as far as it was measured.
 
 use gpui::{FontWeight, Role, div, prelude::*, px};
 
@@ -30,6 +30,7 @@ enum Sort {
     Volume,
     Port,
     Memory,
+    Disk,
 }
 
 impl Win {
@@ -57,17 +58,21 @@ pub fn wins(freed: &Frees) -> Vec<Win> {
         which: None,
         sort: Sort::Memory,
     });
-    [
+    let room = freed.disk.parts(cfg!(windows)).into_iter().map(|(size, place)| Win {
+        number: bytes(size.bytes),
+        words: if place == "inside Docker" { "free inside Docker" } else { "of disk space back" },
+        which: size.at_least.then(|| "or more, not all was measured".into()),
+        sort: Sort::Disk,
+    });
+    let rest = [
         some(Sort::Worktree, freed.worktrees, "worktree gone", "worktrees gone"),
         ports.map(|win| Win { which: Some(named(&freed.ports)), ..win }),
         memory,
         some(Sort::Process, freed.processes, "process stopped", "processes stopped"),
         some(Sort::Container, freed.containers, "container gone", "containers gone"),
         some(Sort::Volume, freed.volumes, "volume gone", "volumes gone"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    ];
+    room.chain(rest.into_iter().flatten()).collect()
 }
 
 /// Every port if they fit on a line, or the first two and how many more.
@@ -99,7 +104,7 @@ fn card(ix: usize, win: &Win, theme: &Theme) -> impl IntoElement + use<> {
         Sort::Worktree => (Icon::Worktree, theme.worktree),
         Sort::Process | Sort::Port | Sort::Memory => (Icon::Process, theme.process),
         Sort::Container => (Icon::Container, theme.container),
-        Sort::Volume => (Icon::Volume, theme.volume),
+        Sort::Volume | Sort::Disk => (Icon::Volume, theme.volume),
     };
     art::card(theme)
         .id(("win", ix))

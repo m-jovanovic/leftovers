@@ -183,7 +183,7 @@ fn docker_is_only_asked_and_its_secrets_are_not_shown() {
         "container-inspect.err",
         format!("Error response from daemon: No such container: {gone}"),
     );
-    let volumes = json!([{ "Name": random, "Labels": null }, { "Name": "app_data" }]);
+    let volumes = json!([{ "Name": random, "Labels": null, "CreatedAt": "2025-02-18T17:43:40Z" }, { "Name": "app_data" }]);
     write("volume-inspect", volumes.to_string());
 
     let output =

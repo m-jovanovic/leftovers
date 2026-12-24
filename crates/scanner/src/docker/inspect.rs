@@ -295,6 +295,28 @@ fn host_path(text: &str, bind: bool, windows: bool) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Reads what `docker system df --verbose` says about volumes.
+pub fn volume_sizes(json: &[u8]) -> HashMap<String, u64> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Used {
+        name: String,
+        size: String,
+    }
+    let volumes: Vec<Used> = serde_json::from_slice(json).unwrap_or_default();
+    volumes.into_iter().filter_map(|used| Some((used.name, bytes(&used.size)?))).collect()
+}
+
+/// "1.234GB", as Docker writes it: in thousands, not in 1024s.
+fn bytes(text: &str) -> Option<u64> {
+    let unit = text.find(|c: char| c.is_ascii_alphabetic())?;
+    let number: f64 = text[..unit].trim().parse().ok()?;
+    let power = ["b", "kb", "mb", "gb", "tb", "pb"]
+        .iter()
+        .position(|name| text[unit..].trim().eq_ignore_ascii_case(name))?;
+    Some((number * 1000f64.powi(power as i32)) as u64)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -477,5 +499,15 @@ mod tests {
         ] {
             assert_eq!(windows(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn reads_the_sizes_of_volumes() {
+        let json = br#"[{"Availability":"N/A","Links":"0","Name":"a","Size":"1.234GB"},
+            {"Name":"b","Size":"0B"},{"Name":"c","Size":"N/A"},{"Name":"d","Size":"12kB"}]"#;
+        let sizes = volume_sizes(json);
+        let expected = [("a", 1_234_000_000), ("b", 0), ("d", 12_000)];
+        assert_eq!(sizes, expected.map(|(name, size)| (name.to_owned(), size)).into());
+        assert!(volume_sizes(b"<no value>").is_empty());
     }
 }

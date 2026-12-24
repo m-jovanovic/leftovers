@@ -2,6 +2,7 @@
 //! an engine and never talks to one on another machine.
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -14,6 +15,9 @@ use crate::command::{self, Failure, Output, find_program};
 
 /// The command waits forever for an engine that is stuck.
 const TIME_LIMIT: Duration = Duration::from_secs(10);
+
+/// Adding up what is in the volumes takes long on a slow disk.
+const MEASURE_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 /// Windows allows about 32,000 characters in a command.
 const MAX_ARGUMENTS: usize = 16_000;
@@ -39,6 +43,18 @@ pub fn read() -> Result<Snapshot, Stop> {
         found.warnings.push("Some Docker containers or volumes could not be read.".into());
     }
     Ok(found)
+}
+
+/// How many bytes each volume takes, by name. Slow: Docker adds up their files.
+/// Those that Docker says nothing about are left out.
+pub fn volume_sizes() -> HashMap<String, u64> {
+    let args = ["system", "df", "--verbose", "--format", "{{json .Volumes}}"];
+    let answer = Engine::connect().and_then(|engine| engine.ask_for(&args, MEASURE_LIMIT));
+    match answer {
+        Ok(answer) if answer.status.success() => inspect::volume_sizes(&answer.stdout),
+        // Podman and old versions of Docker cannot say.
+        _ => HashMap::new(),
+    }
 }
 
 struct Engine {
@@ -107,6 +123,10 @@ impl Engine {
     }
 
     fn ask(&self, args: &[&str]) -> Result<Output, Stop> {
+        self.ask_for(args, TIME_LIMIT)
+    }
+
+    fn ask_for(&self, args: &[&str], limit: Duration) -> Result<Output, Stop> {
         let mut command = Command::new(&self.program);
         command.args(&self.options).args(args).env("DOCKER_CLI_HINTS", "false").env("LC_ALL", "C");
         if !self.options.is_empty() {
@@ -114,7 +134,7 @@ impl Engine {
                 command.env_remove(name);
             }
         }
-        command::run(command, TIME_LIMIT).map_err(|failure| match failure {
+        command::run(command, limit).map_err(|failure| match failure {
             Failure::NotInstalled => None,
             Failure::TookTooLong(limit) => Some(format!(
                 "Docker did not answer within {} seconds, so its containers and volumes are not \

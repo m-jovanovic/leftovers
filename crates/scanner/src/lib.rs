@@ -6,6 +6,7 @@ pub mod agents;
 pub mod cleanup;
 pub mod command;
 pub mod discover;
+pub mod disk;
 pub mod docker;
 pub mod git;
 pub mod github;

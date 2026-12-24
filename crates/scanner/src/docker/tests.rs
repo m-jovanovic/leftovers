@@ -221,8 +221,18 @@ fn volumes_follow_the_containers_that_mount_them() {
         with(container("stray", State::Exited), &["far"]),
     ];
     let of_app = |name| RawVolume { compose_project: Some("app".into()), ..volume(name) };
-    let random = RawVolume { anonymous: true, ..volume("0f0f") };
-    let volumes = vec![volume("data"), volume("both"), volume("far"), of_app("cache"), random];
+    let random =
+        |name, age| RawVolume { anonymous: true, created_at: Some(NOW - age), ..volume(name) };
+    let ageless = RawVolume { anonymous: true, ..volume("2f2f") };
+    let volumes = vec![
+        volume("data"),
+        volume("both"),
+        volume("far"),
+        of_app("cache"),
+        random("0f0f", 3 * DAY),
+        random("1f1f", 3 * DAY - 1),
+        ageless,
+    ];
     let found = disk.assign(containers, volumes);
 
     let show = |volumes: &[Volume]| {
@@ -242,7 +252,9 @@ fn volumes_follow_the_containers_that_mount_them() {
     assert_eq!(
         show(&found.other.volumes),
         [
-            "0f0f ProbablyDone: It has no name, and no container uses it",
+            "0f0f ProbablyDone: Unused and unnamed, made 3 days ago",
+            "1f1f Unknown: Unused and unnamed, but only made 2 days ago",
+            "2f2f Unknown: Unused and unnamed, but its age is not known",
             "far Unknown: Used by db and 1 more, not running",
         ]
     );

@@ -194,7 +194,11 @@ impl MainView {
     fn store_changed(&mut self, _: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
         self.counts = store.counts();
-        self.summary = store.groups.as_deref().filter(|groups| !groups.is_empty()).map(summarise);
+        self.summary = store
+            .groups
+            .as_deref()
+            .filter(|groups| !groups.is_empty())
+            .map(|groups| summarise(groups, &store.sizes));
         let query = store.query.clone();
         // While the commands are open, the list behind them stays as it was, so
         // that what they cleaned up can be seen to go afterwards.

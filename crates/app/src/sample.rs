@@ -12,6 +12,7 @@ use gpui::Context;
 use leftovers::{
     Options,
     cleanup::{Plan, Step, Target},
+    disk::Size,
     model::{
         Agent, Container, Docker, Limits, Member, Port, Process, Project, PullRequest, Report,
         SCHEMA_VERSION, Status, Volume, Worktree,
@@ -19,8 +20,9 @@ use leftovers::{
 };
 
 use crate::{
+    items::{Group, Kind},
     settings::Settings,
-    store::{Machine, Store},
+    store::{Machine, Sizes, Store},
 };
 
 /// What `--sample=` takes.
@@ -61,6 +63,9 @@ pub fn store(state: &str, _cx: &mut Context<Store>) -> Store {
     };
     let report = (!matches!(state, "error" | "loading")).then(|| report(state));
     let mut store = Store::with_report(Arc::new(machine), report);
+    if let Some(groups) = &store.groups {
+        store.sizes = sizes(groups);
+    }
     match state {
         // Never finishes, so every other scan waits for it.
         "loading" => store.scanning = true,
@@ -91,6 +96,17 @@ pub fn store(state: &str, _cx: &mut Context<Store>) -> Store {
         }
     }
     store
+}
+
+/// The same every time, and different for each.
+fn sizes(groups: &[Group]) -> Sizes {
+    let items = groups.iter().flat_map(|group| &group.items);
+    let worktrees = [1430, 612, 2180, 96, 875].into_iter().cycle();
+    items
+        .filter(|item| matches!(item.kind, Kind::Worktree(_) | Kind::Volume(_)))
+        .zip(worktrees)
+        .map(|(item, mb)| (item.target.clone(), Size { bytes: mb * MB, at_least: false }))
+        .collect()
 }
 
 const NO_GIT: &str = "The scan stopped before it finished: git was not found on this computer.";
@@ -851,7 +867,7 @@ fn other_docker() -> Docker {
                 ..volume(
                     &made_up_id("volume"),
                     Status::ProbablyDone,
-                    "Has no name of its own, and no container uses it",
+                    "Unused and unnamed, made 38 days ago",
                 )
             },
             Volume {

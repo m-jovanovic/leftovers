@@ -404,7 +404,7 @@ app  {path}
         let db = container("app-db-1", "docker.io/library/postgres:16@sha256:ab", &[5432], done);
         report.projects[0].docker.containers.push(db);
         report.other.volumes = vec![
-            volume(&"0f".repeat(32), true, "It has no name, and no container uses it"),
+            volume(&"0f".repeat(32), true, "Unused and unnamed, made 9 days ago"),
             volume("data", false, "No container uses it, but it may hold data"),
         ];
         report
@@ -426,7 +426,7 @@ app  {path}
 Docker, no known project
   Volumes
     unknown        0f0f0f0f0f0f (no name)
-                   It has no name, and no container uses it
+                   Unused and unnamed, made 9 days ago
     unknown        data
                    No container uses it, but it may hold data
 

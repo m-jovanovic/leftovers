@@ -20,7 +20,7 @@ use super::{
     theme::{CODE, LINE, SIZE_LABEL, SIZE_PROJECT, SIZE_SMALL, Theme},
 };
 use crate::{
-    format::{join_words, plural},
+    format::{amount, join_words, plural},
     store::{Cleanup, PlannedRun},
 };
 
@@ -471,14 +471,18 @@ impl MainView {
 
     /// Why it is in the list, in the words of the list.
     fn reason_for(&self, target: &Target, cx: &Context<Self>) -> Option<String> {
-        let groups = self.store.read(cx).groups.as_deref()?;
-        let mut items = groups.iter().flat_map(|group| &group.items);
+        let store = self.store.read(cx);
+        let mut items = store.groups.as_deref()?.iter().flat_map(|group| &group.items);
         // Good enough for a sentence; what runs goes by more than the number.
         let same = |other: &Target| match (other, target) {
             (Target::Process { pid, .. }, Target::Process { pid: wanted, .. }) => pid == wanted,
             _ => other == target,
         };
-        items.find(|item| same(&item.target)).map(|item| visible(&item.reason))
+        let item = items.find(|item| same(&item.target))?;
+        let room = store.sizes.get(&item.target).filter(|room| room.bytes >= 1 << 20);
+        // A large one may be worth a second look.
+        let room = room.map(|room| format!(", {}", amount(*room))).unwrap_or_default();
+        Some(visible(&item.reason) + &room)
     }
 
     /// Quiet, because there is one for each thing and it is never the main point.

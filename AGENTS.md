@@ -39,7 +39,7 @@ A clean worktree whose commits are all in a merged pull request is `probably_don
 | Status | Container | Volume |
 | --- | --- | --- |
 | `in_use` | Running, and its folder exists | A running container mounts it |
-| `probably_done` | Its folder was deleted, or Compose made it and it stopped 3 days ago | Anonymous, and no container mounts it |
+| `probably_done` | Its folder was deleted, or Compose made it and it stopped 3 days ago | Anonymous, no container mounts it, and made 3 days ago |
 | `unknown` | Everything else | Everything else, because a named volume may hold data |
 
 Every item carries a `reason`: a short, plain sentence with the fact that decided it, such as "4 uncommitted files, idle 9 days".

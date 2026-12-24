@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use jiff::{Timestamp, Zoned, tz::TimeZone};
+use leftovers::disk::Size;
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
@@ -68,6 +69,11 @@ fn local(at: i64) -> Zoned {
 
 fn month(date: &Zoned) -> &'static str {
     MONTHS[date.month() as usize - 1]
+}
+
+/// "1.2 GB", or "at least 1.2 GB".
+pub fn amount(size: Size) -> String {
+    format!("{}{}", if size.at_least { "at least " } else { "" }, bytes(size.bytes))
 }
 
 pub fn bytes(bytes: u64) -> String {

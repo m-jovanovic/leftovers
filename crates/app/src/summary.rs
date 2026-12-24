@@ -5,8 +5,9 @@ use std::collections::HashSet;
 use leftovers::model::{Container, Process, Status, Volume, Worktree};
 
 use crate::{
-    format::{bytes, join_words, plural},
+    format::{amount, bytes, join_words, plural},
     items::{Group, Kind, Sort, count_by_status},
+    store::{Room, Sizes},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,7 +21,7 @@ pub struct Summary {
     pub detail: Vec<String>,
 }
 
-pub fn summarise(groups: &[Group]) -> Summary {
+pub fn summarise(groups: &[Group], sizes: &Sizes) -> Summary {
     let counts = count_by_status(groups);
     if counts.probably_done == 0 {
         let detail: Vec<_> = describe_rest(counts.in_use, counts.unknown).into_iter().collect();
@@ -31,8 +32,10 @@ pub fn summarise(groups: &[Group]) -> Summary {
     let mut processes = Vec::new();
     let mut containers = Vec::new();
     let mut volumes = Vec::new();
+    let mut room = Room::default();
     for item in groups.iter().flat_map(|group| &group.items) {
         if item.status == Status::ProbablyDone {
+            room.add(item, sizes);
             match &item.kind {
                 Kind::Worktree(worktree) => worktrees.push(worktree),
                 Kind::Process { process, .. } => processes.push(process),
@@ -60,7 +63,7 @@ pub fn summarise(groups: &[Group]) -> Summary {
     .filter(|(count, _)| *count > 0)
     .map(|(count, sort)| plural(count, sort.one(), sort.many()))
     .collect();
-    let shown = match describe_gain(counts.probably_done, &processes, &containers) {
+    let shown = match describe_gain(counts.probably_done, room, &processes, &containers) {
         Some(gain) => vec![gain, format!("{}.", join_words(&kinds))],
         // Then what they are is all there is to say.
         None if detail.len() == 1 => detail.clone(),
@@ -77,9 +80,10 @@ pub fn summarise(groups: &[Group]) -> Summary {
 }
 
 /// What is free again once all of them are gone. Memory is only that of the
-/// processes, and disk space is not known, so neither is guessed at.
+/// processes, and disk space only what was measured so far.
 fn describe_gain(
     count: usize,
+    room: Room,
     processes: &[&Process],
     containers: &[&Container],
 ) -> Option<String> {
@@ -88,7 +92,11 @@ fn describe_gain(
     let ports: HashSet<u16> =
         of_processes.chain(running.flat_map(|container| container.ports.iter().copied())).collect();
     let memory: u64 = processes.iter().map(|process| process.memory_bytes).sum();
-    let mut gain = Vec::new();
+    let mut gain: Vec<String> = room
+        .parts(cfg!(windows))
+        .into_iter()
+        .map(|(size, place)| format!("{} {place}", amount(size)))
+        .collect();
     if !ports.is_empty() {
         gain.push(plural(ports.len(), "port", "ports"));
     }
@@ -189,19 +197,20 @@ fn describe_rest(in_use: usize, unknown: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use Status::{InUse, ProbablyDone, Unknown};
+    use leftovers::disk::Size;
 
     use super::*;
     use crate::{fixtures::*, items::group_report};
 
     fn of(worktrees: Vec<Worktree>, processes: Vec<Process>) -> Summary {
-        summarise(&group_report(&report(vec![project("p", worktrees, processes)])))
+        summarise(&group_report(&report(vec![project("p", worktrees, processes)])), &Sizes::new())
     }
 
     fn of_docker(containers: Vec<Container>, volumes: Vec<Volume>) -> Vec<String> {
         let mut report = report(vec![]);
         report.other.containers = containers;
         report.other.volumes = volumes;
-        summarise(&group_report(&report)).detail
+        summarise(&group_report(&report), &Sizes::new()).detail
     }
 
     fn holding(pid: u32, ports: &[u16]) -> Process {
@@ -242,7 +251,7 @@ mod tests {
             shown(vec![], vec![holding(1, &[])]),
             ["Clearing it frees 200 MB of memory.", "1 process."]
         );
-        // How much disk they take is not known, so nothing is promised.
+        // Not measured yet, so nothing is promised.
         assert_eq!(
             shown(vec![worktree("a", ProbablyDone)], vec![]),
             ["1 worktree with everything committed and pushed."]
@@ -252,7 +261,45 @@ mod tests {
         report.other.containers =
             vec![Container { running: false, ports: vec![1], ..container("a", ProbablyDone) }];
         report.other.volumes = vec![volume("v", ProbablyDone)];
-        assert_eq!(summarise(&group_report(&report)).shown, ["1 container and 1 volume."]);
+        assert_eq!(
+            summarise(&group_report(&report), &Sizes::new()).shown,
+            ["1 container and 1 volume."]
+        );
+    }
+
+    #[test]
+    fn counts_the_disk_space_that_was_measured() {
+        let mut report = report(vec![project(
+            "p",
+            vec![worktree("a", ProbablyDone), worktree("b", ProbablyDone), worktree("c", Unknown)],
+            vec![],
+        )]);
+        report.other.volumes = vec![volume("v", ProbablyDone), volume("w", Unknown)];
+        let groups = group_report(&report);
+        let gain = |known: &[(&str, u64)]| {
+            let items = groups.iter().flat_map(|group| &group.items);
+            let size = |name: &str| known.iter().find(|(known, _)| *known == name);
+            let sizes = items
+                .filter_map(|item| {
+                    let bytes = size(&item.name)?.1 << 30;
+                    Some((item.target.clone(), Size { bytes, at_least: false }))
+                })
+                .collect();
+            summarise(&groups, &sizes).shown[0].clone()
+        };
+        assert_eq!(gain(&[]), "2 worktrees and 1 volume.");
+        assert_eq!(gain(&[("c", 9)]), "2 worktrees and 1 volume.");
+        let (some, all) = (&[("a", 2)][..], &[("a", 2), ("b", 3), ("v", 4), ("w", 9)][..]);
+        if cfg!(windows) {
+            assert_eq!(gain(some), "Clearing them frees at least 2.0 GB of disk space.");
+            assert_eq!(
+                gain(all),
+                "Clearing them frees 5.0 GB of disk space and 4.0 GB inside Docker."
+            );
+        } else {
+            assert_eq!(gain(some), "Clearing them frees at least 2.0 GB of disk space.");
+            assert_eq!(gain(all), "Clearing them frees 9.0 GB of disk space.");
+        }
     }
 
     #[test]
