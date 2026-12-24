@@ -16,8 +16,8 @@
     $ProgressPreference = 'SilentlyContinue'
 
     # Of the latest release. After publishing one, change these and install.sh.
-    $version = '0.1.2'
-    $sha256 = '4580ee3477a558b0dd9cbffef87cef7ecea8a3966d180070810b5adb0901bb3f'
+    $version = '0.1.3'
+    $sha256 = '80e901f32801321d9b273e3a105cad0c62b6d722a4ec40c0c20baf0d051f42b4'
 
     $repo = 'm-jovanovic/leftovers'
     $page = "https://github.com/$repo/releases/latest"
