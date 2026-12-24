@@ -146,6 +146,8 @@ jobs:
           # As the app itself does it: agreed to in its window, nobody to ask.
           (irm "$env:OLD/install.ps1") -replace '(\$canAsk = .+)', '$1 -or $true' | iex
           Start-Sleep 5
+          # 0.1.0 knows nothing about this folder.
+          Remove-Item "$env:LOCALAPPDATA\Programs\Leftovers\bin" -Recurse
           if ((Get-Version) -ne 'leftovers 0.1.0') { throw 'The old one is not back.' }
           $env:LEFTOVERS_UPDATE = 'yes'
           powershell -NoProfile -Command "irm $env:SCRIPTS/install.ps1 | iex"
