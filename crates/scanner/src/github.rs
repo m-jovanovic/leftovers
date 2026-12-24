@@ -59,13 +59,17 @@ fn cannot_ask(why: &str) -> String {
 }
 
 fn ask(gh: &Path, slug: &Slug) -> Result<Vec<Merged>, String> {
-    let output = command::run(question(gh, slug), TIME_LIMIT).map_err(|failure| {
-        cannot_ask(&match failure {
-            Failure::TookTooLong(_) => "it took too long to answer".into(),
-            other => other.about("gh"),
-        })
-    })?;
-    answer(&output, slug).map_err(|why| cannot_ask(&why))
+    let answer = command::run(question(gh, slug), TIME_LIMIT)
+        .map_err(no_answer)
+        .and_then(|output| answer(&output, slug));
+    answer.map_err(|why| cannot_ask(&why))
+}
+
+fn no_answer(failure: Failure) -> String {
+    match failure {
+        Failure::TookTooLong(_) => "it took too long to answer".into(),
+        other => other.about("gh"),
+    }
 }
 
 fn question(gh: &Path, slug: &Slug) -> Command {
@@ -309,6 +313,8 @@ mod tests {
             "this account cannot see me/app"
         );
         assert_eq!(say(1, "Authorization: token gho_secret"), "gh failed for me/app");
+        assert_eq!(no_answer(Failure::TookTooLong(TIME_LIMIT)), "it took too long to answer");
+        assert_eq!(no_answer(Failure::NotInstalled), "gh is not installed");
     }
 
     #[test]

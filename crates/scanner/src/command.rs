@@ -199,6 +199,10 @@ mod tests {
     fn a_missing_program_is_not_installed() {
         let failure = run(Command::new("leftovers-no-such-program"), LIMIT).unwrap_err();
         assert_eq!(failure.about("gh"), "gh is not installed");
+        // A folder is there, but nothing that runs.
+        let folder = std::env::temp_dir();
+        let failure = run(Command::new(folder), LIMIT).unwrap_err().about("gh");
+        assert!(failure.starts_with("gh could not be started: "), "{failure}");
     }
 
     #[test]

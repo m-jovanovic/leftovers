@@ -602,6 +602,10 @@ mod tests {
         let owner = b"fatal: detected dubious ownership in repository at '/x'\n";
         assert!(explain(owner).contains("another user owns"));
         assert_eq!(explain(b"hint: x\nfatal: bad thing\n"), "git says \"bad thing\"");
+        assert_eq!(explain(b"\n odd thing\n"), "git says \"odd thing\"");
+        assert_eq!(explain(b""), "git failed without saying why");
+        let no_tools = b"xcode-select: note: no developer tools were found\n";
+        assert_eq!(explain(no_tools), "git is not installed");
     }
 
     #[test]

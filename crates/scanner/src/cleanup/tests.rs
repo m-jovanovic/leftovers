@@ -1,4 +1,4 @@
-use std::{cell::RefCell, process::Stdio};
+use std::{cell::RefCell, fs, process::Stdio};
 
 use super::*;
 use crate::model::{Agent, Project, PullRequest, SCHEMA_VERSION};
@@ -519,4 +519,130 @@ fn stops_real_processes_and_waits_for_them() {
     assert_eq!(action(vec![first, second]), Ok(()));
     assert_eq!(presence(&[first, second]), Ok(Presence::Gone));
     assert!(!one.wait().unwrap().success() && !two.wait().unwrap().success());
+}
+
+#[test]
+fn an_abandoned_program_must_be_the_same_as_before() {
+    let place = Place { project: at("/code/app"), worktrees: Vec::new() };
+    let raw = |pid: u32, parent: u32, args: &[&str]| processes::RawProcess {
+        pid,
+        parent_pid: Some(parent),
+        name: args[0].into(),
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        cwd: Some(place.project.clone()),
+        started_at: Some(1000),
+        sockets_known: true,
+        service: Some(false),
+        ..Default::default()
+    };
+    let ctx = Context { now: 5 * 24 * 60 * 60 * 1000, limits: Limits::default(), github: false };
+    let server = || raw(10, 1, &["node", "server.js"]);
+    let snapshot =
+        |processes| Snapshot { processes, counts_connections: true, ..Snapshot::default() };
+    let before = snapshot(vec![server()]);
+    let row = processes::rows(&before, std::slice::from_ref(&place), &ctx).remove(0).remove(0);
+    let plan = Plan {
+        actions: vec![stop(&row).unwrap()],
+        places: vec![place.clone()],
+        ..Plan::example(
+            Target::Process { pid: 10, started_at: Some(1000) },
+            String::new(),
+            Vec::new(),
+            None,
+        )
+    };
+    let check = |now: Snapshot| plan.check_processes(&now, &ctx);
+    assert_eq!(check(before), Ok(()));
+    let name = &row.name;
+    let gone = check(Snapshot::default()).unwrap_err();
+    assert_eq!(gone, format!("{name} is not running any more"));
+    let grown = snapshot(vec![server(), raw(11, 10, &["node", "worker.js"])]);
+    let grown = check(grown).unwrap_err();
+    assert_eq!(grown, format!("{name} has started or ended other processes since"));
+    let own = Snapshot { scanner_ancestors: vec![10], ..snapshot(vec![server()]) };
+    assert!(check(own).is_err());
+}
+
+#[test]
+fn leftovers_does_not_delete_its_own_folder() {
+    let own = normalize(&std::env::current_dir().unwrap());
+    assert_eq!(check_own_folders(&own).unwrap_err(), "Leftovers itself is running in it");
+    assert_eq!(check_own_folders(&own.join("elsewhere")), Ok(()));
+}
+
+#[test]
+fn a_missing_program_is_named() {
+    let step = Step::new("leftovers-no-such-program", Vec::new()).unwrap();
+    let error = execute(&step, None).unwrap_err();
+    assert_eq!(error, "leftovers-no-such-program was not found on this computer");
+}
+
+/// Git's own checks come last, in case something changed after all of ours.
+#[test]
+fn says_what_git_left_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = normalize(dir.path());
+    let app = root.join("app");
+    fs::create_dir(&app).unwrap();
+    let git = |args: &[&str]| {
+        let mut command = Command::new("git");
+        command.current_dir(&app).args(["-c", "user.name=Test", "-c", "commit.gpgsign=false"]);
+        command.args(["-c", "user.email=test@example.invalid"]).args(args);
+        assert!(command.output().unwrap().status.success(), "{args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "First"]);
+    git(&["worktree", "add", "-q", "-b", "fix", "../fix"]);
+    let fix = Worktree { path: root.join("fix"), ..worktree("fix") };
+    let action = Action::RemoveWorktree { project: app.clone(), worktree: fix.clone() };
+    let remove = || remove_worktree(&app, &fix, &action.step().unwrap());
+
+    fs::write(fix.path.join("new.txt"), "").unwrap();
+    let error = remove().unwrap_err();
+    assert!(error.starts_with("The worktree was not removed: git says"), "{error}");
+    assert!(fix.path.join("new.txt").exists());
+    fs::remove_file(fix.path.join("new.txt")).unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::write(app.join(".git").join("info").join("exclude"), "closed\n").unwrap();
+        let closed = fix.path.join("closed");
+        fs::create_dir(&closed).unwrap();
+        fs::write(closed.join("file"), "").unwrap();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o500)).unwrap();
+        let result = remove();
+        // The administrator may delete it anyway.
+        if closed.exists() {
+            fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+            let error = result.unwrap_err();
+            assert!(error.starts_with("Git removed the worktree but could not"), "{error}");
+        }
+    }
+}
+
+/// It gets time to finish, but not for ever.
+#[cfg(unix)]
+#[test]
+fn a_program_that_will_not_stop_is_reported() {
+    let mut child = Command::new("sh")
+        .args(["-c", "trap '' TERM; echo ready; read line"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut ready = [0; 6];
+    std::io::Read::read_exact(child.stdout.as_mut().unwrap(), &mut ready).unwrap();
+    let pid = child.id();
+    let snapshot = processes::snapshot();
+    let found = snapshot.processes.iter().find(|process| process.pid == pid).unwrap();
+    let members = vec![Member { pid, started_at: found.started_at }];
+    let stop = |program: &str| {
+        let step = Step::new(program, vec![pid.to_string()]).unwrap();
+        stop_processes("api", &members, &step).unwrap_err()
+    };
+    assert_eq!(stop("kill"), "api is still running 10 seconds later");
+    assert!(stop("false").starts_with("api could not be stopped. false failed"));
+    child.kill().unwrap();
+    child.wait().unwrap();
 }

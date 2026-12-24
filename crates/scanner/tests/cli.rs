@@ -2,6 +2,8 @@
 //! Processes of the machine running the tests may show up in a report, so
 //! nothing here assumes that it is empty. Docker is a stub or out of reach.
 
+mod stub;
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -118,29 +120,15 @@ fn help_says_that_it_only_looks() {
     assert_eq!(run(&home, &["--nonsense"]).status.code(), Some(2));
 }
 
-/// Builds `stub/docker.rs`, since a script would not run on every system.
-/// It answers from files in `answers` and writes down what it was asked.
 fn stub_docker(home: &Path) -> PathBuf {
-    let folder = home.join("bin");
-    fs::create_dir_all(&folder).unwrap();
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("stub").join("docker.rs");
-    let built = Command::new("rustc")
-        .arg(source)
-        .arg("-o")
-        .arg(folder.join(format!("docker{}", std::env::consts::EXE_SUFFIX)))
-        .current_dir(home)
-        .output()
-        .unwrap();
-    assert!(built.status.success(), "{}", stderr(&built));
+    let bin = stub::programs(home, &["docker"]);
     fs::write(home.join("docker.sock"), "").unwrap();
-    folder
+    bin
 }
 
 fn command_with_docker(home: &Path, bin: PathBuf) -> Command {
-    let path = std::env::var_os("PATH").unwrap();
-    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path)));
     let mut command = command(home);
-    command.env("PATH", path.unwrap()).env("STUB_ANSWERS", home.join("answers"));
+    command.env("PATH", stub::path_with(&bin)).env("STUB_ANSWERS", home.join("answers"));
     command
 }
 
@@ -229,4 +217,62 @@ fn another_machines_docker_is_left_alone() {
     assert!(stderr(&output).contains("another machine"), "{}", stderr(&output));
     let asked = fs::read_to_string(answers.join("asked")).unwrap();
     assert_eq!(asked.lines().count(), 2, "{asked}");
+}
+
+#[test]
+fn a_repository_that_git_cannot_read_is_named() {
+    let home = tempfile::tempdir().unwrap();
+    let app = home.path().join("app");
+    fs::create_dir(&app).unwrap();
+    assert!(Command::new("git").arg("init").arg("-q").arg(&app).status().unwrap().success());
+    fs::write(app.join(".git").join("config"), "[broken\n").unwrap();
+    let output = run(&home, &["--root", "app"]);
+    assert!(output.status.success());
+    assert!(stderr(&output).contains("Could not read "), "{}", stderr(&output));
+}
+
+/// Such as when the disk is full.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_report_that_cannot_be_printed_is_an_error() {
+    let home = tempfile::tempdir().unwrap();
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    let output = command(home.path()).arg("--json").stdout(full).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("Could not print the report"), "{}", stderr(&output));
+}
+
+/// `script` gives it a terminal. It is another program elsewhere.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_terminal_gets_color_unless_the_person_does_not_want_it() {
+    let home = tempfile::tempdir().unwrap();
+    // Something to color: a worktree.
+    let app = home.path().join("app");
+    fs::create_dir(&app).unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["-c", "user.name=x", "-c", "user.email=x", "commit", "-q", "--allow-empty", "-m", "x"],
+        &["worktree", "add", "-q", "--detach", "../fix"],
+    ] {
+        assert!(Command::new("git").current_dir(&app).args(args).status().unwrap().success());
+    }
+    let printed = |name: &str, value: &str| {
+        let mut command = command(home.path());
+        let program = format!("{} --root app", command.get_program().to_str().unwrap());
+        let mut script = Command::new("script");
+        script.args(["-qec", &program, "/dev/null"]).current_dir(home.path());
+        for (name, value) in command.current_dir(home.path()).get_envs() {
+            if let Some(value) = value {
+                script.env(name, value);
+            }
+        }
+        script.env("TERM", "xterm").env_remove("NO_COLOR").env(name, value);
+        let output = script.stdin(Stdio::null()).output().unwrap();
+        assert!(stdout(&output).contains("Worktrees"), "{}", stdout(&output));
+        stdout(&output).contains('\x1b')
+    };
+    assert!(printed("NO_COLOR", ""));
+    assert!(!printed("NO_COLOR", "1"));
+    assert!(!printed("TERM", "dumb"));
 }

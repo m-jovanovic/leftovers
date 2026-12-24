@@ -663,4 +663,49 @@ mod tests {
         let code = Path::new("~").join("code").display().to_string();
         assert_eq!(shorten(Path::new("/home/me/code"), home), code);
     }
+
+    #[test]
+    fn a_forgotten_worktree_leads_to_its_bare_repository() {
+        let tree = Tree::new();
+        let app = tree.bare("elsewhere/app.git");
+        let pruned = tree.path("elsewhere/app.git/worktrees/pruned");
+        let codex = tree.path("codex");
+        tree.git_file("codex/a/app", &pruned);
+        assert_eq!(find(&[], &[codex], &[], None, 1000).repos, [app]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn says_when_a_folder_is_closed() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tree = Tree::new();
+        let closed = ["code/closed", "codex/closed", "root"].map(|path| tree.folder(path));
+        let set = |mode| {
+            for folder in &closed {
+                fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+            }
+        };
+        set(0o000);
+        // The administrator may read it anyway.
+        let readable = fs::read_dir(&closed[0]).is_ok();
+        let roots = [tree.path("code"), tree.path("root")];
+        let found = find(&roots, &[tree.path("codex")], &[], None, 1000);
+        set(0o700);
+        let expected = [
+            format!("No permission to look inside {}.", closed[2].display()),
+            "Could not look inside 1 folder below the chosen folders.".into(),
+            "Could not look inside 1 folder in the agents' worktree folders.".into(),
+        ];
+        assert_eq!(found.warnings, if readable { &[][..] } else { &expected });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_is_not_a_repository() {
+        let tree = Tree::new();
+        let pipe = tree.folder("code/app").join(".git");
+        assert!(std::process::Command::new("mkfifo").arg(pipe).status().unwrap().success());
+        assert_found(&tree.roots(&["code"]), &[]);
+    }
 }

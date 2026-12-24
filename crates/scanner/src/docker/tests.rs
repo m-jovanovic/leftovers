@@ -134,6 +134,16 @@ fn a_deleted_folder_is_told_from_one_that_cannot_be_seen() {
     assert!(deleted.folder_missing);
     assert_eq!(deleted.agent, Agent::ClaudeCode);
 
+    for (state, doing) in [
+        (State::Created, "never started"),
+        (State::Paused, "paused"),
+        (State::Restarting, "keeps restarting"),
+    ] {
+        let found = disk.one(compose("db", state, gone.clone()));
+        let reason = format!("Its folder was deleted, {doing}");
+        assert_eq!(verdict(&found), (Status::ProbablyDone, reason.as_str()));
+    }
+
     // The Compose file was in a folder of the deleted worktree.
     let below = disk.one(compose("db", State::Exited, gone.join("backend")));
     let reason = "Its folder was deleted, stopped 5 days ago";
@@ -206,6 +216,15 @@ fn odd_states_and_managed_containers_are_unknown() {
         RawContainer { manager: Some("Kubernetes"), ..compose("etcd", State::Running, gone) };
     let reason = "Managed by Kubernetes, running for 3 days";
     assert_eq!(verdict(&disk.one(managed)), (Status::Unknown, reason));
+    for (state, reason) in [
+        (State::Exited, "Managed by Kubernetes, stopped 5 days ago"),
+        (State::Created, "Managed by Kubernetes"),
+    ] {
+        let managed = RawContainer { manager: Some("Kubernetes"), ..container("etcd", state) };
+        assert_eq!(verdict(&disk.one(managed)), (Status::Unknown, reason));
+    }
+    let timeless = RawContainer { created_at: None, ..container("db", State::Created) };
+    assert_eq!(verdict(&disk.one(timeless)), (Status::Unknown, "Never started"));
 }
 
 #[test]
@@ -286,4 +305,38 @@ fn puts_what_can_go_first() {
     );
     let names: Vec<_> = found.projects[0].containers.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["d-done", "c-created", "a-running", "b-running"]);
+}
+
+#[test]
+fn durations_read_well() {
+    for (ms, text) in [
+        (0, "less than a minute"),
+        (HOUR / 60, "1 minute"),
+        (HOUR / 2, "30 minutes"),
+        (HOUR, "1 hour"),
+        (2 * DAY, "2 days"),
+    ] {
+        assert_eq!(duration(ms), text);
+    }
+}
+
+#[test]
+fn knows_where_agents_keep_their_worktrees() {
+    let below =
+        |parts: &[&str]| parts.iter().fold(PathBuf::from("/home/me"), |dir, it| dir.join(it));
+    assert!(is_agent_worktree(&below(&["app", ".claude", "worktrees", "fix"])));
+    assert!(!is_agent_worktree(&below(&["app", ".claude", "worktrees", "fix", "src"])));
+    assert!(is_agent_worktree(&below(&[".codex", "worktrees", "a1", "app"])));
+    assert!(!is_agent_worktree(&below(&[".codex", "worktrees", "a1", "app", "src"])));
+    assert!(!is_agent_worktree(&below(&["app"])));
+}
+
+/// A file where a folder should be says nothing about what was deleted.
+#[cfg(unix)]
+#[test]
+fn a_file_in_the_way_is_not_a_deleted_folder() {
+    let disk = Disk::new();
+    let found = disk.one(compose("db", State::Exited, disk.app().join("compose.yml").join("x")));
+    let reason = "Stopped 5 days ago, but its folder cannot be seen from here";
+    assert_eq!(verdict(&found), (Status::Unknown, reason));
 }

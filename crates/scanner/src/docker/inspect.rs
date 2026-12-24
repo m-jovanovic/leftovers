@@ -412,7 +412,45 @@ mod tests {
         assert!(container(json!({ "Id": "a" })).is_none());
         assert!(container(json!({ "Id": "a", "Mounts": null })).is_none());
         assert!(container(json!({ "Mounts": [] })).is_none());
+        assert!(container(json!({ "Id": "", "Mounts": [] })).is_none());
         assert!(container(json!("text")).is_none());
+    }
+
+    #[test]
+    fn knows_every_state() {
+        for (state, texts) in [
+            (State::Created, &["created", "configured", "initialized"][..]),
+            (State::Running, &["running", "stopping"]),
+            (State::Paused, &["paused"]),
+            (State::Restarting, &["restarting"]),
+            (State::Removing, &["removing"]),
+            (State::Exited, &["exited", "stopped"]),
+            (State::Dead, &["dead"]),
+            (State::Unclear, &["something new"]),
+        ] {
+            for text in texts {
+                let json = json!({ "Id": "a", "Mounts": [], "State": { "Status": text } });
+                assert_eq!(container(json).unwrap().state, state, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn old_compose_files_are_relative_to_the_folder() {
+        let folder = if cfg!(windows) { r"C:\code\app" } else { "/code/app" };
+        let found = container(json!({
+            "Id": "a",
+            "Mounts": [{ "Type": "bind", "Source": folder }, { "Type": "bind" }],
+            "Config": { "Labels": {
+                "com.docker.compose.project": "app",
+                "com.docker.compose.service": "db",
+                "com.docker.compose.project.working_dir": folder,
+                "com.docker.compose.project.config_files": "compose.yml,odd:name.yml"
+            } }
+        }))
+        .unwrap();
+        assert_eq!(found.binds, [Path::new(folder)]);
+        assert_eq!(found.recipe, Some(vec![Path::new(folder).join("compose.yml")]));
     }
 
     #[test]

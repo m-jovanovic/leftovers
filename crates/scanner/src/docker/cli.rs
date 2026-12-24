@@ -134,15 +134,7 @@ impl Engine {
                 command.env_remove(name);
             }
         }
-        command::run(command, limit).map_err(|failure| match failure {
-            Failure::NotInstalled => None,
-            Failure::TookTooLong(limit) => Some(format!(
-                "Docker did not answer within {} seconds, so its containers and volumes are not \
-                 shown.",
-                limit.as_secs()
-            )),
-            other => Some(format!("{}.", other.about("Docker"))),
-        })
+        command::run(command, limit).map_err(no_answer)
     }
 
     /// Ids or names, one per line.
@@ -234,6 +226,17 @@ fn waits_for_a_question(states: &str) -> bool {
     matches!(states.next(), Some("inactive" | "failed")) && states.next() == Some("active")
 }
 
+fn no_answer(failure: Failure) -> Stop {
+    match failure {
+        Failure::NotInstalled => None,
+        Failure::TookTooLong(limit) => Some(format!(
+            "Docker did not answer within {} seconds, so its containers and volumes are not shown.",
+            limit.as_secs()
+        )),
+        other => Some(format!("{}.", other.about("Docker"))),
+    }
+}
+
 fn explain(stderr: &[u8]) -> Stop {
     let text = String::from_utf8_lossy(stderr);
     let lower = text.to_lowercase();
@@ -311,6 +314,15 @@ mod tests {
         assert!(explain(denied.as_bytes()).unwrap().starts_with("No permission"));
         assert!(explain(b"\ncontext not found\n").unwrap().ends_with("\"context not found\""));
         assert!(explain(b"").is_some());
+    }
+
+    #[test]
+    fn says_when_docker_does_not_answer() {
+        assert_eq!(no_answer(Failure::NotInstalled), None);
+        let slow = no_answer(Failure::TookTooLong(TIME_LIMIT)).unwrap();
+        assert!(slow.starts_with("Docker did not answer within 10 seconds"), "{slow}");
+        let unreadable = no_answer(Failure::Unreadable);
+        assert_eq!(unreadable.unwrap(), "Docker's answer could not be read.");
     }
 
     #[test]

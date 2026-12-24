@@ -475,6 +475,8 @@ mod tests {
         assert_eq!(mark(&["PATH=/bin", "CLAUDECODE=1"]), Some(Agent::ClaudeCode));
         assert_eq!(mark(&["CLAUDECODE=1", "CODEX_SANDBOX=seatbelt"]), None);
         assert_eq!(mark(&["NOTE=CLAUDECODE=1"]), None);
+        assert_eq!(mark(&["CURSOR_AGENT=1"]), Some(Agent::Cursor));
+        assert_eq!(mark(&["CODEX_THREAD_ID=1"]), Some(Agent::Codex));
     }
 
     #[test]
@@ -518,7 +520,8 @@ mod tests {
              1: 0100007F:1435 0100007F:C350 01 00000000:00000000\n\
              2: 0000000000000000FFFF00000100007F:1435 0:0 01 00000000:00000000\n\
              3: 00000000000000000000000001000000:1435 0:0 01 00000000:00000000\n\
-             4: broken\n";
+             4: broken\n\
+             5: 7F:1435 0:0 01 00000000:00000000\n";
         let expected =
             ["127.0.0.1:5173", "[::ffff:127.0.0.1]:5173", "[::1]:5173"].map(address).to_vec();
         assert_eq!(system::parse_table(table), expected);

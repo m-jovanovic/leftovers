@@ -950,4 +950,24 @@ mod tests {
         assert_eq!(name("/home/me/.codex/worktrees/a1b2/app"), "a1b2/app");
         assert_eq!(name("/code/app/.claude/worktrees/fix login"), "fix login");
     }
+
+    #[test]
+    fn knows_agents_by_their_command() {
+        let name = |args: &[&str]| {
+            let args = args.iter().map(|arg| (*arg).to_owned()).collect();
+            agent_name(&RawProcess { args, ..RawProcess::default() })
+        };
+        assert_eq!(name(&["/opt/cursor-agent"]), Some("Cursor"));
+        assert_eq!(name(&["codex.exe"]), Some("Codex"));
+        for (script, agent) in [
+            ("/x/node_modules/@anthropic-ai/claude-code/cli.js", Some("Claude Code")),
+            (r"C:\x\node_modules\@openai\codex\bin\codex.js", Some("Codex")),
+            ("/home/me/.local/bin/claude", Some("Claude Code")),
+            ("/code/app/server.js", None),
+        ] {
+            assert_eq!(name(&["node", script]), agent, "{script}");
+            // Only something to work on for other programs.
+            assert_eq!(name(&["vim", script]), None, "{script}");
+        }
+    }
 }

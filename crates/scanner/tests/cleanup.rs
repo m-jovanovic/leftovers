@@ -340,6 +340,29 @@ fn a_program_that_uses_a_file_inside_ends_it() {
     run(&plan, |_| ()).unwrap();
 }
 
+/// Its own file is in the folder, but nothing else says so.
+#[cfg(unix)]
+#[test]
+fn a_program_that_comes_from_inside_ends_it() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("fix");
+    let plan = sandbox.plan(&path);
+    let copy = path.join("ignored");
+    // With `cp`, so that no other test can hold the file open for writing.
+    let own = std::env::current_exe().unwrap();
+    assert!(Command::new("cp").arg(own).arg(&copy).status().unwrap().success());
+    let program = Command::new(&copy)
+        .args(SLEEPER)
+        .env("LEFTOVERS_TEST_SLEEPER", "1")
+        .current_dir(&sandbox.root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn();
+    let program = Running(program.unwrap());
+    refuses(&plan, "is running from it");
+    drop(program);
+}
+
 /// Windows has no shell here that starts something and leaves it behind.
 #[cfg(unix)]
 #[test]

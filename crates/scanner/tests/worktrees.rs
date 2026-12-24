@@ -11,6 +11,7 @@ use std::{
 
 use leftovers::{
     Context,
+    git::Git,
     github::Merged,
     model::{Limits, PullRequest, Status, Worktree},
     paths::normalize,
@@ -940,4 +941,68 @@ fn only_what_somebody_has_open_keeps_a_merged_worktree() {
     expect(vec![pm2, run(70, 50, "node")], Status::InUse, "node is open in it");
     let agent = run(80, 70, "claude");
     expect(vec![run(70, 1, "node"), agent], Status::InUse, "Claude Code is open in it");
+}
+
+#[test]
+fn a_missing_folder_can_leave_an_operation_behind() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("gone");
+    let head = git(&path, &["rev-parse", "HEAD"]);
+    fs::write(git_dir(&path).join("MERGE_HEAD"), head + "\n").unwrap();
+    fs::remove_dir_all(&path).unwrap();
+    assert_is(&sandbox.only(), Status::Unknown, "Folder is gone, with an unfinished merge");
+}
+
+#[test]
+fn a_file_older_than_1970_is_fine() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("old");
+    fs::write(path.join("a.txt"), "changed\n").unwrap();
+    age(&path, 9);
+    set_time(&path.join("a.txt"), UNIX_EPOCH - Duration::from_secs(DAY));
+    assert_is(&sandbox.only(), Status::Unknown, "1 uncommitted file, idle 9 days");
+}
+
+#[test]
+fn too_many_changes_are_not_dated() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("many");
+    for n in 0..5_001 {
+        fs::write(path.join(n.to_string()), "").unwrap();
+    }
+    age(&path, 9);
+    let found = sandbox.only();
+    assert_eq!((found.status, found.untracked_files), (Status::Unknown, Some(5_001)));
+    assert_eq!(found.last_activity_at, None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_closed_folder_is_unknown() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sandbox = Sandbox::new();
+    let outer = sandbox.root.join("outer");
+    fs::create_dir(&outer).unwrap();
+    let path = sandbox.worktree("outer/closed");
+    age(&path, 9);
+    fs::set_permissions(&outer, fs::Permissions::from_mode(0o000)).unwrap();
+    // The administrator may read it anyway.
+    let readable = fs::metadata(&path).is_ok();
+    let found = sandbox.only();
+    fs::set_permissions(&outer, fs::Permissions::from_mode(0o700)).unwrap();
+    if !readable {
+        assert_eq!(found.status, Status::Unknown);
+        assert!(found.reason.starts_with("Could not open the folder"), "{}", found.reason);
+        assert!(!found.folder_missing);
+    }
+}
+
+#[test]
+fn no_branches_means_no_answer() {
+    let sandbox = Sandbox::new();
+    let head = git(&sandbox.app, &["rev-parse", "HEAD"]);
+    let app = Git::open(&sandbox.app).unwrap();
+    assert_eq!(app.was_tip_of(&head, &["refs/heads/none"]), Ok(None));
+    assert_eq!(app.was_tip_of(&head, &["refs/heads/main"]), Ok(Some(true)));
 }

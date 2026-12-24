@@ -762,6 +762,11 @@ fn names() {
         (&["docker", "compose", "up"], "docker compose up"),
         (&["/code/app/target/debug/api", "--port", "80"], "api"),
         (&["java", "-Xmx2g", "-jar", "build/libs/app.jar"], "java app.jar"),
+        (&["java", "-Xmx2g", "com.example.Main"], "java Main"),
+        (&["java", "-version"], "java"),
+        (&["php", "-S", "localhost:8000"], "php -S"),
+        (&["python", r"C:\venv\Scripts\uvicorn.exe", "app:app"], "uvicorn"),
+        (&["python", "worker.py"], "python worker.py"),
         (
             &["java", "-cp", "x", "org.gradle.launcher.daemon.bootstrap.GradleDaemon", "8"],
             "gradle daemon",
@@ -772,6 +777,7 @@ fn names() {
     let nameless = RawProcess { name: "kworker".into(), ..RawProcess::default() };
     assert_eq!(name::display_name(&nameless), "kworker");
     assert_eq!(name::command(&nameless), "kworker");
+    assert_eq!(name::command(&nameless.exe("/usr/bin/kworker")), "/usr/bin/kworker");
 }
 
 #[test]
@@ -779,6 +785,7 @@ fn commands_hide_secrets() {
     for (args, expected) in [
         (&["vite", "--port", "5173"][..], "vite --port 5173"),
         (&["sh", "-c", "vite --host"], r#"sh -c "vite --host""#),
+        (&["sh", "-c", r#"echo "a b""#], r#"sh -c 'echo "a b"'"#),
         (&["x", "--api-key", "abc", "--port", "1"], "x --api-key *** --port 1"),
         (&["x", "--token=abc", "y"], "x --token=*** y"),
         (&["x", "--token", "--port", "1"], "x --token --port 1"),
@@ -866,6 +873,11 @@ fn recognises_programs() {
         ("/x/vendor/x86_64-unknown-linux-musl/codex/codex", &["codex"], &codex),
         ("/usr/bin/node", &["node", "/home/me/.local/bin/codex"], &codex),
         ("/Applications/Cursor.app/Contents/MacOS/Cursor", &["Cursor"], &cursor),
+        (
+            "/home/me/.vscode-server/cli/servers/x/server/node",
+            &["node", "server-main.js"],
+            &Kind::Editor("VS Code".into()),
+        ),
         (r"C:\Users\me\AppData\Local\Programs\cursor\Cursor.exe", &["Cursor.exe"], &cursor),
         ("/home/me/.local/share/cursor-agent/versions/1/node", &["node", "index.js"], &cursor),
         ("/home/me/.cursor/extensions/x/server", &["server"], &Kind::Tool),
@@ -895,6 +907,20 @@ fn recognises_programs() {
         ("", &["pwsh", "-NoProfile", "-Command", "npm start"], &Kind::ShellCommand),
         ("", &["powershell", "-NoLogo"], &Kind::Shell("PowerShell".into())),
         ("/usr/bin/tmux", &["tmux: server"], &Kind::Terminal("tmux".into())),
+        ("", &["codex-x86_64-unknown-linux-musl"], &codex),
+        ("", &["codex-tools"], &Kind::Other),
+        (
+            "/usr/bin/node",
+            &["node", "/usr/lib/node_modules/@google/gemini-cli/dist/index.js"],
+            &Kind::Editor("Gemini CLI".into()),
+        ),
+        ("", &["iTermServer-3.5.0"], &Kind::Terminal("iTerm".into())),
+        ("/usr/bin/fish", &["fish", "--command=vite"], &Kind::ShellCommand),
+        ("/usr/bin/bash", &["bash", "+x"], &Kind::Shell("bash".into())),
+        ("/usr/bin/tini", &["tini", "--", "api"], &Kind::Supervisor("a container".into())),
+        ("/usr/sbin/cron", &["cron", "-f"], &Kind::Supervisor("cron".into())),
+        ("", &["services.exe"], &Kind::Supervisor("Windows Services".into())),
+        ("", &["Relay(12)"], &Kind::Terminal("WSL".into())),
     ] {
         assert_eq!(kind(exe, args), *expected, "{exe} {args:?}");
     }

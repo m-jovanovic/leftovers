@@ -442,6 +442,17 @@ done, 3 unknown
     }
 
     #[test]
+    fn odd_items_still_have_a_label() {
+        let cursor = Worktree {
+            head: None,
+            ..worktree(None, Agent::Cursor, Status::Unknown, "No commits yet")
+        };
+        assert_eq!(worktree_row(&cursor).label, "x");
+        assert_eq!(agent_name(cursor.agent), "Cursor");
+        assert!(process_row(&process("vite", &[80, 81])).label.ends_with("ports 80, 81"));
+    }
+
+    #[test]
     fn color_only_adds_escape_codes() {
         let mut plain = render(&sample(), &[], true);
         assert!(plain.contains("\x1b[33mprobably done\x1b[0m"));

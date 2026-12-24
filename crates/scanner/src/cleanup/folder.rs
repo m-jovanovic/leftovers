@@ -249,4 +249,16 @@ mod tests {
         link("outer", &outside);
         assert!(check(&path).unwrap_err().starts_with("outer leads to a folder outside"));
     }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn another_drive_is_noticed() {
+        let (_dir, path) = folder();
+        let (top, other) = (fs::metadata(&path).unwrap(), fs::metadata("/proc").unwrap());
+        assert_eq!(system::check_folder(&top, &top), Ok(()));
+        assert_eq!(
+            system::check_folder(&top, &other).unwrap_err(),
+            "Another drive is connected in it"
+        );
+    }
 }
