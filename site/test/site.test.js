@@ -138,3 +138,10 @@ test("the install addresses lead to the scripts on main", async () => {
     assert.equal(answer.headers.get("Location"), `https://raw.githubusercontent.com/m-jovanovic/leftovers/main/${name}`);
   }
 });
+
+test("the only outside script is the one that counts visits", async () => {
+  const policy = (await get("/")).headers.get("Content-Security-Policy");
+  assert.match(policy, /script-src 'self' https:\/\/static\.cloudflareinsights\.com;/);
+  assert.match(policy, /connect-src 'self';/);
+  assert.ok(read("_headers").includes(`Content-Security-Policy: ${policy}\n`));
+});
