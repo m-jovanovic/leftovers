@@ -69,7 +69,7 @@ On Windows, in PowerShell:
 irm https://getleftovers.dev/install.ps1 | iex
 ```
 
-It installs the app for you alone, without administrator rights or sudo, and checks the download first. It never closes an open Leftovers. Run it again to update.
+It installs the app for you alone, without administrator rights or sudo, and checks the download first. It asks before it closes a Leftovers that is open. Run it again to update.
 
 - **Windows**: 64-bit, built for x64. The app opens when it is installed.
 - **macOS**: 12 or newer, on Apple silicon and Intel. Tested on Apple silicon only. The app opens when it is installed.
