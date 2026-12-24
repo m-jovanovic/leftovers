@@ -17,6 +17,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # A download that fails for a moment should not fail the run.
+  CARGO_NET_RETRY: 10
   # Smaller builds, smaller caches.
   CARGO_PROFILE_DEV_DEBUG: 0
   # Also catches warnings in code that only macOS or Windows compiles.
@@ -39,6 +41,7 @@ jobs:
       - name: Install system libraries
         if: runner.os == 'Linux'
         run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev
           # For the tests that open windows.
@@ -69,7 +72,6 @@ jobs:
           RUSTFLAGS: -D warnings -Cllvm-args=-runtime-counter-relocation
           LLVM_PROFILE_FILE_NAME: leftovers-%p%c.profraw
         run: |
-          rustup component add llvm-tools
           RUSTFLAGS= cargo install --locked cargo-llvm-cov@0.9.4
           cargo llvm-cov clean --workspace
           cargo llvm-cov --no-report --locked --workspace --no-fail-fast

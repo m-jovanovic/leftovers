@@ -96,7 +96,7 @@ Or download it from the [latest release](https://github.com/m-jovanovic/leftover
 
 ### Build it from source
 
-You need git and the current stable [Rust](https://rustup.rs) (run `rustup update stable`, because 1.97 is already too old). Docker and `gh` are optional.
+You need git and [rustup](https://rustup.rs), which gets the right Rust version by itself. Docker and `gh` are optional.
 
 ```sh
 git clone https://github.com/m-jovanovic/leftovers
