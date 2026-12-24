@@ -6,7 +6,8 @@ A free, open source tray app that shows what coding agents (Claude Code, Codex, 
 
 - **Never delete or stop anything on its own.** The app shows the exact command first and waits for a click. No timers, no "always do this", no `--force`.
 - **A scan only looks.** Scanning never changes a repository, a process or Docker. Only `cleanup.rs` runs commands that change things, and it checks again right before it does.
-- **No telemetry, no accounts.** The one network call is asking GitHub about merged pull requests through the person's own `gh`. It is off until they turn it on. Never `git fetch`.
+- **No telemetry, no accounts.** Two network calls, both to GitHub, each with a switch in Settings: whether there is a newer version, once a day, and which pull requests were merged, through the person's own `gh`, which is off until they turn it on. Never `git fetch`.
+- **The last results are only for looking.** The app shows them while the first scan runs. Nothing is cleaned up because of them, and command lines are never written to the disk.
 - **When unsure, say "unknown".** Anything the scanner cannot read or prove is `unknown`, never `probably_done`. A wrong "probably done" can cost someone their work.
 - **Reading must not write or execute.** For reading, run git only through `git.rs`, which turns off optional locks, hooks, fsmonitor, repo-defined filters and lazy fetching.
 
@@ -19,10 +20,12 @@ A free, open source tray app that shows what coding agents (Claude Code, Codex, 
 | `crates/scanner/src/cleanup.rs` | Turns findings into exact commands and runs them once the person agrees. |
 | `crates/app` | The tray app, all Rust. The window is drawn with [GPUI](https://gpui.rs). |
 | `crates/app/src/store.rs` | The app's state. `ui/` draws it, `tray/` and `window.rs` keep it alive. |
+| `crates/app/src/saved.rs` | The last results, packed into one small file so that the window has something to show at once. |
+| `crates/app/src/update.rs` | Asks for the latest version, and runs the install script when the person presses "Update and restart". |
 | `crates/app/src/quit.rs` | What happens to running commands when the app ends. |
 | `crates/app/icons` | The icons, drawn in `icon.svg` and `tray.svg`. |
 | `packaging` | One script per system that makes its installers. |
-| `install.sh`, `install.ps1` | The one-line installs. They name one release and its checksums, so change both after publishing a release. getleftovers.dev forwards to them on `main`, so a push is live at once. Run the "Install scripts" workflow on a branch before a change goes to `main`. |
+| `install.sh`, `install.ps1` | The one-line installs. They name one release and its checksums, and the app reads the version from them, so change both after publishing a release. getleftovers.dev forwards to them on `main`, so a push is live at once. Run the "Install scripts" workflow on a branch before a change goes to `main`. |
 
 ## Status rules
 

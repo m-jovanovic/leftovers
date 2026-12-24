@@ -23,11 +23,19 @@ pub struct Settings {
     pub process_age_hours: u32,
     /// Ask GitHub about merged pull requests, through `gh`.
     pub github: bool,
+    /// Ask GitHub once a day whether there is a newer Leftovers.
+    pub updates: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { roots: Vec::new(), worktree_idle_hours: 72, process_age_hours: 24, github: false }
+        Self {
+            roots: Vec::new(),
+            worktree_idle_hours: 72,
+            process_age_hours: 24,
+            github: false,
+            updates: true,
+        }
     }
 }
 
@@ -148,7 +156,7 @@ mod tests {
         let (_dir, file) = file();
         assert_eq!(
             serde_json::to_value(file.load().unwrap()).unwrap(),
-            json!({ "roots": [], "worktreeIdleHours": 72, "processAgeHours": 24, "github": false })
+            json!({ "roots": [], "worktreeIdleHours": 72, "processAgeHours": 24, "github": false, "updates": true })
         );
         assert!(!file.dir.exists(), "reading must not create anything");
     }
@@ -166,6 +174,7 @@ mod tests {
                 worktree_idle_hours: 24,
                 process_age_hours: 6,
                 github: false,
+                updates: true,
             }
         );
         assert!(
@@ -183,6 +192,7 @@ mod tests {
                     worktree_idle_hours: hours,
                     process_age_hours: 7,
                     github: true,
+                    updates: false,
                 })
                 .unwrap();
             assert_eq!(saved.roots, [PathBuf::from(root())], "duplicates are dropped");

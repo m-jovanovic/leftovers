@@ -17,6 +17,7 @@ mod summary;
 mod titlebar;
 mod tray;
 mod ui;
+mod update;
 mod window;
 
 use gpui::{App, prelude::*};

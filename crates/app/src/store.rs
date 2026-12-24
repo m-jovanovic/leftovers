@@ -27,14 +27,18 @@ use crate::{
         filter_by_status, group_report, keep_places, narrow_down, search,
     },
     merged::MergedPullRequests,
-    saved::{self, SavedFile},
+    saved::{self, Saved, SavedFile},
     settings::{Settings, SettingsFile},
+    update,
 };
 
 /// How often `now` moves.
 const TICK: Duration = Duration::from_secs(20);
 /// How often the app looks again by itself while no window is open.
 const RESCAN: Duration = Duration::from_secs(15 * 60);
+/// How often it asks for a new version, and how soon again without an answer.
+const LOOK: Duration = Duration::from_secs(24 * 60 * 60);
+const LOOK_AGAIN: Duration = Duration::from_secs(60 * 60);
 
 /// Everything the store asks of the computer. Tests and `--sample` answer the
 /// same questions without touching it.
@@ -52,11 +56,23 @@ pub trait Machine: Send + Sync + 'static {
     ) {
     }
     /// What was kept the last time. Called before the window opens.
-    fn last_results(&self) -> Option<(Report, Sizes)> {
+    fn last_results(&self) -> Option<Saved> {
         None
     }
     /// Keeps these for the next start. Called on a background thread.
     fn keep_results(&self, _packed: &[u8]) {}
+    /// The latest version there is. Blocks, as does `update`.
+    fn latest_version(&self) -> Result<String, String> {
+        Err("Nobody to ask.".into())
+    }
+    /// `None` if this copy cannot be updated from here.
+    fn update_command(&self) -> Option<String> {
+        None
+    }
+    /// Ends the app if it works, so this only ever comes back with a reason.
+    fn update(&self, _command: &str) -> String {
+        String::new()
+    }
     fn load_settings(&self) -> Result<Settings, String>;
     fn save_settings(&self, settings: Settings) -> Result<Settings, String>;
 }
@@ -88,7 +104,7 @@ impl Machine for ThisMachine {
         disk::measure(targets, stop, found);
     }
 
-    fn last_results(&self) -> Option<(Report, Sizes)> {
+    fn last_results(&self) -> Option<Saved> {
         self.saved.as_ref()?.load()
     }
 
@@ -97,6 +113,18 @@ impl Machine for ThisMachine {
             // The next start just takes longer.
             let _ = saved.save(packed);
         }
+    }
+
+    fn latest_version(&self) -> Result<String, String> {
+        update::latest()
+    }
+
+    fn update_command(&self) -> Option<String> {
+        update::command()
+    }
+
+    fn update(&self, command: &str) -> String {
+        update::install(command)
     }
 
     fn load_settings(&self) -> Result<Settings, String> {
@@ -115,6 +143,17 @@ pub enum Order {
     Keep,
     /// Probably done first again.
     Sort,
+}
+
+/// A newer version of the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Update {
+    pub version: String,
+    /// What installs it. `None` if this copy cannot be updated from here.
+    pub command: Option<String>,
+    /// The person pressed the button. If it works, the app is gone soon.
+    pub running: bool,
+    pub error: Option<String>,
 }
 
 /// Commands waiting for the person's yes, running, or finished.
@@ -288,6 +327,8 @@ pub struct Store {
     pub open: HashSet<String>,
     /// Set while the commands are on screen.
     pub cleanup: Option<Cleanup>,
+    /// Set when there is a newer version of the app.
+    pub update: Option<Update>,
     /// How much room things take, as far as it was measured.
     pub sizes: Sizes,
     /// Ticks along, for "scanned 2 minutes ago".
@@ -305,6 +346,10 @@ pub struct Store {
     /// The list is from the last time the app ran. Good to look at, but
     /// nothing is cleaned up because of it.
     stale: bool,
+    /// When to ask for a new version again. `None` for as soon as possible.
+    next_look: Option<Instant>,
+    /// The version that the person does not want to hear about now.
+    not_now: Option<String>,
     /// What to show the commands of once the list is fresh.
     wanted: Option<Vec<Target>>,
 
@@ -332,6 +377,7 @@ impl Store {
         store.load_settings();
         store.show_last_results();
         store.scan(if store.stale { Order::Keep } else { Order::Sort }, cx);
+        store.look_for_update(cx);
         cx.spawn(async move |store, cx| {
             loop {
                 cx.background_executor().timer(TICK).await;
@@ -346,9 +392,10 @@ impl Store {
 
     fn show_last_results(&mut self) {
         let Some(machine) = &self.machine else { return };
-        if let Some((report, sizes)) = machine.last_results() {
-            let scanned = Scanned::new(report, &**machine);
-            self.take(scanned, Order::Sort);
+        if let Some(Saved { report, sizes, done }) = machine.last_results() {
+            let groups = group_report(&report);
+            let cleanable = done.into_iter().collect();
+            self.take(Scanned { report, groups, cleanable }, Order::Sort);
             // Shown until they are measured again.
             self.sizes = sizes;
             self.stale = true;
@@ -368,7 +415,7 @@ impl Store {
     /// Keeps the results for the next start.
     fn keep(&self, cx: &mut Context<Self>) {
         let (Some(machine), Some(report)) = (self.machine.clone(), &self.report) else { return };
-        let packed = saved::pack(report, &self.sizes);
+        let packed = saved::pack(report, &self.sizes, &self.done);
         cx.background_executor().spawn(async move { machine.keep_results(&packed) }).detach();
     }
 
@@ -392,6 +439,78 @@ impl Store {
         let github = self.settings.as_ref().is_some_and(|settings| settings.github);
         if due && github && !self.scanning && !self.busy_cleaning() && in_tray(cx) {
             self.scan(Order::Keep, cx);
+        }
+        self.look_for_update(cx);
+    }
+
+    /// Asks once a day whether there is a newer version, if that is on.
+    /// Installs nothing.
+    fn look_for_update(&mut self, cx: &mut Context<Self>) {
+        let Some(machine) = self.machine.clone() else { return };
+        let now = cx.background_executor().now();
+        let on = self.settings.as_ref().is_some_and(|settings| settings.updates);
+        if !on || self.next_look.is_some_and(|next| now < next) {
+            return;
+        }
+        self.next_look = Some(now + LOOK);
+        let look = cx.background_executor().spawn(async move {
+            let version = machine.latest_version()?;
+            let command = machine.update_command();
+            Ok::<_, String>((version, command))
+        });
+        cx.spawn(async move |store, cx| {
+            let found = look.await;
+            let _ = store.update(cx, |store, cx| match found {
+                Ok((version, command)) => store.offer(version, command, cx),
+                // Most likely offline. Not worth a word.
+                Err(_) => {
+                    store.next_look = Some(cx.background_executor().now() + LOOK_AGAIN);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn offer(&mut self, version: String, command: Option<String>, cx: &mut Context<Self>) {
+        let running = self.update.as_ref().is_some_and(|update| update.running);
+        let on = self.settings.as_ref().is_some_and(|settings| settings.updates);
+        if on && !running && update::is_newer(&version) && self.not_now.as_ref() != Some(&version) {
+            self.update = Some(Update { version, command, running: false, error: None });
+            cx.notify();
+        }
+    }
+
+    /// The person read the command and pressed "Update and restart".
+    pub fn install_update(&mut self, cx: &mut Context<Self>) {
+        if self.busy_cleaning() {
+            return;
+        }
+        let (Some(machine), Some(update)) = (self.machine.clone(), &mut self.update) else {
+            return;
+        };
+        let Some(command) = update.command.clone().filter(|_| !update.running) else { return };
+        update.running = true;
+        update.error = None;
+        cx.notify();
+        let install = cx.background_executor().spawn(async move { machine.update(&command) });
+        cx.spawn(async move |store, cx| {
+            let error = install.await;
+            let _ = store.update(cx, |store, cx| {
+                if let Some(update) = &mut store.update {
+                    update.running = false;
+                    update.error = Some(error);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Says no more about this version until the app starts again.
+    pub fn skip_update(&mut self, cx: &mut Context<Self>) {
+        if let Some(update) = self.update.take_if(|update| !update.running) {
+            self.not_now = Some(update.version);
+            cx.notify();
         }
     }
 
@@ -643,9 +762,20 @@ impl Store {
         cx.notify();
         match machine.save_settings(settings) {
             Ok(saved) => {
+                if !saved.updates {
+                    self.update.take_if(|update| !update.running);
+                } else if self.update.is_none() {
+                    self.next_look = None;
+                }
+                // That one changes nothing in the list.
+                let same = |old: Settings| Settings { updates: saved.updates, ..old } == saved;
+                let scan = !self.settings.take().is_some_and(same);
                 self.settings = Some(saved);
                 self.settings_error = None;
-                self.scan(Order::Sort, cx);
+                self.look_for_update(cx);
+                if scan {
+                    self.scan(Order::Sort, cx);
+                }
             }
             // What was saved before still applies.
             Err(error) => self.settings_error = Some(error),
@@ -961,6 +1091,9 @@ mod tests {
         ran: Mutex<Vec<Target>>,
         measured: Mutex<Vec<Target>>,
         kept: Mutex<Vec<u8>>,
+        /// Answers to give in turn when asked for the latest version.
+        versions: Mutex<VecDeque<Result<String, String>>>,
+        updated: Mutex<Vec<String>>,
     }
 
     fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -1038,12 +1171,25 @@ mod tests {
             }
         }
 
-        fn last_results(&self) -> Option<(Report, Sizes)> {
+        fn last_results(&self) -> Option<Saved> {
             saved::unpack(&lock(&self.kept))
         }
 
         fn keep_results(&self, packed: &[u8]) {
             *lock(&self.kept) = packed.to_vec();
+        }
+
+        fn latest_version(&self) -> Result<String, String> {
+            lock(&self.versions).pop_front().unwrap_or_else(|| Err("Offline".into()))
+        }
+
+        fn update_command(&self) -> Option<String> {
+            Some("install".into())
+        }
+
+        fn update(&self, command: &str) -> String {
+            lock(&self.updated).push(command.into());
+            "It is open.".into()
         }
 
         fn load_settings(&self) -> Load {
@@ -1153,6 +1299,68 @@ mod tests {
             assert_eq!(names(store), ["a", "b"]);
         });
         assert_eq!(*lock(&script.kept), kept, "a failed scan replaces nothing");
+    }
+
+    #[gpui::test]
+    fn offers_a_newer_version_and_waits_for_the_person(cx: &mut TestAppContext) {
+        let answers = [Err("Offline".into()), Ok(update::THIS.into()), Ok("999.0.0".into())];
+        let versions = Mutex::new(answers.into_iter().collect());
+        let (script, store) = open(Script { versions, ..Script::new([one(vec![], vec![])]) }, cx);
+        let wait = |time: Duration, cx: &mut TestAppContext| {
+            cx.executor().advance_clock(time);
+            cx.run_until_parked();
+        };
+        let left = |script: &Script| lock(&script.versions).len();
+        cx.run_until_parked();
+        assert_eq!(left(&script), 2);
+        wait(LOOK_AGAIN + TICK, cx);
+        assert_eq!(left(&script), 1, "asks again soon without an answer");
+        wait(LOOK_AGAIN + TICK, cx);
+        assert_eq!(left(&script), 1, "and only once a day with one");
+        store.read_with(cx, |store, _| assert_eq!(store.update, None));
+        wait(LOOK, cx);
+        let offered = Update {
+            version: "999.0.0".into(),
+            command: Some("install".into()),
+            running: false,
+            error: None,
+        };
+        store.read_with(cx, |store, _| assert_eq!(store.update.as_ref(), Some(&offered)));
+        assert!(lock(&script.updated).is_empty(), "installs nothing by itself");
+
+        store.update(cx, |store, cx| {
+            store.install_update(cx);
+            store.install_update(cx);
+            store.skip_update(cx);
+            assert!(store.update.as_ref().unwrap().running);
+        });
+        cx.run_until_parked();
+        assert_eq!(*lock(&script.updated), ["install"]);
+        store.update(cx, |store, cx| {
+            let failed = Update { error: Some("It is open.".into()), ..offered };
+            assert_eq!(store.update, Some(failed));
+            store.skip_update(cx);
+            store.offer("999.0.0".into(), None, cx);
+            assert_eq!(store.update, None, "not twice");
+        });
+    }
+
+    #[gpui::test]
+    fn asks_nobody_for_a_version_when_that_is_off(cx: &mut TestAppContext) {
+        let versions = Mutex::new([Ok("999.0.0".into())].into());
+        let script = Script { versions, ..Script::new([one(vec![], vec![])]) };
+        let off = Settings { updates: false, ..stored() };
+        let (script, store) = open(script.loading([Ok(off.clone())]), cx);
+        cx.executor().advance_clock(LOOK * 2);
+        cx.run_until_parked();
+        assert_eq!(lock(&script.versions).len(), 1);
+        store.update(cx, |store, cx| store.save(stored(), cx));
+        cx.run_until_parked();
+        store.update(cx, |store, cx| {
+            assert!(store.update.is_some(), "asks as soon as it is on");
+            store.save(off, cx);
+            assert!(store.update.is_none());
+        });
     }
 
     #[gpui::test]

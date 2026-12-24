@@ -28,6 +28,16 @@ const FILE_NAME: &str = "last-scan";
 /// Change it when the same fields are written in another way.
 const FORMAT: u8 = 1;
 
+/// What is kept.
+#[derive(Debug, Clone)]
+pub struct Saved {
+    pub report: Report,
+    pub sizes: Sizes,
+    /// What was probably done and could be cleaned up. Finding that out again
+    /// takes longer than everything else here.
+    pub done: Vec<Target>,
+}
+
 /// Where the results are kept.
 pub struct SavedFile {
     dir: PathBuf,
@@ -44,7 +54,7 @@ impl SavedFile {
         Self { dir, writing: Mutex::new(()) }
     }
 
-    pub fn load(&self) -> Option<(Report, Sizes)> {
+    pub fn load(&self) -> Option<Saved> {
         unpack(&fs::read(self.dir.join(FILE_NAME)).ok()?)
     }
 
@@ -66,7 +76,7 @@ impl SavedFile {
 }
 
 /// Everything but the command lines of processes, which may hold passwords.
-pub fn pack(report: &Report, sizes: &Sizes) -> Vec<u8> {
+pub fn pack(report: &Report, sizes: &Sizes, done: &Vec<Target>) -> Vec<u8> {
     let mut report = report.clone();
     let origin = report.scanned_at;
     for process in report.projects.iter_mut().flat_map(|project| &mut project.processes) {
@@ -77,6 +87,7 @@ pub fn pack(report: &Report, sizes: &Sizes) -> Vec<u8> {
     let mut first = Writer { origin, ..Writer::default() };
     report.write(&mut first);
     sizes.write(&mut first);
+    done.write(&mut first);
     let mut texts: Vec<String> = first.numbers.into_keys().collect();
     texts.sort_unstable();
     let mut writer = Writer { origin, ..Writer::default() };
@@ -85,6 +96,7 @@ pub fn pack(report: &Report, sizes: &Sizes) -> Vec<u8> {
     writer.numbers = texts.into_iter().zip(0..).collect();
     report.write(&mut writer);
     sizes.write(&mut writer);
+    done.write(&mut writer);
 
     let mut packed = vec![0; 8];
     packed.extend((writer.bytes.len() as u32).to_le_bytes());
@@ -95,7 +107,7 @@ pub fn pack(report: &Report, sizes: &Sizes) -> Vec<u8> {
     packed
 }
 
-pub fn unpack(packed: &[u8]) -> Option<(Report, Sizes)> {
+pub fn unpack(packed: &[u8]) -> Option<Saved> {
     let (sum, rest) = packed.split_first_chunk::<8>()?;
     if checksum(rest) != u64::from_le_bytes(*sum) {
         return None;
@@ -105,7 +117,11 @@ pub fn unpack(packed: &[u8]) -> Option<(Report, Sizes)> {
     let mut reader = Reader { bytes, bits, ..Reader::default() };
     reader.origin = unzigzag(reader.number()?);
     reader.texts()?;
-    Some((Report::read(&mut reader)?, Sizes::read(&mut reader)?))
+    Some(Saved {
+        report: Stored::read(&mut reader)?,
+        sizes: Stored::read(&mut reader)?,
+        done: Stored::read(&mut reader)?,
+    })
 }
 
 /// FNV-1a, over the shape of the data and then the data.
@@ -184,10 +200,8 @@ fn halve(text: &[u8]) -> Option<Vec<u8>> {
         b'a'..=b'f' => Some(byte - b'a' + 10),
         _ => None,
     };
-    if text.len() % 2 != 0 {
-        return None;
-    }
-    text.chunks_exact(2).map(|pair| Some(digit(pair[0])? << 4 | digit(pair[1])?)).collect()
+    let (pairs, []) = text.as_chunks::<2>() else { return None };
+    pairs.iter().map(|[high, low]| Some(digit(*high)? << 4 | digit(*low)?)).collect()
 }
 
 /// `None` from any of these means that the file makes no sense.
@@ -538,7 +552,7 @@ mod tests {
     use super::*;
     use crate::{fixtures::*, sample};
 
-    fn example() -> (Report, Sizes) {
+    fn example() -> (Report, Sizes, Vec<Target>) {
         let report = sample::report("default");
         let mut sizes = Sizes::new();
         for (at, project) in report.projects.iter().enumerate() {
@@ -553,7 +567,8 @@ mod tests {
         }
         sizes.insert(Target::Container("ab".repeat(32)), Size::default());
         sizes.insert(Target::Volume("Größe-数据".into()), Size::default());
-        (report, sizes)
+        let done = sizes.keys().cloned().collect();
+        (report, sizes, done)
     }
 
     fn json(report: &Report) -> serde_json::Value {
@@ -562,7 +577,7 @@ mod tests {
 
     #[test]
     fn reads_back_everything_but_command_lines() {
-        let (mut report, sizes) = example();
+        let (mut report, sizes, done) = example();
         let mut odd = process(1, Status::Unknown);
         odd.command = "vite --token=hunter2".into();
         // Later than the scan, and as far away as it gets.
@@ -570,23 +585,23 @@ mod tests {
         odd.children = vec![Member { pid: u32::MAX, started_at: Some(i64::MIN) }];
         odd.memory_bytes = u64::MAX;
         report.projects[0].processes.push(odd);
-        let packed = pack(&report, &sizes);
+        let packed = pack(&report, &sizes, &done);
         assert!(!packed.windows(7).any(|part| part == b"hunter2"), "commands may hold secrets");
 
-        let (read, read_sizes) = unpack(&packed).unwrap();
+        let read = unpack(&packed).unwrap();
         for process in report.projects.iter_mut().flat_map(|project| &mut project.processes) {
             process.command.clear();
         }
-        assert_eq!(json(&read), json(&report));
-        assert_eq!(read_sizes, sizes);
+        assert_eq!(json(&read.report), json(&report));
+        assert_eq!((read.sizes, read.done), (sizes, done));
         let plain = json(&report).to_string().len();
         assert!(packed.len() * 3 < plain, "{} of {plain}", packed.len());
     }
 
     #[test]
     fn notices_every_kind_of_damage() {
-        let (report, sizes) = example();
-        let packed = pack(&report, &sizes);
+        let (report, sizes, done) = example();
+        let packed = pack(&report, &sizes, &done);
         for length in 0..packed.len() {
             assert!(unpack(&packed[..length]).is_none(), "cut at {length}");
         }
@@ -606,11 +621,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = SavedFile::in_folder(dir.path().join("cache"));
         assert!(file.load().is_none());
-        let (mut report, sizes) = example();
+        let (mut report, sizes, done) = example();
         for at in [1, 2] {
             report.scanned_at = at;
-            file.save(&pack(&report, &sizes)).unwrap();
-            assert_eq!(file.load().unwrap().0.scanned_at, at);
+            file.save(&pack(&report, &sizes, &done)).unwrap();
+            assert_eq!(file.load().unwrap().report.scanned_at, at);
         }
         assert_eq!(fs::read_dir(&file.dir).unwrap().count(), 1, "no temporary file is left");
         #[cfg(unix)]
@@ -681,10 +696,11 @@ mod tests {
             };
             (0..50).map(|_| time()).min().unwrap()
         };
-        let packed = pack(&report, &sizes);
+        let done = sizes.keys().cloned().collect();
+        let packed = pack(&report, &sizes, &done);
         let text = json(&report).to_string();
         println!("packed: {} bytes, JSON without sizes: {} bytes", packed.len(), text.len());
-        println!("pack {:?}", fastest(&|| drop(pack(&report, &sizes))));
+        println!("pack {:?}", fastest(&|| drop(pack(&report, &sizes, &done))));
         println!("unpack {:?}", fastest(&|| drop(unpack(&packed))));
         println!(
             "parse JSON {:?}",

@@ -25,6 +25,7 @@ mod shapes;
 mod text;
 mod theme;
 mod toolbar;
+mod update;
 
 #[cfg(test)]
 mod tests;
@@ -316,6 +317,7 @@ impl Render for MainView {
         let header = self.header(&theme, window, cx);
         let toolbar = self.toolbar(&theme, window, cx);
         let body = self.body(&theme, window, cx);
+        let update = self.update_strip(&theme, cx);
         let footer = self.footer(&theme, cx);
         let sheet = if self.store.read(cx).cleanup.is_some() {
             self.cleanup_sheet(&theme, cx)
@@ -373,6 +375,7 @@ impl Render for MainView {
             .child(header)
             .child(toolbar)
             .child(body)
+            .children(update)
             .child(footer)
             .children(sheet)
     }

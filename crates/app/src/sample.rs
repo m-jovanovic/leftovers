@@ -22,12 +22,12 @@ use leftovers::{
 use crate::{
     items::{Group, Kind},
     settings::Settings,
-    store::{Machine, Sizes, Store},
+    store::{Machine, Sizes, Store, Update},
 };
 
 /// What `--sample=` takes.
 #[cfg(test)]
-pub const STATES: [&str; 11] = [
+pub const STATES: [&str; 13] = [
     "default",
     "first-run",
     "clean",
@@ -39,6 +39,8 @@ pub const STATES: [&str; 11] = [
     "cleanup-running",
     "cleanup-done",
     "github-off",
+    "update",
+    "update-failed",
 ];
 
 const MINUTE: i64 = 60_000;
@@ -70,6 +72,14 @@ pub fn store(state: &str, _cx: &mut Context<Store>) -> Store {
         // Never finishes, so every other scan waits for it.
         "loading" => store.scanning = true,
         "error" => store.scan_error = Some(NO_GIT.into()),
+        "update" | "update-failed" => {
+            store.update = Some(Update {
+                version: "9.9.9".into(),
+                command: Some("curl -fsSL https://example.com/install.sh | sh".into()),
+                running: false,
+                error: (state == "update-failed").then(|| "The download did not finish.".into()),
+            });
+        }
         "cleanup" | "cleanup-running" | "cleanup-done" => {
             let mut targets = store.all_done_targets();
             // One that is refused.
@@ -158,6 +168,11 @@ impl Machine for SampleMachine {
             gone.extend(inside(&report(&self.state), path).into_iter().map(|(target, _)| target));
         }
         Ok(())
+    }
+
+    fn update(&self, _command: &str) -> String {
+        pause(3000);
+        "This window only shows made-up data.".into()
     }
 
     fn load_settings(&self) -> Result<Settings, String> {

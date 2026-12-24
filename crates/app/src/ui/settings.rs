@@ -77,10 +77,10 @@ impl MainView {
             Some(settings) => {
                 sections.push(self.folders(&settings, theme, cx));
                 sections.push(self.limits(&settings, theme, cx));
-                sections.push(self.github(&settings, theme, cx));
+                sections.push(self.network(&settings, theme, cx));
                 sections.push(
                     div().px(px(6.)).text_color(theme.ink_soft).child(
-                        "Changes are saved as you make them. They only affect what is listed; nothing on your disk changes.",
+                        "Changes are saved as you make them. None of them removes anything.",
                     ),
                 );
             }
@@ -372,68 +372,97 @@ impl MainView {
             .child(div().flex().flex_wrap().gap(px(6.)).children(options))
     }
 
-    fn github(&mut self, settings: &Settings, theme: &Theme, cx: &mut Context<Self>) -> Div {
-        const LABEL: &str = "Check GitHub for merged pull requests";
-        const ABOUT: &str = "Uses your own gh sign-in, every 15 minutes while Leftovers is in the tray. \
-            It is the only time Leftovers uses the network.";
-        let on = settings.github;
-        let [ground, knob] = art::marked(theme);
-        let focus = self.handle("github", cx);
-        section(
-            "GitHub",
+    fn network(&mut self, settings: &Settings, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let updates = self.switch(
+            "updates",
+            "Check for new versions of Leftovers",
+            "Once a day, without an account. Nothing is installed until you press the button.",
+            settings.updates,
+            |settings, on| settings.updates = on,
             theme,
+            cx,
+        );
+        let github = self.switch(
+            "github",
+            "Check for merged pull requests",
+            "Uses your own gh sign-in, every 15 minutes while Leftovers is in the tray.",
+            settings.github,
+            |settings, on| settings.github = on,
+            theme,
+            cx,
+        );
+        let both = div().flex().flex_col().gap(px(18.)).child(updates).child(github).child(
             div()
-                .child(
-                    div()
-                        .id("github")
-                        .role(Role::Switch)
-                        .aria_label(LABEL)
-                        .aria_description(ABOUT)
-                        .aria_toggled(if on { Toggled::True } else { Toggled::False })
-                        .track_focus(&focus)
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(16.))
-                        .p(px(6.))
-                        .m(px(-6.))
-                        .rounded(RADIUS)
-                        .focus_visible(ring(theme, theme.card))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.save(|settings| settings.github = !on, cx)
-                        }))
-                        .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).child(LABEL))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .w(px(46.))
-                                .h(px(28.))
-                                .p(px(4.))
-                                .border_1()
-                                .rounded_full()
-                                .map(|track| {
-                                    if on {
-                                        track.justify_end().border_color(ground).bg(ground)
-                                    } else {
-                                        track.border_color(theme.edge).bg(theme.ground)
-                                    }
-                                })
-                                .child(div().size(px(18.)).rounded_full().bg(if on {
-                                    knob
+                .text_color(theme.ink_soft)
+                .child("With both off, Leftovers never uses the network."),
+        );
+        section("GitHub", theme, both)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn switch(
+        &mut self,
+        id: &'static str,
+        label: &'static str,
+        about: &'static str,
+        on: bool,
+        set: fn(&mut Settings, bool),
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let [ground, knob] = art::marked(theme);
+        let focus = self.handle(id, cx);
+        div()
+            .child(
+                div()
+                    .id(id)
+                    .role(Role::Switch)
+                    .aria_label(label)
+                    .aria_description(about)
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                    .track_focus(&focus)
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(16.))
+                    .p(px(6.))
+                    .m(px(-6.))
+                    .rounded(RADIUS)
+                    .focus_visible(ring(theme, theme.card))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.save(|settings| set(settings, !on), cx)
+                    }))
+                    .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).child(label))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .w(px(46.))
+                            .h(px(28.))
+                            .p(px(4.))
+                            .border_1()
+                            .rounded_full()
+                            .map(|track| {
+                                if on {
+                                    track.justify_end().border_color(ground).bg(ground)
                                 } else {
-                                    theme.edge
-                                })),
-                        )
-                        .child(reveal(
-                            &focus,
-                            Scroll::Area(self.sheet.scroll.clone()),
-                            self.revealed.clone(),
-                        )),
-                )
-                .child(div().mt(px(8.)).pr(px(54.)).text_color(theme.ink_soft).child(ABOUT)),
-        )
+                                    track.border_color(theme.edge).bg(theme.ground)
+                                }
+                            })
+                            .child(div().size(px(18.)).rounded_full().bg(if on {
+                                knob
+                            } else {
+                                theme.edge
+                            })),
+                    )
+                    .child(reveal(
+                        &focus,
+                        Scroll::Area(self.sheet.scroll.clone()),
+                        self.revealed.clone(),
+                    )),
+            )
+            .child(div().mt(px(8.)).pr(px(54.)).text_color(theme.ink_soft).child(about))
     }
 }
 
