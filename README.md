@@ -41,7 +41,7 @@ Everything is grouped by project and marked **in use**, **probably done** or **u
   <img src="docs/window-light.png" width="880" alt="The Leftovers window. The heading says 11 leftovers are probably done. Below it, worktrees, dev servers and containers are grouped by project, each marked probably done, unknown or in use, with the reason next to it.">
 </picture>
 
-Search it, or filter by status, type, agent and project.
+The banner adds up the disk space, ports and memory you would get back. Disk space is measured in the background, after the scan. Search the list, or filter it by status, type, agent and project.
 
 It lives in the tray. It searches the folders you choose, the folders where Codex and Cursor keep their worktrees, and the repositories around running processes and containers.
 
@@ -49,7 +49,7 @@ It lives in the tray. It searches the folders you choose, the folders where Code
 
 Tick one item, a range with <kbd>Shift</kbd>, or a whole project. Then choose:
 
-- **Clean up** shows the exact commands and what cannot be undone. Untick what you want to keep, then click to run the rest. At the end you see what you got back, such as ports and memory.
+- **Clean up** shows the exact commands and what cannot be undone. Untick what you want to keep, then click to run the rest. At the end you see what you got back: disk space, ports and memory.
 - **Hand off** opens Claude Code, Codex or Cursor with the list and the reasons filled in. The prompt asks the agent to look first and to wait for your yes. Nothing is sent until you press Enter there. For any other agent, copy it as a prompt.
 
 <picture>
@@ -90,7 +90,7 @@ This installs or updates Leftovers for your user only, without administrator rig
 Or download it from the [latest release](https://github.com/m-jovanovic/leftovers/releases/latest). The installers are not signed, so Windows and macOS warn you about a file that came through the browser.
 
 > [!NOTE]
-> This is an early version. The tests run on all three systems, but they use stand-ins for Docker and GitHub, and neither has been tried for real yet.
+> This is an early version. The tests run on all three systems, but they use stand-ins for Docker and GitHub. Scanning has been tried with a real Docker, on Windows. Cleaning up in Docker and asking GitHub have not been tried for real yet.
 
 ### Build it from source
 
