@@ -38,14 +38,43 @@ jobs:
         with:
           persist-credentials: false
 
+      # Ubuntu's servers are slow at times: 33 MB have taken over 7 minutes. So the
+      # packages are kept for as long as the runner's image stays the same.
+      - name: Name the system libraries
+        if: runner.os == 'Linux'
+        id: libraries
+        run: |
+          # The second line is for the tests that open windows.
+          names="libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev \
+            xvfb xauth x11-utils libvulkan1 mesa-vulkan-drivers dbus libglib2.0-bin"
+          echo "names=$(echo $names)" >> "$GITHUB_OUTPUT"
+          echo "key=apt-$ImageOS-$ImageVersion-$(echo $names | sha256sum | head -c 12)" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch kept system libraries
+        if: runner.os == 'Linux'
+        id: kept
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/apt
+          key: ${{ steps.libraries.outputs.key }}
+
       - name: Install system libraries
         if: runner.os == 'Linux'
+        env:
+          NAMES: ${{ steps.libraries.outputs.names }}
+          KEPT: ${{ steps.kept.outputs.cache-hit }}
         run: |
+          if [ "$KEPT" = true ]; then
+            sudo dpkg --install ~/apt/*.deb
+            exit
+          fi
           echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev
-          # For the tests that open windows.
-          sudo apt-get install --yes --no-install-recommends xvfb xauth x11-utils libvulkan1 mesa-vulkan-drivers dbus libglib2.0-bin
+          mkdir -p ~/apt/partial
+          sudo apt-get install --yes --no-install-recommends \
+            -o Dir::Cache::archives="$HOME/apt" -o APT::Keep-Downloaded-Packages=true $NAMES
+          sudo rm -rf ~/apt/partial ~/apt/lock
+          sudo chown -R "$USER" ~/apt
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
