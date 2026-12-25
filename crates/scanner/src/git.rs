@@ -701,17 +701,23 @@ fn left_commit(what: &str) -> Option<&str> {
     is_commit_id(from).then_some(from)
 }
 
-/// Whether the history of HEAD in `git_dir` is there and tells of no commit
-/// that was checked out without a branch. Most worktrees only ever had their
-/// one branch, and this saves starting git for them.
-pub(crate) fn never_left_a_commit(git_dir: &Path) -> bool {
+/// Whether the history of HEAD in `git_dir` is there and surely tells of nothing
+/// that `Git::left_commits` would look for. Most worktrees only ever had their
+/// one branch or commit, and this saves starting git for them.
+pub(crate) fn never_left_a_commit(git_dir: &Path, detached: bool) -> bool {
+    // This format keeps the history somewhere else.
+    if git_dir.join("reftable").exists() {
+        return false;
+    }
     let Ok(history) = std::fs::read(git_dir.join("logs").join("HEAD")) else { return false };
     let history = String::from_utf8_lossy(&history);
-    // "<old> <new> <who> <when>\t<what>"
-    !history.is_empty()
-        && history
-            .lines()
-            .all(|line| line.split_once('\t').is_some_and(|(_, what)| left_commit(what).is_none()))
+    // Wherever it says so, even in the message of a commit, git has a look.
+    // Without a line break at the end, something is missing.
+    history.ends_with('\n')
+        && !history.match_indices("checkout: ").any(|(at, _)| {
+            history[at..].lines().next().is_some_and(|what| left_commit(what).is_some())
+        })
+        && !(detached && history.contains("reset: "))
 }
 
 /// Reads one of git's files that hold nothing but a path.
@@ -757,27 +763,33 @@ mod tests {
     #[test]
     fn a_short_look_at_the_history_only_answers_when_it_is_sure() {
         let dir = tempfile::tempdir().unwrap();
-        let sure = || never_left_a_commit(dir.path());
-        assert!(!sure(), "there is no history");
+        let sure = |detached| never_left_a_commit(dir.path(), detached);
+        assert!(!sure(false), "there is no history");
         std::fs::create_dir(dir.path().join("logs")).unwrap();
         let id = "1234567890123456789012345678901234567890";
-        for (what, expected) in [
-            ("", false),
-            ("no message", false),
-            ("\tcommit: One", true),
-            ("\tcheckout: moving from main to fix", true),
-            (&format!("\tcheckout: moving from {id} to fix"), false),
-            (
-                &format!(
-                    "\tcommit: One\n{id} {id} Me <me@x> 1 +0000\tcheckout: moving from {id} to fix"
-                ),
-                false,
-            ),
+        let line = |what: &str| format!("{id} {id} Me <me@x> 1 +0000{what}\n");
+        let left = line(&format!("\tcheckout: moving from {id} to fix"));
+        for (history, on_branch, detached) in [
+            (String::new(), false, false),
+            // As in every new worktree.
+            (line(""), true, true),
+            (line("\tcommit: One"), true, true),
+            (line("\tcheckout: moving from main to fix"), true, true),
+            (line("\treset: moving to HEAD~1"), true, false),
+            (left.clone(), false, false),
+            (line("") + &left + &line("\tcommit: One"), false, false),
+            // Not where git writes it.
+            (line(&format!(" checkout: checkout: moving from {id} to fix")), false, false),
+            // Not written to the end.
+            (line("") + line("").trim_end(), false, false),
         ] {
-            let line = if what.is_empty() { "" } else { "a b Me <me@x> 1 +0000" };
-            std::fs::write(dir.path().join("logs").join("HEAD"), format!("{line}{what}")).unwrap();
-            assert_eq!(sure(), expected, "{what}");
+            std::fs::write(dir.path().join("logs").join("HEAD"), &history).unwrap();
+            assert_eq!((sure(false), sure(true)), (on_branch, detached), "{history}");
         }
+
+        std::fs::write(dir.path().join("logs").join("HEAD"), line("")).unwrap();
+        std::fs::create_dir(dir.path().join("reftable")).unwrap();
+        assert!(!sure(false), "the history is somewhere else");
     }
 
     /// A repository with commits but no files.

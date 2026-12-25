@@ -496,7 +496,7 @@ fn look_at(
     facts.merged = merged(&git);
     if facts.unpushed == Some(0) || facts.merged.is_some() {
         let detached = entry.branch.is_none();
-        facts.left = if !detached && git::never_left_a_commit(&git_dir) {
+        facts.left = if shared.is_some() && git::never_left_a_commit(&git_dir, detached) {
             Some(0)
         } else {
             facts.note("which commits it had before", git.left_commits(detached))
