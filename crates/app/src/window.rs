@@ -57,7 +57,10 @@ pub fn init(store: &Entity<Store>, cx: &mut App) {
         // Closing the window is no answer to the commands in it. They would be
         // old when it opens again, and all ticked. Running ones go on.
         let store = shell.store.clone();
-        store.update(cx, |store, cx| store.close_cleanup(cx));
+        store.update(cx, |store, cx| {
+            store.close_cleanup(cx);
+            store.close_about(cx);
+        });
         // Asked each time, because trays come and go on Linux. GPUI looks at
         // this right after.
         let can_reopen = tray::can_reopen(cx);

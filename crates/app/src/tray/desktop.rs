@@ -8,7 +8,7 @@ use tray_icon::{
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
 
-use super::{OPEN, QUIT, REFRESH, icon};
+use super::{ABOUT, OPEN, QUIT, REFRESH, icon};
 use crate::{Request, Requests};
 
 pub struct Tray {
@@ -19,14 +19,17 @@ impl Tray {
     pub fn new(requests: Requests) -> Result<Self, Box<dyn std::error::Error>> {
         let open = MenuItem::new(OPEN, true, None);
         let refresh = MenuItem::new(REFRESH, true, None);
+        let about = MenuItem::new(ABOUT, true, None);
         let quit = MenuItem::new(QUIT, true, None);
-        let menu = Menu::with_items(&[&open, &refresh, &PredefinedMenuItem::separator(), &quit])?;
+        let line = PredefinedMenuItem::separator();
+        let menu = Menu::with_items(&[&open, &refresh, &line, &about, &quit])?;
 
         // Both handlers run while the system waits for an answer, so they only
         // pass the request on.
         let choices = [
             (open.id().clone(), Request::Open),
             (refresh.id().clone(), Request::Refresh),
+            (about.id().clone(), Request::About),
             (quit.id().clone(), Request::Quit),
         ];
         let sender = requests.clone();

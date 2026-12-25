@@ -28,7 +28,8 @@ const PATIENCE: Duration = Duration::from_secs(20);
 // Places in the tray's menu, counted from 1. The third is a line.
 const OPEN: &str = "1";
 const REFRESH: &str = "2";
-const QUIT: &str = "4";
+const ABOUT: &str = "4";
+const QUIT: &str = "5";
 
 /// Ends the app even if the test fails.
 struct App(Child);
@@ -168,7 +169,7 @@ fn lives_in_the_tray_until_told_to_quit() {
     wait_until("a tray icon", || first.menu().is_some());
     wait_until("a window", || has_window() || first.has_ended(home.path()));
     let menu = first.menu().unwrap();
-    for label in ["Open Leftovers", "Refresh", "Quit Leftovers"] {
+    for label in ["Open Leftovers", "Refresh", "About Leftovers", "Quit Leftovers"] {
         assert!(menu.contains(label), "{menu}");
     }
 
@@ -177,6 +178,7 @@ fn lives_in_the_tray_until_told_to_quit() {
     first.click();
     first.choose(REFRESH);
     first.choose(OPEN);
+    first.choose(ABOUT);
     let second = app(home.path()).status().unwrap();
     assert!(second.success(), "a second launch only shows the first");
     assert!(first.runs() && has_window());

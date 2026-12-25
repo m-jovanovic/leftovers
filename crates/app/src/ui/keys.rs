@@ -25,6 +25,7 @@ actions!(
         /// Looks again.
         Scan,
         Find,
+        About,
         OpenSettings,
         CloseWindow,
         Quit,
@@ -72,6 +73,8 @@ pub fn init(cx: &mut App) {
     // Without an Edit menu, copy and paste do not work on macOS.
     cx.set_menus([
         Menu::new("Leftovers").items([
+            MenuItem::action("About Leftovers", About),
+            MenuItem::separator(),
             MenuItem::action("Settings…", OpenSettings),
             MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),

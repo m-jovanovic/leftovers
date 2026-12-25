@@ -396,6 +396,8 @@ fn a_menu_narrows_the_list(cx: &mut TestAppContext) {
 #[gpui::test]
 fn ticked_rows_are_reviewed_and_handed_off(cx: &mut TestAppContext) {
     let (view, store, cx) = open("default", cx);
+    // The bar comes up from behind the last line, which has buttons too.
+    cx.update(|_, cx| cx.set_reduce_motion(true));
     let ids: Vec<String> = cx.update(|_, cx| {
         let groups = store.read(cx).visible();
         groups.iter().flat_map(|group| &group.items).map(|item| item.id.clone()).collect()

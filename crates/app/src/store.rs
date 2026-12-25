@@ -358,6 +358,8 @@ pub struct Store {
     pub assistants: Vec<Assistant>,
     /// Set when there is a newer version of the app.
     pub update: Option<Update>,
+    /// Set while the window says which version this is.
+    pub about: bool,
     /// How much room things take, as far as it was measured.
     pub sizes: Sizes,
     /// Ticks along, for "scanned 2 minutes ago".
@@ -576,6 +578,19 @@ impl Store {
             self.not_now = Some(update.version);
             cx.notify();
         }
+    }
+
+    /// Not in place of the commands, which want an answer first.
+    pub fn show_about(&mut self, cx: &mut Context<Self>) {
+        if self.cleanup.is_none() {
+            self.about = true;
+            cx.notify();
+        }
+    }
+
+    pub fn close_about(&mut self, cx: &mut Context<Self>) {
+        self.about = false;
+        cx.notify();
     }
 
     fn load_settings(&mut self) {

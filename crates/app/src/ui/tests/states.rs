@@ -349,3 +349,35 @@ fn a_newer_version_is_offered_and_can_wait(cx: &mut TestAppContext) {
     assert!(cx.opened_url().is_some_and(|url| url.ends_with("/releases/latest")));
     assert!(untouched(&store, cx));
 }
+
+#[gpui::test]
+fn the_version_opens_a_panel_of_its_own(cx: &mut TestAppContext) {
+    let (view, store, cx) = open("default", cx);
+    let about = |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).about_open);
+    click_on("about", cx);
+    assert!(about(cx) && focused("close-about", &view, cx));
+    click_on("changes", cx);
+    let page = cx.opened_url().unwrap();
+    assert!(page.ends_with(&format!("/releases/tag/v{}", crate::update::THIS)), "{page}");
+    click_on("close-about", cx);
+    assert!(!about(cx));
+
+    // Beside it, or Escape.
+    click_on("about", cx);
+    let corner = point(px(5.), px(5.));
+    cx.simulate_click(corner, Modifiers::none());
+    cx.run_until_parked();
+    assert!(!about(cx));
+
+    // From the tray, it takes the place of the settings, but not of commands.
+    open_settings(cx);
+    cx.update(|_, cx| store.update(cx, Store::show_about));
+    cx.run_until_parked();
+    assert!(about(cx) && !settings_are_open(&view, cx));
+    press("escape", cx);
+    assert!(!about(cx));
+    review_all(&store, cx);
+    cx.update(|_, cx| store.update(cx, Store::show_about));
+    cx.run_until_parked();
+    assert!(!about(cx) && is_open(&store, cx));
+}

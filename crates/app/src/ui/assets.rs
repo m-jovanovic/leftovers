@@ -42,8 +42,14 @@ icons! {
     Worktree = "worktree",
 }
 
+/// The app's own icon, in colour.
+pub const LOGO: &str = "logo.png";
+
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if path == LOGO {
+            return Ok(Some(Cow::Borrowed(include_bytes!("../../icons/128x128.png"))));
+        }
         Ok(ICONS.iter().find(|(name, _)| *name == path).map(|(_, bytes)| Cow::Borrowed(*bytes)))
     }
 
@@ -81,6 +87,7 @@ mod tests {
         assert_eq!(listed.len(), ICONS.len());
         assert!(listed.iter().all(|path| Assets.load(path).unwrap().is_some()));
         assert!(Assets.list("fonts/").unwrap().is_empty());
+        assert!(Assets.load(LOGO).unwrap().is_some());
         assert!(Assets.load("icons/none.svg").unwrap().is_none());
     }
 }

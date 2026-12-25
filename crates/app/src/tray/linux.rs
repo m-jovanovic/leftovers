@@ -11,7 +11,7 @@ use ksni::{
     menu::StandardItem,
 };
 
-use super::{OPEN, QUIT, REFRESH, icon};
+use super::{ABOUT, OPEN, QUIT, REFRESH, icon};
 use crate::{APP_ID, Request, Requests};
 
 pub struct Tray {
@@ -91,6 +91,7 @@ impl ksni::Tray for Item {
             Self::choice(OPEN, Request::Open),
             Self::choice(REFRESH, Request::Refresh),
             MenuItem::Separator,
+            Self::choice(ABOUT, Request::About),
             Self::choice(QUIT, Request::Quit),
         ]
     }

@@ -8,7 +8,11 @@ use super::{
     text::visible,
     theme::{SIZE_LABEL, Theme},
 };
-use crate::format::{plural, time_ago};
+use crate::{
+    format::{plural, time_ago},
+    store::Store,
+    update::THIS,
+};
 
 impl MainView {
     pub(super) fn footer(
@@ -23,7 +27,9 @@ impl MainView {
         let warnings = if listed { store.warnings.clone() } else { Vec::new() };
         let open = self.warnings_open && !warnings.is_empty();
         let gutter = theme.size.gutter;
-        let when = store.scanned_at.filter(|_| warnings.is_empty() || !theme.size.narrow());
+        // There is no room for all of it.
+        let narrow = theme.size.narrow();
+        let when = store.scanned_at.filter(|_| warnings.is_empty() || !narrow);
         let when = when.map(|at| {
             let ago = time_ago(at, store.now.max(at));
             match (store.is_stale(), store.scanning) {
@@ -72,7 +78,9 @@ impl MainView {
                     .pt(px(3.))
                     .pb(px(7.))
                     .text_color(theme.ink_soft)
-                    .child(div().flex_1().child("Nothing is removed until you say so."))
+                    .child(div().flex_1().when(warnings.is_empty() || !narrow, |place| {
+                        place.child("Nothing is removed until you say so.")
+                    }))
                     // For who misses a project. Without a list, there is a button for it.
                     .children(listed.then(|| {
                         link("add-a-folder", "Add a folder", theme, theme.ground).on_click(
@@ -97,7 +105,16 @@ impl MainView {
                             cx.notify();
                         }))
                     }))
-                    .children(when),
+                    .children(when)
+                    .child(
+                        link("about", THIS, theme, theme.ground)
+                            .aria_label(format!("About Leftovers {THIS}"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if !this.sheet_open(cx) {
+                                    this.store.update(cx, Store::show_about);
+                                }
+                            })),
+                    ),
             )
     }
 }

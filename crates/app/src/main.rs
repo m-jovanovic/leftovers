@@ -36,12 +36,20 @@ pub enum Request {
     /// The same, or close it if it is in front.
     Toggle,
     Refresh,
+    /// Say which version this is, in the window.
+    About,
     Quit,
 }
 
 pub type Requests = async_channel::Sender<Request>;
 
 fn main() {
+    // The install script asks before the old version closes, so that whatever
+    // looks at a new program the first time has done so by then.
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("Leftovers {}", update::THIS);
+        return;
+    }
     let sample = sample_state(std::env::args().skip(1));
     let (requests, incoming) = async_channel::unbounded();
 
@@ -85,6 +93,10 @@ fn main() {
                     Request::Open => window::show(cx),
                     Request::Toggle => window::toggle(cx),
                     Request::Refresh => store.update(cx, |store, cx| store.scan(Order::Sort, cx)),
+                    Request::About => {
+                        window::show(cx);
+                        store.update(cx, |store, cx| store.show_about(cx));
+                    }
                     Request::Quit => cx.quit(),
                 });
             }

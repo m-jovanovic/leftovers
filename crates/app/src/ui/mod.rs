@@ -2,6 +2,7 @@
 //! knows, such as the focus; everything else is in the store. Each part of
 //! the window draws itself in a file of its own.
 
+mod about;
 mod art;
 mod assets;
 mod body;
@@ -45,8 +46,8 @@ use gpui::{
 pub use assets::Assets;
 use input::TextInput;
 use keys::{
-    CloseWindow, Dismiss, Down, Find, FocusNext, FocusPrevious, OpenSettings, Scan, SelectShown,
-    Tick,
+    About, CloseWindow, Dismiss, Down, Find, FocusNext, FocusPrevious, OpenSettings, Scan,
+    SelectShown, Tick,
 };
 use list::{Leaving, Line};
 use long_list::LongList;
@@ -98,6 +99,7 @@ pub struct MainView {
     warnings_open: bool,
     warnings_scroll: ScrollHandle,
     settings_open: bool,
+    about_open: bool,
     sheet: Sheet,
     menu: Option<menu::Open>,
     /// The menu that the mouse button closed on its way down.
@@ -170,6 +172,7 @@ impl MainView {
             warnings_open: false,
             warnings_scroll: ScrollHandle::new(),
             settings_open: false,
+            about_open: false,
             sheet: Sheet {
                 focus: cx.focus_handle(),
                 scroll: ScrollHandle::new(),
@@ -215,12 +218,13 @@ impl MainView {
             self.update_lines(&Theme::of(window), cx);
         }
         self.search.update(cx, |search, cx| search.set_text(&query, cx));
+        self.about_changed(window, cx);
         self.cleanup_changed(window, cx);
         cx.notify();
     }
 
     fn sheet_open(&self, cx: &App) -> bool {
-        self.settings_open || self.store.read(cx).cleanup.is_some()
+        self.settings_open || self.about_open || self.store.read(cx).cleanup.is_some()
     }
 
     /// The focus of something that is not always there.
@@ -268,6 +272,8 @@ impl MainView {
         let store = self.store.read(cx);
         if store.cleanup.is_some() {
             self.close_cleanup(cx);
+        } else if self.about_open {
+            self.store.update(cx, Store::close_about);
         } else if self.settings_open {
             self.close_settings(window, cx);
         } else if self.warnings_open {
@@ -324,6 +330,8 @@ impl Render for MainView {
         let footer = self.footer(&theme, cx);
         let sheet = if self.store.read(cx).cleanup.is_some() {
             self.cleanup_sheet(&theme, cx)
+        } else if self.about_open {
+            Some(self.about_sheet(&theme, cx))
         } else if self.settings_open {
             Some(self.settings_sheet(&theme, cx))
         } else {
@@ -349,6 +357,9 @@ impl Render for MainView {
             .on_action(
                 cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &About, _, cx| {
+                this.store.update(cx, Store::show_about);
+            }))
             .on_action(|_: &CloseWindow, window, _| {
                 if may_close(window) {
                     window.remove_window();

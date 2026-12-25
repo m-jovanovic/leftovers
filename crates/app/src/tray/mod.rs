@@ -10,6 +10,8 @@ use crate::Requests;
 
 const OPEN: &str = "Open Leftovers";
 const REFRESH: &str = "Refresh";
+/// Also says which version runs, without opening anything.
+const ABOUT: &str = concat!("About Leftovers ", env!("CARGO_PKG_VERSION"));
 const QUIT: &str = "Quit Leftovers";
 
 struct Tray(system::Tray);
