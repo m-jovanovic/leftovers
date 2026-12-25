@@ -64,7 +64,7 @@ pub fn render(report: &Report, searched: &[PathBuf], color: bool) -> String {
                     "",
                     row.label,
                     "",
-                    agent_name(row.agent)
+                    row.agent.name()
                 );
                 out += line.trim_end();
                 out.push('\n');
@@ -204,15 +204,6 @@ fn status_color(status: Status) -> &'static str {
         Status::InUse => "32",
         Status::ProbablyDone => "33",
         Status::Unknown => "2",
-    }
-}
-
-fn agent_name(agent: Agent) -> &'static str {
-    match agent {
-        Agent::ClaudeCode => "Claude Code",
-        Agent::Codex => "Codex",
-        Agent::Cursor => "Cursor",
-        Agent::Unknown => "",
     }
 }
 
@@ -448,7 +439,7 @@ done, 3 unknown
             ..worktree(None, Agent::Cursor, Status::Unknown, "No commits yet")
         };
         assert_eq!(worktree_row(&cursor).label, "x");
-        assert_eq!(agent_name(cursor.agent), "Cursor");
+        assert_eq!(cursor.agent.name(), "Cursor");
         assert!(process_row(&process("vite", &[80, 81])).label.ends_with("ports 80, 81"));
     }
 

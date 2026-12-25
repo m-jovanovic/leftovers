@@ -11,7 +11,7 @@ use leftovers::model::Agent;
 
 use crate::{
     format::{capital, full_date},
-    items::{Group, Item, Kind, agent_label, status_label},
+    items::{Group, Item, Kind, status_label},
     links,
     ui::visible,
 };
@@ -197,7 +197,7 @@ pub fn prompt(chosen: &[(&Group, &Item)], scanned_at: i64) -> String {
             line("Ports", ports.join(", "));
         }
         if item.agent != Agent::Unknown {
-            line("Made by", agent_label(item.agent).into());
+            line("Made by", item.agent.name().into());
         }
     }
     text

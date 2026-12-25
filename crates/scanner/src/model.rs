@@ -79,6 +79,18 @@ pub enum Agent {
     Unknown,
 }
 
+impl Agent {
+    /// Empty when no agent is known.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Claude Code",
+            Self::Codex => "Codex",
+            Self::Cursor => "Cursor",
+            Self::Unknown => "",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Worktree {

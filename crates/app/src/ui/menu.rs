@@ -15,10 +15,7 @@ use super::{
     text::visible,
     theme::{RADIUS, SIZE_SMALL, Theme},
 };
-use crate::{
-    format::capital,
-    items::{Narrow, agent_label},
-};
+use crate::{format::capital, items::Narrow};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Which {
@@ -269,7 +266,7 @@ impl MainView {
                 let every =
                     narrowed("Every agent".into(), None, Narrow { agent: None, ..narrow.clone() });
                 let each = found.agents.iter().map(|(agent, count)| {
-                    let name = match agent_label(*agent) {
+                    let name = match agent.name() {
                         "" => "No known agent",
                         name => name,
                     };
@@ -302,7 +299,7 @@ impl MainView {
         let store = self.store.read(cx);
         let chosen: Option<String> = match which {
             Which::Sort => store.narrow.sort.map(|sort| capital(sort.many())),
-            Which::Agent => store.narrow.agent.map(|agent| match agent_label(agent) {
+            Which::Agent => store.narrow.agent.map(|agent| match agent.name() {
                 "" => "No known agent".into(),
                 name => name.into(),
             }),

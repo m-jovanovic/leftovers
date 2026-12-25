@@ -22,7 +22,7 @@ use super::{
 };
 use crate::{
     format::{full_date, short_age, time_ago},
-    items::{Item, Kind, Sort, agent_label, status_label},
+    items::{Item, Kind, Sort, status_label},
 };
 
 pub(super) const TILE: Pixels = px(38.);
@@ -339,7 +339,7 @@ fn face<T: ParentElement>(row: T, item: &Item, now: i64, alive: bool, theme: &Th
             .child(words)
     };
     let exposed = is_exposed(item).then(|| soft("on your network"));
-    let agent = (item.agent != Agent::Unknown).then(|| agent_label(item.agent));
+    let agent = (item.agent != Agent::Unknown).then(|| item.agent.name());
 
     let words = div()
         .id("words")
@@ -524,7 +524,7 @@ fn spoken(item: &Item, now: i64) -> String {
         visible(&item.reason),
         if ports.is_empty() { String::new() } else { format!("port {}", ports.join(", ")) },
         if is_exposed(item) { "open to your network".into() } else { String::new() },
-        agent_label(item.agent).to_owned(),
+        item.agent.name().to_owned(),
         item.at
             .map(|at| format!("{} {}", date_means(item).to_lowercase(), time_ago(at, now)))
             .unwrap_or_default(),

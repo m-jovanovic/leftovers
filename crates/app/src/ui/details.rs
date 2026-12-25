@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     format::{amount, bytes, capital, full_date, plural, time_ago},
-    items::{Item, Kind, agent_label},
+    items::{Item, Kind},
 };
 
 struct Fact {
@@ -82,7 +82,7 @@ fn when(at: Option<i64>, now: i64) -> Value {
 }
 
 fn agent(agent: Agent) -> Value {
-    text(if agent == Agent::Unknown { "Not known" } else { agent_label(agent) })
+    text(if agent == Agent::Unknown { "Not known" } else { agent.name() })
 }
 
 fn about_worktree(w: &Worktree, now: i64) -> Vec<Fact> {

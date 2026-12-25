@@ -206,16 +206,6 @@ pub fn status_label(status: Status) -> &'static str {
     }
 }
 
-/// Empty when no agent is known.
-pub fn agent_label(agent: Agent) -> &'static str {
-    match agent {
-        Agent::ClaudeCode => "Claude Code",
-        Agent::Codex => "Codex",
-        Agent::Cursor => "Cursor",
-        Agent::Unknown => "",
-    }
-}
-
 const OTHER_DOCKER: &str = "Docker, no known project";
 
 /// The branch, or the folder's name when HEAD is detached.
@@ -393,7 +383,7 @@ fn search_text(item: &Item, group: &Group) -> String {
     let mut lines: Vec<String> = vec![
         item.name.clone(),
         item.reason.clone(),
-        agent_label(item.agent).into(),
+        item.agent.name().into(),
         group.name.clone(),
         status_label(item.status).into(),
     ];
