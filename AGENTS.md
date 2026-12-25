@@ -78,6 +78,19 @@ python3 .github/coverage.py target/lcov.info --missing
 
 CI comes out a little higher, because it also runs the tests that open windows. `crates/app/tests/launch.rs` says how to run those.
 
+## Spend less on builds
+
+- While you work, test only what you change: `cargo test -p leftovers` or `cargo test -p leftovers-app`, with a test's name if one is enough. Run everything once, before pushing.
+- A new worktree has no built dependencies, and building them keeps every core busy for minutes. Copy them from a checkout that has them, while nothing builds there, and drop this repository's own crates from the copy:
+
+  ```sh
+  mkdir target && cp -a <checkout>/target/debug target/
+  cargo clean -p leftovers -p leftovers-app
+  ```
+
+  Never leave out the second command, and never let worktrees share one target folder. Cargo takes the other worktree's programs for this one's and builds nothing, so the tests pass or fail on code that is not here.
+- To measure something on GitHub's machines, put `Swatinem/rust-cache` and `CARGO_PROFILE_DEV_DEBUG: 0` in that workflow too, as in `ci.yml`. Build an installer only when the installer itself is what you measure.
+
 ## Working here
 
 - Small commits straight to `main`, each one building. Imperative subject line that says what changed.
