@@ -34,14 +34,14 @@ pub struct Found {
 }
 
 /// What Docker says, before anything is decided about it.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Snapshot {
     containers: Vec<RawContainer>,
     volumes: Vec<RawVolume>,
     /// Some containers could not be read, so a volume that looks unused may
     /// belong to one of them.
     containers_missed: bool,
-    warnings: Vec<String>,
+    pub(crate) warnings: Vec<String>,
     host: Option<String>,
 }
 

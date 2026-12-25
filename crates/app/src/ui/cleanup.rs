@@ -318,18 +318,18 @@ impl MainView {
         let stage = self.sheet.stage;
         let mut entries = Vec::new();
         let mut next = 0;
-        let current = cleanup.plans.iter().position(|run| run.result.is_none());
         for (at, run) in cleanup.plans.iter().enumerate() {
             let left_out = stage == Stage::Review && self.sheet.left_out.contains(&at);
             let start = next;
             next += if left_out { 0 } else { run.plan.steps.len() };
-            let current = stage == Stage::Running && current == Some(at);
+            let current = stage == Stage::Running && cleanup.current.contains(&at);
             entries.push(Entry { at, run, numbers: start..next, left_out, current });
         }
         let commands = next;
         let (title, about) = words(stage, &entries, commands);
         let nothing = cleanup.plans.is_empty();
         let done = finished_steps(&cleanup.plans);
+        let label = now_running(cleanup, commands);
 
         let gutter = theme.size.gutter;
         let head = div()
@@ -375,7 +375,7 @@ impl MainView {
                 grab,
                 theme,
             )))
-            .child(self.cleanup_buttons(nothing, done, commands, theme, cx));
+            .child(self.cleanup_buttons(nothing, done, label, commands, theme, cx));
         Some(self.sheet_over(title, WIDTH, panel, stage == Stage::Review, theme, cx))
     }
 
@@ -400,8 +400,7 @@ impl MainView {
                 let start: usize = above.map(|(_, run)| run.plan.steps.len()).sum();
                 let left_out = left_out(&at);
                 let end = start + if left_out { 0 } else { run.plan.steps.len() };
-                let current = stage == Stage::Running
-                    && cleanup.plans.iter().position(|run| run.result.is_none()) == Some(at);
+                let current = stage == Stage::Running && cleanup.current.contains(&at);
                 let entry = Entry { at, run: &run, numbers: start..end, left_out, current };
                 self.plan(&entry, theme, window, cx)
             }
@@ -437,6 +436,7 @@ impl MainView {
         &mut self,
         nothing: bool,
         done: usize,
+        label: String,
         commands: usize,
         theme: &Theme,
         cx: &mut Context<Self>,
@@ -480,7 +480,6 @@ impl MainView {
             Stage::Running => {
                 let share = |done: usize| done as f32 / commands.max(1) as f32;
                 let (from, to) = (share(done.saturating_sub(1)), share(done));
-                let label = format!("Running command {} of {commands}", (done + 1).min(commands));
                 bar.flex_col()
                     .items_start()
                     .justify_center()
@@ -988,6 +987,20 @@ fn finished_steps(plans: &[PlannedRun]) -> usize {
     plans.iter().map(|run| if run.result.is_some() { run.plan.steps.len() } else { run.done }).sum()
 }
 
+/// Which of the `commands` runs, or how many do.
+pub(super) fn now_running(cleanup: &Cleanup, commands: usize) -> String {
+    let done = finished_steps(&cleanup.plans);
+    if cleanup.current.len() > 1 {
+        return format!("Running {} commands, {done} of {commands} done", cleanup.current.len());
+    }
+    // Its number in the list: one that comes later can have finished before.
+    let number = cleanup.current.first().map_or(done, |at| {
+        let before = cleanup.plans[..*at].iter().map(|run| run.plan.steps.len());
+        before.sum::<usize>() + cleanup.plans[*at].done
+    });
+    format!("Running command {} of {commands}", (number + 1).min(commands))
+}
+
 /// The heading and the sentence under it.
 fn words(stage: Stage, entries: &[Entry], commands: usize) -> (String, String) {
     let chosen = || entries.iter().filter(|entry| !entry.left_out);
@@ -1003,7 +1016,7 @@ fn words(stage: Stage, entries: &[Entry], commands: usize) -> (String, String) {
             let these = if commands == 1 {
                 "This is the exact command."
             } else {
-                "These are the exact commands, in order."
+                "These are the exact commands."
             };
             (
                 in_words(&targets, ["Remove", "stop", "delete"]),
