@@ -135,6 +135,17 @@ struct Sheet {
     stage: cleanup::Stage,
     /// Plans the person does not want to run.
     left_out: HashSet<usize>,
+    /// The commands, line by line.
+    parts: Vec<cleanup::Part>,
+    /// Scrolls them when there are many, and draws only those in view.
+    list: LongList,
+    /// Around the controls of each plan, while they can be chosen and only
+    /// those in view are drawn.
+    cards: Vec<FocusHandle>,
+    /// When each plan that has run came to its end.
+    ended: Vec<Instant>,
+    /// When the last one did.
+    finished: Option<Instant>,
 }
 
 impl MainView {
@@ -179,6 +190,11 @@ impl MainView {
                 back: None,
                 stage: cleanup::Stage::Closed,
                 left_out: HashSet::new(),
+                parts: Vec::new(),
+                list: LongList::new(),
+                cards: Vec::new(),
+                ended: Vec::new(),
+                finished: None,
             },
             menu: None,
             menu_put_away: None,
@@ -292,6 +308,13 @@ impl MainView {
     /// Tab stays inside an open sheet.
     fn move_focus(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let inside = self.sheet_open(cx).then(|| self.sheet.focus.clone());
+        // The window only knows the controls that are drawn.
+        let plan = self.focused_plan(window, cx);
+        if let Some(from) = plan
+            && self.focus_plan(if forward { from + 1 } else { from.wrapping_sub(1) }, window, cx)
+        {
+            return;
+        }
         // More steps than the window will ever have controls.
         for _ in 0..500 {
             if forward {
@@ -301,8 +324,13 @@ impl MainView {
             }
             match &inside {
                 Some(sheet) if !sheet.contains_focused(window, cx) => {}
+                _ if plan.is_some() && self.focused_plan(window, cx).is_some() => {}
                 _ => break,
             }
+        }
+        if self.focused_plan(window, cx).is_some() {
+            let last = 2 * self.sheet.cards.len() - 1;
+            self.focus_plan(if forward { 0 } else { last }, window, cx);
         }
         cx.notify();
     }
@@ -329,7 +357,7 @@ impl Render for MainView {
         let update = self.update_strip(&theme, cx);
         let footer = self.footer(&theme, cx);
         let sheet = if self.store.read(cx).cleanup.is_some() {
-            self.cleanup_sheet(&theme, cx)
+            self.cleanup_sheet(&theme, window, cx)
         } else if self.about_open {
             Some(self.about_sheet(&theme, cx))
         } else if self.settings_open {

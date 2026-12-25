@@ -8,6 +8,7 @@ use gpui::{
 use super::*;
 use crate::{sample, store::Store};
 
+mod commands;
 mod controls;
 mod states;
 
