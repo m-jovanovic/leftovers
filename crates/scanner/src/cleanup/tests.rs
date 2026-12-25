@@ -1,7 +1,7 @@
 use std::{cell::RefCell, fs, process::Stdio, sync::Mutex};
 
 use super::*;
-use crate::model::{Agent, Project, PullRequest, SCHEMA_VERSION};
+use crate::model::{Agent, Port, Project, PullRequest, SCHEMA_VERSION};
 
 /// A path that is absolute here.
 fn at(path: &str) -> PathBuf {
@@ -659,7 +659,21 @@ fn an_abandoned_program_must_be_the_same_as_before() {
     let grown = check(grown).unwrap_err();
     assert_eq!(grown, format!("{name} has started or ended other processes since"));
     let own = Snapshot { scanner_ancestors: vec![10], ..snapshot(vec![server()]) };
-    assert!(check(own).is_err());
+    assert_eq!(check(own).unwrap_err(), gone);
+
+    // Also when the plan was made while they were already a part of it.
+    let refused = |child: processes::RawProcess, scanner_ancestors: Vec<u32>| {
+        let now = Snapshot { scanner_ancestors, ..snapshot(vec![server(), child]) };
+        let row = processes::rows(&now, std::slice::from_ref(&place), &ctx).remove(0).remove(0);
+        assert_eq!(row.children.len(), 1);
+        let plan = Plan { actions: vec![stop(&row).unwrap()], ..plan.clone() };
+        plan.check_processes(&now, &ctx).unwrap_err()
+    };
+    let port = Port { port: 3000, pid: 11, exposed: false, connections: 0 };
+    let shell = processes::RawProcess { ports: vec![port], ..raw(11, 10, &["bash"]) };
+    assert_eq!(refused(shell, Vec::new()), "It includes an agent, an editor or a shell");
+    let worker = raw(11, 10, &["node", "worker.js"]);
+    assert_eq!(refused(worker, vec![11]), "Leftovers itself was started by it");
 }
 
 #[test]
