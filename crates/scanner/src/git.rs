@@ -6,7 +6,7 @@
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Condvar, Mutex, OnceLock},
@@ -848,9 +848,38 @@ fn command(dir: &Path, overrides: &[String]) -> Command {
     command
 }
 
+/// How long to go by where git was found.
+const FOUND_FOR: Duration = Duration::from_secs(60);
+
+struct Found {
+    program: PathBuf,
+    path: Option<OsString>,
+    at: Instant,
+}
+
+/// Where git is. Looks through the search path once for many commands: a folder
+/// in it can be on a slow drive, or on one that is not connected.
+fn program() -> PathBuf {
+    static FOUND: Mutex<Option<Found>> = Mutex::new(None);
+    // Whoever comes while somebody looks waits for that answer.
+    kept(&mut FOUND.lock().unwrap(), std::env::var_os("PATH"), || find_program("git"))
+        .unwrap_or("git".into())
+}
+
+fn kept(
+    found: &mut Option<Found>,
+    path: Option<OsString>,
+    look: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    if !found.as_ref().is_some_and(|found| found.path == path && found.at.elapsed() < FOUND_FOR) {
+        *found = look().map(|program| Found { program, path, at: Instant::now() });
+    }
+    found.as_ref().map(|found| found.program.clone())
+}
+
 /// Git without anything from the environment that could redirect it.
 fn isolated() -> Command {
-    let mut command = Command::new(find_program("git").unwrap_or("git".into()));
+    let mut command = Command::new(program());
     for (name, _) in std::env::vars_os() {
         let upper = name.to_string_lossy().to_ascii_uppercase();
         if upper.starts_with("GIT_") && !KEPT_VARIABLES.contains(&upper.as_str()) {
@@ -989,6 +1018,28 @@ mod tests {
         assert_eq!(explain(b""), "git failed without saying why");
         let no_tools = b"xcode-select: note: no developer tools were found\n";
         assert_eq!(explain(no_tools), "git is not installed");
+    }
+
+    #[test]
+    fn looks_for_git_again_when_that_may_have_changed() {
+        let mut found = None;
+        let mut ask = |path: &str, now: Option<&str>| {
+            let mut looked = false;
+            let program = kept(&mut found, Some(path.into()), || {
+                looked = true;
+                now.map(PathBuf::from)
+            });
+            if path == "old" {
+                found.as_mut().unwrap().at -= FOUND_FOR;
+            }
+            (program, looked)
+        };
+        let git = |name: &str| Some(PathBuf::from(name));
+        assert_eq!(ask("one", None), (None, true));
+        assert_eq!(ask("one", Some("a")), (git("a"), true), "it was installed");
+        assert_eq!(ask("one", Some("b")), (git("a"), false));
+        assert_eq!(ask("old", Some("c")), (git("c"), true), "the search path is another");
+        assert_eq!(ask("old", Some("d")), (git("d"), true), "that was long ago");
     }
 
     #[test]
