@@ -16,8 +16,8 @@ use std::{
 use crate::{
     Context, agents,
     model::{Agent, Container, Status, Volume},
-    paths::{contains, normalize},
-    processes::Place,
+    paths::{Folders, contains, normalize},
+    processes::{Location, Place, checkouts},
 };
 pub(crate) use cli::stay_with;
 pub use cli::volume_sizes;
@@ -84,11 +84,12 @@ pub fn assign(snapshot: Snapshot, places: &[Place], ctx: &Context) -> Found {
         host: snapshot.host,
     };
 
+    let checkouts = checkouts(places);
     let mut owners: Vec<Owner> = Vec::new();
     for raw in snapshot.containers {
-        let home = Home::of(&raw, places);
+        let home = Home::of(&raw, places, &checkouts);
         let (status, reason) = container_status(&raw, &home, ctx);
-        let location = home.path.as_deref().and_then(|path| locate(places, path));
+        let location = home.path.as_deref().and_then(|path| checkouts.innermost(path));
         let agent = home.path.as_deref().map_or(Agent::Unknown, agents::from_path);
         owners.push(Owner {
             name: raw.name.clone(),
@@ -206,9 +207,9 @@ enum Fate {
 }
 
 impl Home {
-    fn of(raw: &RawContainer, places: &[Place]) -> Self {
+    fn of(raw: &RawContainer, places: &[Place], checkouts: &Folders<Location>) -> Self {
         let is_known = |dir: &Path| {
-            locate(places, dir).is_some()
+            checkouts.innermost(dir).is_some()
                 || agents::worktree_folders().iter().any(|folder| contains(folder, dir))
         };
         if let Some(folder) = &raw.folder {
@@ -231,7 +232,7 @@ impl Home {
             .binds
             .iter()
             .filter_map(|bind| {
-                let depth = locate(places, bind).map(|location| location.depth);
+                let depth = checkouts.innermost(bind).map(|location| location.depth);
                 let made_by_agent = agents::from_path(bind) != Agent::Unknown;
                 (depth.is_some() || made_by_agent).then_some((depth, bind))
             })
@@ -431,29 +432,4 @@ fn duration(ms: i64) -> String {
         minutes => (minutes / (24 * 60), "day"),
     };
     format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
-}
-
-#[derive(Debug, Clone, Copy)]
-struct Location {
-    place: usize,
-    /// Index into `Place::worktrees`; `None` for the main checkout.
-    worktree: Option<usize>,
-    /// Of the checkout's folder.
-    depth: usize,
-}
-
-/// The innermost checkout that holds `path`: worktrees often sit inside the
-/// main checkout.
-fn locate(places: &[Place], path: &Path) -> Option<Location> {
-    let mut best: Option<Location> = None;
-    for (place, checkouts) in places.iter().enumerate() {
-        let worktrees = checkouts.worktrees.iter().enumerate().map(|(i, path)| (Some(i), path));
-        for (worktree, checkout) in std::iter::once((None, &checkouts.project)).chain(worktrees) {
-            let depth = checkout.components().count();
-            if contains(checkout, path) && best.is_none_or(|best| depth > best.depth) {
-                best = Some(Location { place, worktree, depth });
-            }
-        }
-    }
-    best
 }

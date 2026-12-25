@@ -3,9 +3,9 @@
 use std::collections::HashMap;
 
 use super::{
-    Location, Place, RawProcess, Snapshot,
+    Location, Place, RawProcess, Snapshot, checkouts,
     kind::{Kind, agent_name, classify, detaches_itself, works_for},
-    locate, name,
+    name,
 };
 use crate::{model::Agent, paths};
 
@@ -39,13 +39,14 @@ pub struct Tree<'a> {
 impl<'a> Tree<'a> {
     pub fn new(snapshot: &'a Snapshot, places: &[Place]) -> Self {
         let processes = &snapshot.processes;
+        let checkouts = checkouts(places);
         let mut tree = Self {
             snapshot,
             by_pid: processes.iter().enumerate().map(|(i, process)| (process.pid, i)).collect(),
             kinds: processes.iter().map(classify).collect(),
             locations: processes
                 .iter()
-                .map(|process| locate(places, process.cwd.as_deref()?))
+                .map(|process| checkouts.innermost(process.cwd.as_deref()?).copied())
                 .collect(),
             listed: Vec::new(),
         };
