@@ -515,8 +515,15 @@ fn look_at(
     facts.changed = changes.as_ref().map(|found| found.changed.len() as u32);
     facts.untracked = changes.as_ref().map(|found| found.untracked.len() as u32);
     let changes = changes.unwrap_or_default();
+    if !changes.unclear.is_empty() {
+        // Zero would say that nothing changed.
+        facts.changed = facts.changed.filter(|changed| *changed > 0);
+        let files = count(changes.unclear.len() as i64, "file");
+        facts.problem.get_or_insert(format!("Could not compare {files} without a git filter"));
+    }
 
-    let files: Vec<&PathBuf> = changes.changed.iter().chain(&changes.untracked).collect();
+    let files = [&changes.changed, &changes.untracked, &changes.unclear];
+    let files: Vec<&PathBuf> = files.into_iter().flatten().collect();
     let activity = last_activity(&folder, &entry.path, &git_dir, &git, &files);
     facts.last_activity = activity.as_ref().ok().copied();
 

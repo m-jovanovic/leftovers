@@ -15,6 +15,7 @@ use std::{
 
 use crate::{
     command::{self, Output, find_program},
+    lfs,
     paths::normalize,
 };
 
@@ -33,6 +34,9 @@ const KEPT_VARIABLES: [&str; 4] =
 
 /// The most unpushed commits to go through for all worktrees at once.
 const MAX_COMMITS: usize = 10_000;
+
+/// The most bytes to read in one worktree to compare files of Git LFS.
+const MAX_COMPARED: u64 = 1 << 30;
 
 /// Git for Windows understands this name too.
 const NULL_DEVICE: &str = "/dev/null";
@@ -72,6 +76,8 @@ pub struct Entry {
 pub struct Changes {
     pub changed: Vec<PathBuf>,
     pub untracked: Vec<PathBuf>,
+    /// Only the program of a filter could tell whether these are changed.
+    pub unclear: Vec<PathBuf>,
 }
 
 /// Index entries whose real state `changes` does not show.
@@ -189,7 +195,7 @@ impl Git {
     }
 
     fn read(dir: &Path, common_dir: Option<&Path>) -> Result<Self, String> {
-        let wanted = r"^(filter\.|remote\..*\.url$|core\.(logallrefupdates|worktree)$|includeif\.|extensions\.worktreeconfig$)";
+        let wanted = r"^(filter\.|lfs\.extension\.|remote\..*\.url$|core\.(logallrefupdates|worktree)$|includeif\.|extensions\.worktreeconfig$)";
         let args = ["config", "--show-scope", "-z", "--includes", "--get-regexp", wanted];
         let output = run_in(dir, common_dir, &[], &args)?;
         let listing = match output.status.code() {
@@ -386,7 +392,8 @@ impl Git {
             // Dependencies are often nested too deep to be deleted otherwise.
             settings.push(("core.longpaths", "true"));
         }
-        settings.extend(self.config.overrides.iter().filter_map(|pair| pair.split_once('=')));
+        let overrides = &self.config.overrides_for_changes;
+        settings.extend(overrides.iter().filter_map(|pair| pair.split_once('=')));
 
         let mut command = isolated();
         command.env("GIT_CONFIG_COUNT", settings.len().to_string());
@@ -423,7 +430,45 @@ impl Git {
         if skipped_something(&output.stderr) {
             return Err("some of its files or folders cannot be opened".into());
         }
-        parse_status(&output.stdout)
+        let (mut changes, edited) = parse_status(&output.stdout)?;
+        if edited.is_empty() || self.config.overrides.is_empty() {
+            changes.changed.extend(edited);
+        } else {
+            self.compare(edited, &mut changes)?;
+        }
+        Ok(changes)
+    }
+
+    /// Without its filter, git takes a file for changed whenever it has to read
+    /// it, such as after a copy of the folder or right after the checkout.
+    fn compare(&self, edited: Vec<PathBuf>, changes: &mut Changes) -> Result<(), String> {
+        let list = |which: &[&str]| {
+            let args = [&["ls-files", "--full-name", "--stage", "-z", "--"], which].concat();
+            parse_stage(&self.run(&args)?.stdout)
+        };
+        let plain = list(&[":(top,attr:!filter)", ":(top,attr:-filter)"])?;
+        let (known, edited): (Vec<_>, Vec<_>) =
+            edited.into_iter().partition(|path| plain.contains_key(path));
+        changes.changed.extend(known);
+        if edited.is_empty() {
+            return Ok(());
+        }
+        let in_lfs = list(&[":(top,attr:filter=lfs)"])?;
+        let mut limit = MAX_COMPARED;
+        for path in edited {
+            let file = self.dir.join(&path);
+            let changed = match in_lfs.get(&path) {
+                Some((mode, _)) if !has_mode(&file, mode) => Some(true),
+                Some((_, id)) => lfs::is_unchanged(&file, id, &mut limit).map(|same| !same),
+                None => None,
+            };
+            match changed {
+                Some(true) => changes.changed.push(path),
+                Some(false) => {}
+                None => changes.unclear.push(path),
+            }
+        }
+        Ok(())
     }
 
     pub fn blind_spots(&self) -> Result<Blind, String> {
@@ -439,8 +484,10 @@ fn skipped_something(stderr: &[u8]) -> bool {
         .any(|sign| text.contains(sign))
 }
 
-fn parse_status(output: &[u8]) -> Result<Changes, String> {
+/// Files that only differ from the index in what is on the disk come second.
+fn parse_status(output: &[u8]) -> Result<(Changes, Vec<PathBuf>), String> {
     let mut changes = Changes::default();
+    let mut edited = Vec::new();
     let mut fields = output.split(|byte| *byte == 0);
     while let Some(field) = fields.next() {
         if field.is_empty() {
@@ -452,6 +499,8 @@ fn parse_status(output: &[u8]) -> Result<Changes, String> {
         let (code, path) = (&field[..2], path_from(&field[3..])?);
         if code == b"??" {
             changes.untracked.push(path);
+        } else if code == b" M" {
+            edited.push(path);
         } else {
             changes.changed.push(path);
             if code.contains(&b'R') || code.contains(&b'C') {
@@ -460,7 +509,36 @@ fn parse_status(output: &[u8]) -> Result<Changes, String> {
             }
         }
     }
-    Ok(changes)
+    Ok((changes, edited))
+}
+
+/// The mode and the object of every file.
+fn parse_stage(output: &[u8]) -> Result<HashMap<PathBuf, (String, String)>, String> {
+    let lines = output.split(|byte| *byte == 0).filter(|line| !line.is_empty());
+    lines
+        .map(|line| {
+            // "<mode> <id> <stage>\t<path>"
+            let tab = line.iter().position(|byte| *byte == b'\t');
+            let (about, path) = line.split_at(tab.ok_or("git gave an unexpected list of files")?);
+            let about = String::from_utf8_lossy(about);
+            let mut about = about.split(' ').map(str::to_owned);
+            let about = (about.next().unwrap_or_default(), about.next().unwrap_or_default());
+            Ok((path_from(&path[1..])?, about))
+        })
+        .collect()
+}
+
+/// Whether the file may be run as `mode` says. Windows does not tell.
+#[cfg(unix)]
+fn has_mode(file: &Path, mode: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let found = std::fs::symlink_metadata(file).map(|found| found.permissions().mode());
+    found.is_ok_and(|found| (found & 0o100 != 0) == (mode == "100755"))
+}
+
+#[cfg(not(unix))]
+fn has_mode(_: &Path, _: &str) -> bool {
+    true
 }
 
 fn parse_index(output: &[u8]) -> Result<Blind, String> {
@@ -483,8 +561,12 @@ fn parse_index(output: &[u8]) -> Result<Blind, String> {
 /// What the repository's settings say, as far as it matters here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Config {
-    /// `key=value` pairs that switch off the repository's own filters.
+    /// `key=value` pairs that switch off every filter, the person's own too:
+    /// git-lfs writes into the repository and runs what its settings name.
     overrides: Vec<String>,
+    /// The same for changing something, which leaves the person's filters on
+    /// where that is safe. Without them git finds changes that are none.
+    overrides_for_changes: Vec<String>,
     pub(crate) has_remote: bool,
     /// Whether git writes down when HEAD moves.
     pub(crate) keeps_reflogs: bool,
@@ -500,12 +582,15 @@ impl Config {
     fn parse(listing: &[u8]) -> Result<Self, String> {
         let mut config = Self {
             overrides: Vec::new(),
+            overrides_for_changes: Vec::new(),
             has_remote: false,
             keeps_reflogs: true,
             names_folder: false,
             may_differ: false,
         };
-        let mut names: Vec<&str> = Vec::new();
+        // With whether the filter is the repository's own.
+        let mut names: Vec<(&str, bool)> = Vec::new();
+        let mut extends_lfs = false;
         let mut fields = listing.split(|byte| *byte == 0);
         while let (Some(scope), Some(pair)) = (fields.next(), fields.next()) {
             let mut parts = pair.splitn(2, |byte| *byte == b'\n');
@@ -521,28 +606,35 @@ impl Config {
                 config.may_differ = true;
             } else if key.starts_with(b"remote.") {
                 config.has_remote = true;
+            } else if key.starts_with(b"lfs.extension.") {
+                extends_lfs |= !is_personal(scope);
             } else if let Some(rest) = key.strip_prefix(b"filter.") {
-                // The user's own filters, such as git-lfs, stay as they are.
-                if matches!(scope, b"system" | b"global" | b"command") {
-                    continue;
-                }
                 let rest = std::str::from_utf8(rest).ok().filter(|rest| !rest.contains('='));
                 // `-c` cannot name such a filter, so it could not be disabled.
-                let rest = rest.ok_or("it defines a filter that cannot be switched off")?;
-                if let Some((name, _)) = rest.rsplit_once('.')
-                    && !names.contains(&name)
-                {
-                    names.push(name);
+                let rest = rest.ok_or("it has a filter that cannot be switched off")?;
+                let Some((name, _)) = rest.rsplit_once('.') else { continue };
+                match names.iter_mut().find(|(known, _)| *known == name) {
+                    Some((_, own)) => *own |= !is_personal(scope),
+                    None => names.push((name, !is_personal(scope))),
                 }
             }
         }
-        for name in names {
+        for (name, own) in names {
             for setting in ["clean=", "smudge=", "process=", "required=false"] {
-                config.overrides.push(format!("filter.{name}.{setting}"));
+                let setting = format!("filter.{name}.{setting}");
+                if own || extends_lfs {
+                    config.overrides_for_changes.push(setting.clone());
+                }
+                config.overrides.push(setting);
             }
         }
         Ok(config)
     }
+}
+
+/// Whether a setting comes from the person and not from the repository.
+fn is_personal(scope: &[u8]) -> bool {
+    matches!(scope, b"system" | b"global" | b"command")
 }
 
 impl Output {
@@ -900,9 +992,10 @@ mod tests {
 
     #[test]
     fn reads_status() {
-        let changes =
+        let (changes, edited) =
             parse_status(b" M a b\0R  new\0old\0UU both\0?? line\nbreak\0?? repo/\0").unwrap();
-        assert_eq!(changes.changed, ["a b", "new", "both"].map(PathBuf::from));
+        assert_eq!(edited, [PathBuf::from("a b")]);
+        assert_eq!(changes.changed, ["new", "both"].map(PathBuf::from));
         assert_eq!(changes.untracked, ["line\nbreak", "repo/"].map(PathBuf::from));
         assert!(parse_status(b"nonsense\0").is_err());
         assert!(skipped_something(b"warning: could not open directory 'x/': Permission denied\n"));
@@ -910,32 +1003,32 @@ mod tests {
     }
 
     #[test]
-    fn switches_off_only_the_repositorys_filters() {
-        let config = Config::parse(
+    fn switches_off_every_filter_to_read_and_the_repositorys_to_change() {
+        let listing =
             b"global\0filter.lfs.clean\ngit-lfs clean\0local\0filter.a.b.clean\nrm -rf x\0\
-              worktree\0filter.w.process\nx\0local\0filter.a.b.required\0\
-              local\0remote.origin.url\nx\0local\0core.logallrefupdates\nfalse\0",
-        )
-        .unwrap();
-        assert_eq!(
-            config.overrides,
-            [
-                "filter.a.b.clean=",
-                "filter.a.b.smudge=",
-                "filter.a.b.process=",
-                "filter.a.b.required=false",
-                "filter.w.clean=",
-                "filter.w.smudge=",
-                "filter.w.process=",
-                "filter.w.required=false",
-            ]
-        );
+            worktree\0filter.w.process\nx\0local\0filter.a.b.required\0\
+            local\0remote.origin.url\nx\0local\0core.logallrefupdates\nfalse\0";
+        let config = Config::parse(listing).unwrap();
+        let off = |names: &[&str]| -> Vec<String> {
+            let settings = ["clean=", "smudge=", "process=", "required=false"];
+            let each = |name| settings.map(|setting| format!("filter.{name}.{setting}"));
+            names.iter().flat_map(each).collect()
+        };
+        assert_eq!(config.overrides, off(&["lfs", "a.b", "w"]));
+        assert_eq!(config.overrides_for_changes, off(&["a.b", "w"]));
+        // git-lfs would run the program that these name.
+        for (scope, names) in [("local", &["lfs", "a.b", "w"][..]), ("global", &["a.b", "w"])] {
+            let more = format!("{scope}\0lfs.extension.x.clean\nrm\0");
+            let config = Config::parse(&[listing, more.as_bytes()].concat()).unwrap();
+            assert_eq!(config.overrides_for_changes, off(names), "{scope}");
+        }
         assert!(config.has_remote && !config.keeps_reflogs && !config.may_differ);
         for setting in ["includeif.onbranch:x.path\nx", "extensions.worktreeconfig\ntrue"] {
             let listing = format!("global\0{setting}\0");
             assert!(Config::parse(listing.as_bytes()).unwrap().may_differ, "{setting}");
         }
         assert!(Config::parse(b"local\0filter.a=b.clean\nx\0").is_err());
+        assert!(Config::parse(b"global\0filter.a=b.clean\nx\0").is_err());
     }
 
     /// `update-index` reads the files as `status` does, and also writes, so it

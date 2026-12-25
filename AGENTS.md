@@ -9,7 +9,7 @@ A free, open source tray app that shows what coding agents (Claude Code, Codex, 
 - **No telemetry, no accounts.** Two network calls, both to GitHub, each with a switch in Settings: whether there is a newer version, once a day, and which pull requests were merged, through the person's own `gh`, which is off until they turn it on. Never `git fetch`.
 - **The last results are only for looking.** The app shows them while the first scan runs. Nothing is cleaned up because of them, and command lines are never written to the disk.
 - **When unsure, say "unknown".** Anything the scanner cannot read or prove is `unknown`, never `probably_done`. A wrong "probably done" can cost someone their work.
-- **Reading must not write or execute.** For reading, run git only through `git.rs`, which turns off optional locks, hooks, fsmonitor, repo-defined filters and lazy fetching.
+- **Reading must not write or execute.** For reading, run git only through `git.rs`, which turns off optional locks, hooks, fsmonitor, filters (also the person's own, such as Git LFS) and lazy fetching.
 
 ## Layout
 
