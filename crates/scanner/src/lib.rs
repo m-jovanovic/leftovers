@@ -26,7 +26,7 @@ use std::{
 };
 
 use model::{Limits, Project, Report, SCHEMA_VERSION};
-use worktrees::Repo;
+use worktrees::{Listing, Repo};
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
@@ -64,29 +64,19 @@ pub fn scan(options: &Options) -> Report {
     warnings.extend(found.warnings);
 
     let mut seen = HashSet::new();
-    let mut repo_dirs = Vec::new();
-    for (dir, common) in in_parallel(&found.repos, |dir| (dir.clone(), worktrees::common_dir(dir)))
-    {
-        match common {
-            Ok(common) if seen.insert(common.clone()) => repo_dirs.push(dir),
+    let mut listings = Vec::new();
+    for (dir, listing) in in_parallel(&found.repos, |dir| (dir.clone(), Listing::read(dir))) {
+        match listing {
+            Ok(listing) if seen.insert(listing.common_dir.clone()) => listings.push((dir, listing)),
             Ok(_) => {}
             Err(error) => warnings.push(format!("Could not read {}: {error}", dir.display())),
         }
     }
 
     let connection = github::Connection::default();
-    let mut repos: Vec<Repo> = Vec::new();
-    for (dir, repo) in in_parallel(&repo_dirs, |dir| {
-        (dir.clone(), worktrees::scan_repo(dir, &snapshot, &ctx, &connection))
-    }) {
-        match repo {
-            Ok(repo) => {
-                warnings.extend(repo.warnings.iter().cloned());
-                repos.push(repo);
-            }
-            Err(error) => warnings.push(format!("Could not read {}: {error}", dir.display())),
-        }
-    }
+    let mut repos: Vec<Repo> =
+        in_parallel(&listings, |(dir, listing)| listing.scan(dir, &snapshot, &ctx, &connection));
+    warnings.extend(repos.iter().flat_map(|repo| repo.warnings.iter().cloned()));
     repos.sort_by(|a, b| a.path.cmp(&b.path));
 
     let places: Vec<processes::Place> = repos

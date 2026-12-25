@@ -45,30 +45,13 @@ pub struct Repo {
     pub warnings: Vec<String>,
 }
 
-/// Finds which repository `dir` belongs to, cheaply: its normalized common
-/// git directory. Used to drop duplicates before the real scan.
-pub fn common_dir(dir: &Path) -> Result<PathBuf, String> {
-    git::common_dir(dir)
-}
-
 pub fn scan_repo(
     dir: &Path,
     snapshot: &Snapshot,
     ctx: &Context,
     connection: &Connection,
 ) -> Result<Repo, String> {
-    let listing = Listing::read(dir)?;
-    // Without linked worktrees there is nothing to ask about.
-    let (merged, warning) = match ctx.github && !listing.entries.is_empty() {
-        true => match github::merged(dir, connection) {
-            Ok(merged) => (merged, None),
-            Err(warning) => (Vec::new(), Some(warning)),
-        },
-        false => (Vec::new(), None),
-    };
-    let mut repo = listing.describe(dir, snapshot, ctx, &merged);
-    repo.warnings.extend(warning);
-    Ok(repo)
+    Ok(Listing::read(dir)?.scan(dir, snapshot, ctx, connection))
 }
 
 /// Like `scan_repo`, with the merged pull requests already known.
@@ -132,21 +115,27 @@ pub(crate) fn look_again(
 }
 
 /// A repository and its linked worktrees, as git lists them.
-struct Listing {
-    common_dir: PathBuf,
+pub(crate) struct Listing {
+    /// Normalized; identifies the repository.
+    pub common_dir: PathBuf,
     path: PathBuf,
     /// Without the main checkout.
     entries: Vec<Entry>,
 }
 
 impl Listing {
-    fn read(dir: &Path) -> Result<Self, String> {
-        let common_dir = git::common_dir(dir)?;
+    pub fn read(dir: &Path) -> Result<Self, String> {
         let mut entries = git::worktree_list(dir)?;
         for entry in &mut entries {
             entry.path = normalize(&entry.path);
         }
         let main = entries.remove(0);
+        // Git names the main checkout after the folder around the repository.
+        // When that is this one, there is no need to ask where it is.
+        let own = dir.join(".git");
+        let is_own =
+            main.path == normalize(dir) && fs::symlink_metadata(&own).is_ok_and(|own| own.is_dir());
+        let common_dir = if is_own { normalize(&own) } else { git::common_dir(dir)? };
         let path = project_path(dir, &main, &common_dir);
 
         let mut seen = HashSet::from([path.clone()]);
@@ -155,7 +144,27 @@ impl Listing {
         Ok(Self { common_dir, path, entries })
     }
 
-    fn describe(self, dir: &Path, snapshot: &Snapshot, ctx: &Context, merged: &[Merged]) -> Repo {
+    pub fn scan(
+        &self,
+        dir: &Path,
+        snapshot: &Snapshot,
+        ctx: &Context,
+        connection: &Connection,
+    ) -> Repo {
+        // Without linked worktrees there is nothing to ask about.
+        let (merged, warning) = match ctx.github && !self.entries.is_empty() {
+            true => match github::merged(dir, connection) {
+                Ok(merged) => (merged, None),
+                Err(warning) => (Vec::new(), Some(warning)),
+            },
+            false => (Vec::new(), None),
+        };
+        let mut repo = self.describe(dir, snapshot, ctx, &merged);
+        repo.warnings.extend(warning);
+        repo
+    }
+
+    fn describe(&self, dir: &Path, snapshot: &Snapshot, ctx: &Context, merged: &[Merged]) -> Repo {
         let mut warnings = Vec::new();
         let has_remote_branches = !self.entries.is_empty()
             && Git::open(dir).and_then(|git| git.has_remote_branches()).unwrap_or_else(|error| {
@@ -181,7 +190,7 @@ impl Listing {
             });
             describe(entry, &self.path, facts, ctx)
         });
-        Repo { common_dir: self.common_dir, path: self.path, worktrees, warnings }
+        Repo { common_dir: self.common_dir.clone(), path: self.path.clone(), worktrees, warnings }
     }
 
     fn facts(
