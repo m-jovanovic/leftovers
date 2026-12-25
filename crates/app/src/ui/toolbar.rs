@@ -1,6 +1,8 @@
 //! Filters with their counts, and the search and the other tools.
 
-use gpui::{Anchor, AnyElement, Context, Div, Role, Stateful, Window, div, prelude::*, px};
+use gpui::{
+    Anchor, AnyElement, Context, Div, Focusable, Role, Stateful, Window, div, prelude::*, px,
+};
 use leftovers::model::Status;
 
 use super::{
@@ -31,10 +33,10 @@ impl MainView {
         let searching = self.searching(theme, window, cx);
         let tight = searching && !stacked && !size.roomy();
         let menus = if listed { self.narrowing(tight, theme, cx) } else { Vec::new() };
-        let field = self.search_field(theme, window, cx).filter(|_| searching);
+        let field = (listed && searching).then(|| self.search_field(theme, window, cx));
         // On a narrow window the open field has a line of its own.
         let (below, field) = if narrow { (field, None) } else { (None, field) };
-        let search = if searching { None } else { self.search_button(theme, cx) };
+        let search = (listed && !searching).then(|| self.search_button(theme, cx));
 
         let tools = div()
             .flex()
@@ -192,43 +194,27 @@ impl MainView {
             || search.focus_handle(cx).is_focused(window)
     }
 
-    fn searchable(&self, cx: &Context<Self>) -> bool {
+    pub(super) fn searchable(&self, cx: &Context<Self>) -> bool {
         self.store.read(cx).groups.as_ref().is_some_and(|groups| !groups.is_empty())
     }
 
-    pub(super) fn search_button(
-        &self,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        self.searchable(cx).then(|| {
-            icon_chip("open-search", "Search", icon(Icon::Search, theme.ink_soft), theme)
-                .when(theme.size.narrow(), |button| button.size(px(32.)))
-                .when(!self.sheet_open(cx), |button| button.tooltip(tip("Search")))
-                .on_click(cx.listener(|this, _, window, cx| this.find(&Find, window, cx)))
-        })
+    fn search_button(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        icon_chip("open-search", "Search", icon(Icon::Search, theme.ink_soft), theme)
+            .when(theme.size.narrow(), |button| button.size(px(32.)))
+            .when(!self.sheet_open(cx), |button| button.tooltip(tip("Search")))
+            .on_click(cx.listener(|this, _, window, cx| this.find(&Find, window, cx)))
     }
 
-    pub(super) fn search_field(
+    fn search_field(
         &self,
         theme: &Theme,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<Stateful<Div>> {
-        if !self.searchable(cx) {
-            return None;
-        }
-        let chosen = self.store.read(cx).filter;
-        let counts = self.counts;
+    ) -> Stateful<Div> {
         let query = self.search.read(cx).text().to_owned();
-        let found = match chosen {
-            Filter::All => counts.all,
-            Filter::Only(Status::ProbablyDone) => counts.probably_done,
-            Filter::Only(Status::Unknown) => counts.unknown,
-            Filter::Only(Status::InUse) => counts.in_use,
-        };
+        let found = self.groups.iter().map(|group| group.items.len()).sum();
         let focused = self.search.focus_handle(cx).is_focused(window);
-        let field = div()
+        div()
             .id("search")
             .role(Role::Search)
             .aria_label(if query.is_empty() {
@@ -278,9 +264,6 @@ impl MainView {
                     }))
                     .child(icon(Icon::Close, theme.ink_soft))
                     .into_any_element()
-            });
-        Some(field)
+            })
     }
 }
-
-use gpui::Focusable;

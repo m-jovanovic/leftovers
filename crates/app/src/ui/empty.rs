@@ -85,7 +85,7 @@ impl MainView {
             main_button(id, "Try again", theme)
                 .on_click(cx.listener(|this, _, _, cx| this.scan(cx)))
         };
-        if store.groups.as_ref().is_some_and(|groups| !groups.is_empty()) {
+        if self.searchable(cx) {
             let words: SharedString = if store.query.trim().is_empty() {
                 "Nothing here fits these filters".into()
             } else {

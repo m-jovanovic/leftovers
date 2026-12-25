@@ -23,7 +23,7 @@ impl MainView {
         let grab = self.grab("warnings");
         let store = self.store.read(cx);
         // Without a list, they are in the middle of the window.
-        let listed = store.groups.as_ref().is_some_and(|groups| !groups.is_empty());
+        let listed = self.searchable(cx);
         let warnings = if listed { store.warnings.clone() } else { Vec::new() };
         let open = self.warnings_open && !warnings.is_empty();
         let gutter = theme.size.gutter;
@@ -31,7 +31,7 @@ impl MainView {
         let narrow = theme.size.narrow();
         let when = store.scanned_at.filter(|_| warnings.is_empty() || !narrow);
         let when = when.map(|at| {
-            let ago = time_ago(at, store.now.max(at));
+            let ago = time_ago(at, store.now);
             match (store.is_stale(), store.scanning) {
                 (true, true) => format!("Checking, last scan {ago}"),
                 (true, false) => format!("Last scan {ago}"),
