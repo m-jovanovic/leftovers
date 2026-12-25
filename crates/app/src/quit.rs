@@ -27,14 +27,14 @@ pub fn init(store: &Entity<Store>, requests: Requests, cx: &mut App) {
         // A launch from here on is for the next app.
         requests.close();
         let cleaning = store.read(cx).busy_cleaning();
-        if cleaning {
-            // Waiting blocks this thread, so take what cannot answer off the
-            // screen first.
-            cx.set_quit_mode(QuitMode::Explicit);
-            for window in cx.windows() {
-                let _ = window.update(cx, |_, window, _| window.remove_window());
-            }
+        // Ending the commands takes a moment, or longer during a cleanup, so
+        // take what cannot answer off the screen first.
+        cx.set_quit_mode(QuitMode::Explicit);
+        for window in cx.windows() {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
         }
+        #[cfg(windows)]
+        system::hide_windows();
         tray::remove(cx);
         if cleaning {
             wait_for_commands();
@@ -157,14 +157,33 @@ mod system {
     use std::{mem::size_of, ptr};
 
     use sysinfo::System;
-    use windows_sys::Win32::System::{
-        JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-            SetInformationJobObject,
+    use windows_sys::{
+        Win32::{
+            Foundation::{HWND, LPARAM},
+            System::{
+                JobObjects::{
+                    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+                    SetInformationJobObject,
+                },
+                Threading::{GetCurrentProcess, GetCurrentThreadId},
+            },
+            UI::WindowsAndMessaging::{EnumThreadWindows, SW_HIDE, ShowWindow},
         },
-        Threading::GetCurrentProcess,
+        core::BOOL,
     };
+
+    /// GPUI only asks for its windows to be hidden, and the event loop that
+    /// would do it has ended. They would stay until the process is gone.
+    pub fn hide_windows() {
+        unsafe extern "system" fn hide(window: HWND, _: LPARAM) -> BOOL {
+            // SAFETY: the window belongs to this thread and was just listed.
+            unsafe { ShowWindow(window, SW_HIDE) };
+            1
+        }
+        // SAFETY: the function has the right shape and needs no value.
+        unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(hide), 0) };
+    }
 
     /// Ends the scan's commands. Those it starts from here on end together
     /// with this process.
