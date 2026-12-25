@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use crate::{
     Context, agents,
     model::{Agent, Member, Port, Process, Status},
-    paths,
+    paths::Folders,
 };
 use kind::agent_name;
 use tree::{Candidate, Origin, Tree};
@@ -258,26 +258,23 @@ fn duration(ms: i64) -> String {
     format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
 }
 
-/// Which checkout a folder is in: the innermost one, since worktrees often
-/// sit inside the main checkout.
-fn locate(places: &[Place], cwd: &std::path::Path) -> Option<Location> {
-    let mut best: Option<(usize, Location)> = None;
-    for (place, checkouts) in places.iter().enumerate() {
+/// To find which checkout a folder is in: the innermost one, since worktrees
+/// often sit inside the main checkout.
+pub(crate) fn checkouts(places: &[Place]) -> Folders<Location> {
+    Folders::new(places.iter().enumerate().flat_map(|(place, checkouts)| {
         let project = std::iter::once((None, &checkouts.project));
         let worktrees = checkouts.worktrees.iter().enumerate().map(|(i, path)| (Some(i), path));
-        for (worktree, path) in project.chain(worktrees) {
-            let depth = path.components().count();
-            if paths::contains(path, cwd) && best.is_none_or(|(deepest, _)| depth > deepest) {
-                best = Some((depth, Location { place, worktree }));
-            }
-        }
-    }
-    best.map(|(_, location)| location)
+        project.chain(worktrees).map(move |(worktree, path)| {
+            (path.as_path(), Location { place, worktree, depth: path.components().count() })
+        })
+    }))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Location {
-    place: usize,
+pub(crate) struct Location {
+    pub place: usize,
     /// Index into `Place::worktrees`; `None` for the main checkout.
-    worktree: Option<usize>,
+    pub worktree: Option<usize>,
+    /// How many parts its path has.
+    pub depth: usize,
 }

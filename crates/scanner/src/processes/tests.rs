@@ -6,7 +6,7 @@ use std::{
 };
 
 use super::*;
-use crate::model::Limits;
+use crate::{model::Limits, paths};
 
 const NOW: i64 = 1_790_000_000_000;
 const DAY: i64 = 24 * HOUR;
@@ -676,13 +676,20 @@ fn the_innermost_checkout_wins() {
             ],
         },
     ];
-    let at = |cwd: &str| locate(&places, Path::new(cwd)).map(|found| (found.place, found.worktree));
+    let at = |cwd: &str| {
+        checkouts(&places).innermost(Path::new(cwd)).map(|found| (found.place, found.worktree))
+    };
     assert_eq!(at("/code/app/web"), Some((1, None)));
     assert_eq!(at("/code/app/.claude/worktrees/fix/web"), Some((1, Some(0))));
     assert_eq!(at("/code/app/vendor/lib"), Some((0, None)));
     assert_eq!(at("/trees/app-1/lib/src"), Some((0, Some(0))));
     assert_eq!(at("/trees/app-1/web"), Some((1, Some(1))));
     assert_eq!(at("/code/apple"), None);
+
+    // Of two that are the same folder, the first counts.
+    let places = [&places[..], &places[..]].concat();
+    let found = checkouts(&places).innermost(Path::new("/code/app/web")).copied().unwrap();
+    assert_eq!((found.place, found.worktree, found.depth), (1, None, 3));
 }
 
 #[test]
