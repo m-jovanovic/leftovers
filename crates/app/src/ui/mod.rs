@@ -143,7 +143,7 @@ struct Sheet {
     /// those in view are drawn.
     cards: Vec<FocusHandle>,
     /// When each plan that has run came to its end.
-    ended: Vec<Instant>,
+    ended: Vec<Option<Instant>>,
     /// When the last one did.
     finished: Option<Instant>,
 }
