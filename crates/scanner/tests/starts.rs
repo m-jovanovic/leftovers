@@ -1,0 +1,128 @@
+//! Counts how often git is started, which takes long on Windows. Alone in its
+//! file, because everything that runs in this process counts.
+
+mod stub;
+
+use std::{
+    fs,
+    path::Path,
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use leftovers::{
+    Context,
+    cleanup::{Target, plan, run},
+    command::find_program,
+    github::Merged,
+    model::{Docker, Limits, Project, PullRequest, Report, SCHEMA_VERSION, Status},
+    paths::normalize,
+    processes::Snapshot,
+    worktrees::scan_with,
+};
+
+const WORKTREES: usize = 5;
+
+#[track_caller]
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+#[test]
+fn a_scan_starts_git_once_for_each_worktree_and_a_cleanup_asks_everything() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = normalize(dir.path());
+    let app = root.join("app");
+    fs::create_dir(&app).unwrap();
+    let bin = stub::programs(&root, &["git"]);
+    // SAFETY: this is the only test in this process.
+    unsafe {
+        std::env::set_var("STUB_GIT", find_program("git").unwrap());
+        std::env::set_var("STUB_ANSWERS", &root);
+        std::env::set_var("PATH", stub::path_with(&bin));
+        std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
+        std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+        // On another machine, so nothing here ever asks a real Docker.
+        std::env::set_var("DOCKER_HOST", "tcp://docker.invalid:1");
+    }
+    let started = || -> Vec<String> {
+        let asked = fs::read_to_string(root.join("asked")).unwrap();
+        fs::remove_file(root.join("asked")).unwrap();
+        asked.lines().map(str::to_owned).collect()
+    };
+    let count = |started: &[String], command: &str| {
+        started.iter().filter(|line| line.contains(&format!(" {command} "))).count()
+    };
+
+    git(&app, &["init", "-q", "-b", "main"]);
+    fs::write(app.join("a.txt"), "one\n").unwrap();
+    git(&app, &["add", "."]);
+    git(&app, &["commit", "-q", "-m", "First"]);
+    git(&app, &["remote", "add", "origin", "https://example.invalid/app.git"]);
+    git(&app, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let head = git(&app, &["rev-parse", "HEAD"]);
+    for index in 0..WORKTREES {
+        let path = root.join(format!("fix{index}"));
+        git(&app, &["worktree", "add", "-q", path.to_str().unwrap()]);
+    }
+    started();
+
+    let limits = Limits::default();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;
+    let ctx = Context { now, limits, github: false };
+    let repo = scan_with(&app, &Snapshot::default(), &ctx, &[]).unwrap();
+    assert_eq!(repo.worktrees.len(), WORKTREES);
+    let scan = started();
+    assert_eq!(count(&scan, "status"), WORKTREES);
+    // All of them are too new for their list of files to matter. What is left
+    // are the worktrees, the settings, the remote branches and the commits.
+    assert_eq!(scan.len(), WORKTREES + 4, "{scan:#?}");
+
+    // Merged, so that it may go although it is new.
+    let merged = Merged {
+        pull_request: PullRequest {
+            number: 12,
+            title: "Change".into(),
+            url: "https://github.com/me/app/pull/12".into(),
+            merged_at: 0,
+        },
+        branch: "fix0".into(),
+        head: head.clone(),
+        base_branch: "main".into(),
+        base: head,
+    };
+    let repo = scan_with(&app, &Snapshot::default(), &ctx, &[merged]).unwrap();
+    assert_eq!(repo.worktrees[0].status, Status::ProbablyDone);
+    assert_eq!(count(&started(), "ls-files"), 1, "only one could be done");
+    let path = repo.worktrees[0].path.clone();
+    let report = Report {
+        schema_version: SCHEMA_VERSION,
+        scanned_at: now,
+        duration_ms: 0,
+        limits,
+        projects: vec![Project {
+            path: repo.path,
+            name: "app".into(),
+            worktrees: repo.worktrees,
+            processes: Vec::new(),
+            docker: Docker::default(),
+        }],
+        other: Docker::default(),
+        warnings: Vec::new(),
+    };
+    let plan = plan(&report, &Target::Worktree(path.clone())).unwrap();
+    run(&plan, |_| ()).unwrap();
+    assert!(!path.exists());
+    let cleanup = started();
+    for command in ["rev-list", "log", "status", "ls-files"] {
+        assert!(count(&cleanup, command) > 0, "{command} was not asked: {cleanup:#?}");
+    }
+}
