@@ -7,16 +7,17 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, AnyView, App, Bounds, BoxShadow, Context, Div, ElementId, FocusHandle, Hsla,
-    Pixels, Role, ScrollHandle, SharedString, Stateful, StyleRefinement, Svg, TimedTransformation,
-    Transformation, Window, canvas, div, fill, point, prelude::*, px, size, svg,
+    AnyElement, AnyView, App, Bounds, BoxShadow, Context, Div, ElementId, FocusHandle, FontWeight,
+    Hsla, Pixels, Role, ScrollHandle, SharedString, Stateful, StyleRefinement, Svg,
+    TimedTransformation, Transformation, Window, canvas, div, fill, point, prelude::*, px, size,
+    svg,
 };
 
 use super::{
     assets::Icon,
     long_list::LongList,
     text,
-    theme::{CODE, RADIUS, SIZE_SMALL, TEXT, Theme},
+    theme::{CODE, RADIUS, SIZE_PROJECT, SIZE_SMALL, TEXT, Theme},
 };
 
 pub fn icon(icon: Icon, color: Hsla) -> Svg {
@@ -468,4 +469,17 @@ fn rounded_button(id: impl Into<ElementId>, label: SharedString, theme: &Theme) 
         .px(px(15.))
         .rounded(px(12.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
+}
+
+/// The heading above one part of a sheet.
+pub fn section_title(title: &'static str) -> Stateful<Div> {
+    div()
+        .id(title)
+        .role(Role::Heading)
+        .aria_level(3)
+        .aria_label(title)
+        .font_weight(FontWeight::BOLD)
+        .text_size(SIZE_PROJECT)
+        .line_height(px(22.))
+        .child(title)
 }

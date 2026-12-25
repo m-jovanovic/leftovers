@@ -15,12 +15,12 @@ use super::{
     assets::Icon,
     controls::{
         Scroll, busy_icon, code_words, icon, main_button, named, reveal, ring, scrollbar,
-        soft_button,
+        section_title, soft_button,
     },
     motion::progress,
     result,
     text::visible,
-    theme::{CODE, LINE, SIZE_LABEL, SIZE_PROJECT, SIZE_SMALL, Theme},
+    theme::{CODE, LINE, SIZE_LABEL, SIZE_SMALL, Theme},
 };
 use crate::{
     format::{amount, join_words, plural},
@@ -894,18 +894,7 @@ fn word(word: &'static str, [ground, ink]: [Hsla; 2]) -> Div {
 }
 
 fn heading(title: &'static str, theme: &Theme) -> impl IntoElement + use<> {
-    div()
-        .id(title)
-        .role(Role::Heading)
-        .aria_level(3)
-        .aria_label(title)
-        .px(theme.size.gutter + px(6.))
-        .pt(px(10.))
-        .pb(px(8.))
-        .font_weight(FontWeight::BOLD)
-        .text_size(SIZE_PROJECT)
-        .line_height(px(22.))
-        .child(title)
+    section_title(title).px(theme.size.gutter + px(6.)).pt(px(10.)).pb(px(8.))
 }
 
 fn tick_box(on: bool, theme: &Theme) -> Div {

@@ -8,10 +8,12 @@ use gpui::{
 use super::{
     MainView, art,
     assets::Icon,
-    controls::{Scroll, icon_button, named, reveal, ring, scrollbar, soft_button, tip},
+    controls::{
+        Scroll, icon_button, named, reveal, ring, scrollbar, section_title, soft_button, tip,
+    },
     keys::{Down, Left, Right, Up},
     text::visible,
-    theme::{RADIUS, SIZE_PROJECT, Theme},
+    theme::{RADIUS, Theme},
 };
 use crate::{format::hours, settings::Settings};
 
@@ -452,18 +454,6 @@ impl MainView {
 /// A heading, and a card for what belongs to it.
 fn section(title: &'static str, theme: &Theme, content: Div) -> Div {
     div()
-        .child(
-            div()
-                .id(title)
-                .role(Role::Heading)
-                .aria_level(3)
-                .aria_label(title)
-                .px(px(6.))
-                .mb(px(7.))
-                .font_weight(FontWeight::BOLD)
-                .text_size(SIZE_PROJECT)
-                .line_height(px(22.))
-                .child(title),
-        )
+        .child(section_title(title).px(px(6.)).mb(px(7.)))
         .child(art::card(theme).p(px(16.)).child(content))
 }
