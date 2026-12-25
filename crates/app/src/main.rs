@@ -79,7 +79,7 @@ fn main() {
         ui::init(cx);
 
         let store = cx.new(|cx| match &sample {
-            Some(state) => sample::store(state, cx),
+            Some(state) => sample::store(state),
             None => Store::new(cx),
         });
         window::init(&store, cx);

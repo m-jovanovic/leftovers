@@ -54,9 +54,7 @@ pub fn init(store: &Entity<Store>, requests: Requests, cx: &mut App) {
 }
 
 /// The very last thing before the process ends: nothing works after it.
-pub fn finish() {
-    system::finish();
-}
+pub use system::finish;
 
 fn wait_for_commands() {
     cleanup::start_no_more();

@@ -5,10 +5,9 @@ use std::{
     collections::HashSet,
     path::Path,
     sync::{Arc, Mutex},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
-use gpui::Context;
 use leftovers::{
     Options, agents,
     cleanup::{Plan, Step, Target},
@@ -17,6 +16,7 @@ use leftovers::{
         Agent, Container, Docker, Limits, Member, Port, Process, Project, PullRequest, Report,
         SCHEMA_VERSION, Status, Volume, Worktree,
     },
+    now_ms as now,
 };
 
 use crate::{
@@ -50,7 +50,7 @@ const CODE: &str = "/Users/sam/code";
 const WORK: &str = "/Users/sam/work";
 
 /// A store that only pretends: it never scans, saves or runs anything real.
-pub fn store(state: &str, _cx: &mut Context<Store>) -> Store {
+pub fn store(state: &str) -> Store {
     let settings = Settings {
         roots: if state == "first-run" { Vec::new() } else { vec![CODE.into(), WORK.into()] },
         github: !matches!(state, "first-run" | "github-off"),
@@ -291,10 +291,6 @@ fn step(program: &str, args: &[&str]) -> Step {
 
 fn ago(ms: i64) -> Option<i64> {
     Some(now() - ms)
-}
-
-fn now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as i64)
 }
 
 /// The report for one of `STATES`. Anything else gets the default one.
@@ -1016,7 +1012,7 @@ mod tests {
     #[gpui::test]
     fn states_open_as_named(cx: &mut gpui::TestAppContext) {
         for state in STATES {
-            let store = cx.new(|cx| store(state, cx));
+            let store = cx.new(|_| store(state));
             store.read_with(cx, |store, _| {
                 let settled = !matches!(state, "error" | "loading");
                 assert_eq!(store.groups.is_some(), settled, "{state}");
@@ -1034,7 +1030,7 @@ mod tests {
 
     #[gpui::test]
     fn pretends_to_clean_up(cx: &mut gpui::TestAppContext) {
-        let store = cx.new(|cx| store("cleanup", cx));
+        let store = cx.new(|_| store("cleanup"));
         store.update(cx, |store, cx| store.run_cleanup(cx));
         cx.run_until_parked();
         store.update(cx, |store, cx| {

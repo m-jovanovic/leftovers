@@ -268,7 +268,7 @@ mod tests {
 
     #[gpui::test]
     fn closing_the_window_forgets_commands_that_did_not_run(cx: &mut gpui::TestAppContext) {
-        let store = cx.new(|cx| crate::sample::store("cleanup", cx));
+        let store = cx.new(|_| crate::sample::store("cleanup"));
         assert!(store.read_with(cx, |store, _| store.cleanup.is_some()));
         cx.update(|cx| {
             init(&store, cx);
@@ -284,7 +284,7 @@ mod tests {
 
     #[gpui::test]
     fn the_tray_opens_the_window_and_puts_it_away(cx: &mut gpui::TestAppContext) {
-        let store = cx.new(|cx| crate::sample::store("default", cx));
+        let store = cx.new(|_| crate::sample::store("default"));
         cx.update(|cx| {
             crate::ui::init(cx);
             init(&store, cx);

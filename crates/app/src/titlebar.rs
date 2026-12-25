@@ -123,7 +123,7 @@ mod tests {
     #[gpui::test]
     fn draws_a_bar_only_where_the_desktop_does_not(cx: &mut TestAppContext) {
         cx.update(crate::ui::init);
-        let store = cx.new(|cx| sample::store("default", cx));
+        let store = cx.new(|_| sample::store("default"));
         let (_, cx) = cx.add_window_view(|window, cx| {
             let main = cx.new(|cx| MainView::new(store, window, cx));
             Frame::new(main)

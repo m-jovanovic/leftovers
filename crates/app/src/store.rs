@@ -11,7 +11,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use gpui::{App, Context, PathPromptOptions, SystemNotification};
@@ -20,6 +20,7 @@ use leftovers::{
     cleanup::{self, Event, Plan, Target},
     disk::{self, Size},
     model::{Limits, Report, Status},
+    now_ms as now,
 };
 
 use crate::{
@@ -76,9 +77,7 @@ pub trait Machine: Send + Sync + 'static {
         None
     }
     /// Ends the app if it works, so this only ever comes back with a reason.
-    fn update(&self, _command: &str) -> String {
-        String::new()
-    }
+    fn update(&self, command: &str) -> String;
     /// The agents on this computer that a list can be handed to. Blocks.
     fn assistants(&self) -> Vec<Assistant> {
         Assistant::ALL.to_vec()
@@ -342,7 +341,6 @@ impl Scanned {
 }
 
 /// Observe it with `cx.observe`; every change calls `cx.notify`.
-/// The default one is empty and does nothing. The app uses [`Store::new`].
 #[derive(Default)]
 pub struct Store {
     pub report: Option<Report>,
@@ -1263,10 +1261,6 @@ fn on_own_thread(cx: &App, work: impl FnOnce() + Send + 'static) {
     let _ = catch_unwind(AssertUnwindSafe(start));
 }
 
-fn now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as i64)
-}
-
 fn panic_message(panic: &(dyn Any + Send)) -> &str {
     let text = panic.downcast_ref::<&str>().copied();
     text.or_else(|| panic.downcast_ref::<String>().map(String::as_str)).unwrap_or("unknown error")
@@ -1456,13 +1450,10 @@ mod tests {
         store.read_with(cx, |store, _| {
             assert_eq!(known(store), 2);
             let frees = &store.prepare(&store.all_done_targets()).unwrap().plans;
-            let mut room = Room::default();
-            frees.iter().for_each(|run| {
-                add(&mut room.worktrees, run.frees.disk.worktrees);
-                add(&mut room.volumes, run.frees.disk.volumes);
-            });
-            assert_eq!(room.worktrees, Size { bytes: 5 << 20, at_least: false });
-            assert_eq!(room.volumes, Size { bytes: 0, at_least: true });
+            let mut all = Frees::default();
+            frees.iter().for_each(|run| all.join(&run.frees));
+            assert_eq!(all.disk.worktrees, Size { bytes: 5 << 20, at_least: false });
+            assert_eq!(all.disk.volumes, Size { bytes: 0, at_least: true });
         });
         store.update(cx, |store, cx| store.scan(Order::Keep, cx));
         cx.run_until_parked();

@@ -17,7 +17,7 @@ fn open<'a>(
     cx: &'a mut TestAppContext,
 ) -> (Entity<MainView>, Entity<Store>, &'a mut VisualTestContext) {
     cx.update(init);
-    let store = cx.new(|cx| sample::store(state, cx));
+    let store = cx.new(|_| sample::store(state));
     let (view, cx) = cx.add_window_view({
         let store = store.clone();
         |window, cx| MainView::new(store, window, cx)

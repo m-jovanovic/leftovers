@@ -39,8 +39,8 @@ use std::{
 };
 
 use gpui::{
-    App, ClipboardItem, Context, Entity, FocusHandle, Pixels, Render, ScrollHandle, SharedString,
-    Task, Window, div, prelude::*,
+    App, ClipboardItem, Context, Entity, FocusHandle, Focusable, Pixels, Render, ScrollHandle,
+    SharedString, Task, Window, div, prelude::*,
 };
 
 pub use assets::Assets;
@@ -276,7 +276,7 @@ impl MainView {
     }
 
     fn find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sheet_open(cx) || self.store.read(cx).groups.as_ref().is_none_or(Vec::is_empty) {
+        if self.sheet_open(cx) || !self.searchable(cx) {
             return;
         }
         window.focus(&self.search.focus_handle(cx), cx);
@@ -335,14 +335,6 @@ impl MainView {
         cx.notify();
     }
 }
-
-impl Focusable for MainView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}
-
-use gpui::Focusable;
 
 impl Render for MainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

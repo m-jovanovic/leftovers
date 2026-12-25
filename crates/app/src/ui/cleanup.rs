@@ -1084,7 +1084,7 @@ mod tests {
 
     /// The title, the sentence and the numbers once `failing` plans have failed.
     fn finished(failing: &[usize], cx: &mut TestAppContext) -> (String, String, Vec<String>) {
-        let store = cx.new(|cx| sample::store("cleanup-done", cx));
+        let store = cx.new(|_| sample::store("cleanup-done"));
         store.update(cx, |store, _| {
             let cleanup = store.cleanup.as_mut().unwrap();
             for (at, run) in cleanup.plans.iter_mut().enumerate() {

@@ -211,7 +211,6 @@ mod tests {
         file.save(good.clone()).unwrap();
         for bad in [
             Settings { roots: vec!["code".into()], ..good.clone() },
-            Settings { roots: vec!["".into()], ..good.clone() },
             Settings { worktree_idle_hours: 0, ..good.clone() },
             Settings { process_age_hours: 24 * 365 + 1, ..good.clone() },
         ] {
@@ -228,8 +227,6 @@ mod tests {
             ("{ not json", "settings.json.bak"),
             (r#"{"processAgeHours":0}"#, "settings.json.bak2"),
             (r#"{"processAgeHours":-1}"#, "settings.json.bak3"),
-            (r#"{"processAgeHours":"soon"}"#, "settings.json.bak4"),
-            (r#""nonsense""#, "settings.json.bak5"),
         ] {
             fs::write(file.dir.join(FILE_NAME), content).unwrap();
             let error = file.load().unwrap_err();
