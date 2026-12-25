@@ -10,7 +10,7 @@ use std::{
     collections::HashSet,
     path::{Component, Path, PathBuf},
     process::Command,
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
@@ -33,6 +33,7 @@ mod changes;
 mod folder;
 mod known;
 mod quote;
+mod together;
 
 use known::Known;
 
@@ -40,6 +41,8 @@ use known::Known;
 mod tests;
 
 pub use changes::{is_changing, start_no_more};
+pub use together::{Event, run_all};
+use together::{MOST_LOOKS, Shared, Turn};
 
 /// How long a process gets to end after it was asked to.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -431,8 +434,10 @@ fn is_docker_name(name: &str) -> bool {
 }
 
 /// Checks that nothing changed since the plan was made, then runs its steps.
-/// Blocks. `done` is called with the number of finished steps.
+/// Blocks. `done` is called with the number of finished steps. `run_all` says
+/// which can run at the same time; any other one waits for its turn.
 pub fn run(plan: &Plan, done: impl FnMut(usize)) -> Result<(), String> {
+    static DOCKER: DockerLook = Shared::new(MOST_LOOKS);
     let host = RefCell::new(None);
     let volumes: Vec<String> = plan
         .actions
@@ -444,7 +449,8 @@ pub fn run(plan: &Plan, done: impl FnMut(usize)) -> Result<(), String> {
         .collect();
     let engine = Engine {
         look: &|places, ctx| {
-            let found = docker::assign(docker::snapshot_with(&volumes), places, ctx);
+            let snapshot = look_at_docker(&DOCKER, &volumes, docker::snapshot_with);
+            let found = docker::assign(snapshot, places, ctx);
             host.replace(found.host.clone());
             found
         },
@@ -460,9 +466,7 @@ struct Engine<'a> {
 }
 
 fn run_with(plan: &Plan, mut done: impl FnMut(usize), engine: &Engine) -> Result<(), String> {
-    // A second one waits, and then sees what the first one left.
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    let _turn = Turn::wait_for(plan);
     changes::may_start()?;
 
     // The steps are public. What was shown must be what is checked.
@@ -728,8 +732,26 @@ impl Plan {
     }
 }
 
-fn look_at_processes() -> Result<Snapshot, String> {
-    let snapshot = processes::snapshot();
+type DockerLook = Shared<String, (usize, docker::Snapshot)>;
+
+/// Looks at these volumes, and at all containers.
+fn look_at_docker(
+    shared: &DockerLook,
+    volumes: &[String],
+    look: impl Fn(&[String]) -> docker::Snapshot,
+) -> docker::Snapshot {
+    let found = shared.look(volumes, |all| (all.len(), look(all)));
+    let (asked, snapshot) = &*found;
+    if !volumes.is_empty() && *asked > volumes.len() && !snapshot.warnings.is_empty() {
+        // Perhaps only the volume of another plan could not be read.
+        return look(volumes);
+    }
+    snapshot.clone()
+}
+
+fn look_at_processes() -> Result<Arc<Snapshot>, String> {
+    static LOOK: Shared<(), Snapshot> = Shared::new(MOST_LOOKS);
+    let snapshot = LOOK.look(&[], |_| processes::snapshot());
     match snapshot.warnings.first() {
         // It could have hidden the one thing that matters.
         Some(warning) => Err(warning.clone()),

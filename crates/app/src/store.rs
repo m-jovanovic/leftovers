@@ -17,7 +17,7 @@ use std::{
 use gpui::{App, Context, PathPromptOptions, SystemNotification};
 use leftovers::{
     Options,
-    cleanup::{self, Plan, Target},
+    cleanup::{self, Event, Plan, Target},
     disk::{self, Size},
     model::{Limits, Report, Status},
 };
@@ -181,6 +181,8 @@ pub struct Cleanup {
     /// Chosen things that cannot be cleaned up from here: name and why.
     pub skipped: Vec<(String, String)>,
     pub running: bool,
+    /// The places in `plans` of those whose turn it is.
+    pub current: BTreeSet<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -1116,6 +1118,7 @@ impl Store {
             plans,
             skipped,
             running: false,
+            current: BTreeSet::new(),
         })
     }
 
@@ -1134,33 +1137,24 @@ impl Store {
         }
         cx.notify();
         let plans: Vec<Plan> = cleanup.plans.iter().map(|run| run.plan.clone()).collect();
+        let (sender, events) = async_channel::unbounded();
+        let run = cx.background_executor().spawn(async move {
+            let run = |index: usize, done: &mut dyn FnMut(usize)| {
+                let run = || machine.run(&plans[index], done);
+                catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|panic| {
+                    Err(format!("Something went wrong: {}.", panic_message(&*panic)))
+                })
+            };
+            cleanup::run_all(&plans, run, |index, event| {
+                let _ = sender.try_send((index, event));
+            });
+        });
         cx.spawn(async move |store, cx| {
-            for (index, plan) in plans.into_iter().enumerate() {
-                let (progress, steps) = async_channel::unbounded();
-                let machine = machine.clone();
-                let run = cx.background_executor().spawn(async move {
-                    let mut done = |steps| {
-                        let _ = progress.try_send(steps);
-                    };
-                    catch_unwind(AssertUnwindSafe(|| machine.run(&plan, &mut done))).unwrap_or_else(
-                        |panic| Err(format!("Something went wrong: {}.", panic_message(&*panic))),
-                    )
-                });
-                // Ends when the run does, which drops the sender.
-                while let Ok(done) = steps.recv().await {
-                    let _ = store.update(cx, |store, cx| {
-                        store.update_run(index, |run| run.done = done, cx);
-                    });
-                }
-                let result = run.await;
-                let _ = store.update(cx, |store, cx| {
-                    let worked = result.is_ok();
-                    store.update_run(index, |run| run.result = Some(result), cx);
-                    if worked {
-                        store.forget(index, cx);
-                    }
-                });
+            // Ends when the last run does, which drops the sender.
+            while let Ok((index, event)) = events.recv().await {
+                let _ = store.update(cx, |store, cx| store.cleanup_event(index, event, cx));
             }
+            run.await;
             let _ = store.update(cx, |store, cx| {
                 if let Some(cleanup) = &mut store.cleanup {
                     cleanup.running = false;
@@ -1192,16 +1186,24 @@ impl Store {
         cx.notify();
     }
 
-    fn update_run(
-        &mut self,
-        index: usize,
-        change: impl FnOnce(&mut PlannedRun),
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(run) = self.cleanup.as_mut().and_then(|c| c.plans.get_mut(index)) {
-            change(run);
-            cx.notify();
+    fn cleanup_event(&mut self, index: usize, event: Event, cx: &mut Context<Self>) {
+        let Some(cleanup) = &mut self.cleanup else { return };
+        let Some(run) = cleanup.plans.get_mut(index) else { return };
+        match event {
+            Event::Started => {
+                cleanup.current.insert(index);
+            }
+            Event::Done(steps) => run.done = steps,
+            Event::Ended(result) => {
+                cleanup.current.remove(&index);
+                let worked = result.is_ok();
+                run.result = Some(result);
+                if worked {
+                    self.forget(index, cx);
+                }
+            }
         }
+        cx.notify();
     }
 
     /// Closes the commands. Not possible while they run.
@@ -2006,7 +2008,13 @@ mod tests {
                     (2, Some(Ok(()))),
                 ]
             );
-            assert_eq!(*lock(&script.ran), targets(store));
+            assert!(store.cleanup.as_ref().unwrap().current.is_empty());
+            // The two containers go at the same time, so either can be first.
+            let (mut ran, wanted) = (lock(&script.ran).clone(), targets(store));
+            if ran[1] == wanted[2] {
+                ran.swap(1, 2);
+            }
+            assert_eq!(ran, wanted);
             assert_eq!(script.scan_count(), 2, "looks again afterwards");
 
             // Running needs a fresh look at the commands.

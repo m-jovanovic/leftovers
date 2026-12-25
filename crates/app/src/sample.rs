@@ -95,6 +95,9 @@ pub fn store(state: &str, _cx: &mut Context<Store>) -> Store {
             _ => 0,
         };
         cleanup.running = state == "cleanup-running";
+        if cleanup.running {
+            cleanup.current.insert(finished);
+        }
         for run in &mut cleanup.plans[..finished] {
             run.done = run.plan.steps.len();
             run.result = Some(Ok(()));

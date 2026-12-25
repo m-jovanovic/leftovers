@@ -1,4 +1,4 @@
-use std::{cell::RefCell, fs, process::Stdio};
+use std::{cell::RefCell, fs, process::Stdio, sync::Mutex};
 
 use super::*;
 use crate::model::{Agent, Project, PullRequest, SCHEMA_VERSION};
@@ -744,4 +744,33 @@ fn a_program_that_will_not_stop_is_reported() {
     assert!(stop("false").starts_with("api could not be stopped. false failed"));
     child.kill().unwrap();
     child.wait().unwrap();
+}
+
+/// With a look that never sees the volume "odd". The first one has begun when
+/// the others ask, so they share the next one.
+#[test]
+fn a_volume_that_cannot_be_read_stops_only_its_own_plan() {
+    let shared = DockerLook::new(1);
+    let asked = Mutex::new(Vec::new());
+    let look = |volumes: &[String]| {
+        asked.lock().unwrap().push(volumes.len());
+        if volumes == ["first"] {
+            shared.await_asking(3);
+        }
+        let odd = volumes.iter().any(|volume| volume == "odd");
+        let mut snapshot = docker::Snapshot::default();
+        snapshot.warnings.extend(odd.then(|| "It could not be read".to_owned()));
+        snapshot
+    };
+    thread::scope(|scope| {
+        let first = scope.spawn(|| look_at_docker(&shared, &["first".into()], look));
+        shared.await_asking(1);
+        let good = scope.spawn(|| look_at_docker(&shared, &["good".into()], look));
+        let odd = scope.spawn(|| look_at_docker(&shared, &["odd".into()], look));
+        assert!(first.join().unwrap().warnings.is_empty());
+        assert!(good.join().unwrap().warnings.is_empty());
+        assert_eq!(odd.join().unwrap().warnings, ["It could not be read"]);
+    });
+    // Together first, and then each on its own.
+    assert_eq!(asked.into_inner().unwrap(), [1, 2, 1, 1]);
 }

@@ -264,6 +264,26 @@ fn a_command_that_failed_is_the_only_one(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn several_plans_run_at_the_same_time(cx: &mut TestAppContext) {
+    let (_, store, cx) = open("cleanup-running", cx);
+    let one = read(&store, cx, |store| store.cleanup.clone().unwrap());
+    assert_eq!(cleanup::now_running(&one, 9), "Running command 5 of 9");
+    change(&store, cx, |store, _| {
+        store.cleanup.as_mut().unwrap().current.insert(4);
+    });
+    let two = read(&store, cx, |store| store.cleanup.clone().unwrap());
+    assert_eq!(cleanup::now_running(&two, 9), "Running 2 commands, 4 of 9 done");
+    // The later one ends first, and this is still the fifth.
+    change(&store, cx, |store, _| {
+        let cleanup = store.cleanup.as_mut().unwrap();
+        cleanup.current.remove(&4);
+        cleanup.plans[4].result = Some(Ok(()));
+    });
+    let one = read(&store, cx, |store| store.cleanup.clone().unwrap());
+    assert_eq!(cleanup::now_running(&one, 9), "Running command 5 of 9");
+}
+
+#[gpui::test]
 fn a_search_counts_within_a_status(cx: &mut TestAppContext) {
     let (view, _, cx) = open("default", cx);
     for name in ["Probably done", "Unknown", "In use"] {

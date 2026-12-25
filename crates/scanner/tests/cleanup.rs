@@ -10,7 +10,7 @@ use std::{
 
 use leftovers::{
     Context,
-    cleanup::{Plan, Target, is_changing, plan, run, start_no_more},
+    cleanup::{Event, Plan, Target, is_changing, plan, run, run_all, start_no_more},
     github::Merged,
     model::{Docker, Limits, Project, PullRequest, Report, SCHEMA_VERSION},
     paths::normalize,
@@ -279,6 +279,35 @@ fn two_at_once_do_not_get_in_each_others_way() {
     assert!(results[1].is_ok());
     assert!(!one.exists() && !two.exists());
     assert_eq!(sandbox.branches(), "main");
+}
+
+/// Several repositories at once, each with a worktree that has to stay.
+#[test]
+fn many_at_once_end_like_one_by_one() {
+    let sandboxes = [(); 3].map(|()| Sandbox::new());
+    let names = ["one", "two", "three"];
+    let mut plans = Vec::new();
+    for sandbox in &sandboxes {
+        let paths = names.map(|name| sandbox.worktree(name));
+        plans.extend(paths.iter().map(|path| sandbox.plan(path)));
+        fs::write(paths[1].join("new.txt"), "").unwrap();
+    }
+    let mut results = vec![None; plans.len()];
+    let tell = |index: usize, event| {
+        if let Event::Ended(result) = event {
+            results[index] = Some(result);
+        }
+    };
+    run_all(&plans, |index, done| run(&plans[index], done), tell);
+    for (index, result) in results.into_iter().enumerate() {
+        match (index % 3, result.unwrap()) {
+            (1, result) => assert!(result.unwrap_err().contains("1 uncommitted file")),
+            (_, result) => assert_eq!(result, Ok(())),
+        }
+    }
+    for sandbox in &sandboxes {
+        assert_eq!((sandbox.branches().as_str(), sandbox.listed()), ("main two", 2));
+    }
 }
 
 #[test]
