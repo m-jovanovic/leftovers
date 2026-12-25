@@ -1,5 +1,5 @@
 //! A believable machine, for `--sample` and for working on the window.
-//! Reasons and warnings are worded the way the scanner words them.
+//! Reasons and warnings read like the scanner's, not always word for word.
 
 use std::{
     collections::HashSet,

@@ -1,6 +1,6 @@
 # Leftovers
 
-A free, open source tray app that shows what coding agents (Claude Code, Codex, Cursor) leave behind: git worktrees, dev servers and open ports. Runs on Windows, macOS and Linux.
+A free, open source tray app that shows what coding agents (Claude Code, Codex, Cursor) leave behind: git worktrees, dev servers, open ports, and Docker containers and volumes. Runs on Windows, macOS and Linux.
 
 ## Rules that never bend
 
@@ -42,7 +42,7 @@ A clean worktree whose commits are all in a merged pull request is `probably_don
 
 | Status | Container | Volume |
 | --- | --- | --- |
-| `in_use` | Running, and its folder exists | A running container mounts it |
+| `in_use` | Running or paused, and its folder was not deleted | A running container mounts it |
 | `probably_done` | Its folder was deleted, or Compose made it and it stopped 3 days ago | Anonymous, no container mounts it, and made 3 days ago |
 | `unknown` | Everything else | Everything else, because a named volume may hold data |
 

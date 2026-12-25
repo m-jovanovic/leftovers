@@ -64,7 +64,7 @@ Tick one item, a range with <kbd>Shift</kbd>, or a whole project. Then choose:
 
 - **Nothing is deleted or stopped on its own.** There are no timers. You see the exact commands first, and nothing runs until you click.
 - **It checks again.** Right before a command runs, it makes sure nothing has changed since you looked.
-- **It never forces git or Docker.** On Windows, `taskkill` needs `/F` to stop a program without a window, and the command you see says so.
+- **It never forces git or Docker.** The one exception is the branch of a merged pull request: it goes with `git branch -D`, because after a squash merge git does not see it as merged. On Windows, `taskkill` needs `/F` to stop a program without a window, and the command you see says so.
 - **Scanning only looks.** It reads git with hooks, filters and background writes switched off, and never fetches. It never starts Docker or connects to Docker on another machine.
 - **Your data stays yours.** No telemetry and no accounts. It never stores or shows the environment variables or commands of containers. The last results are kept in a small file in your cache folder, without command lines, so that the window opens at once. Nothing is cleaned up from those; it scans again first.
 - **It only ever talks to GitHub.** Once a day it asks whether there is a newer version, and sends nothing about your machine. If you switch it on, it also asks which pull requests were merged. With both switched off in Settings, it never uses the network.

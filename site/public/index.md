@@ -51,7 +51,7 @@ For a worktree, process, container or volume, the app shows the exact commands a
 
 ## What it never does
 
-- It never deletes or stops anything on its own. There are no timers, and it never forces git or Docker. On Windows, `taskkill` needs `/F` to stop a program without a window, and the command you see says so.
+- It never deletes or stops anything on its own. There are no timers, and it never forces git or Docker, except that the branch of a merged pull request is deleted with `git branch -D`, because after a squash merge git does not see it as merged. On Windows, `taskkill` needs `/F` to stop a program without a window, and the command you see says so.
 - It never changes anything while scanning. It reads git with hooks, filters and background writes switched off, and never fetches.
 - It never starts Docker and never connects to Docker on another machine.
 - It never stores or shows the environment variables or commands of containers.
@@ -91,7 +91,7 @@ The installers are not signed yet, so Windows and macOS warn about one that you 
 
 ## Build and run
 
-You need git and the current stable [Rust](https://rustup.rs). Docker and `gh` are optional.
+You need git and [rustup](https://rustup.rs), which gets the right Rust version by itself. Docker and `gh` are optional.
 
 ```sh
 git clone https://github.com/m-jovanovic/leftovers
@@ -148,6 +148,7 @@ Every worktree, process, container and volume has a `status`, which is `in_use`,
 - A container is linked to a project by its Compose or dev container labels, or by a folder it mounts. Without those it is listed without a project.
 - If you moved a project, its old containers look as if their folder was deleted.
 - On Windows, worktrees and processes inside WSL are not scanned, and containers started from a folder inside WSL are listed without a project.
+- Handing off to the Claude CLI works once you have used it in a terminal, and Codex needs its desktop app. If the list is too long for a link, you paste it yourself.
 - On some Linux desktops, such as GNOME with the AppIndicator extension, a click on the tray icon opens its menu. Choose Open Leftovers there. Desktops without tray icons get only the window, and closing it quits the app.
 
 ## More

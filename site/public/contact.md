@@ -7,7 +7,7 @@ Leftovers is run in the open on GitHub. The place for bugs, questions and ideas 
 These details make a bug easier to find:
 
 - Your operating system and its version.
-- Whether it happened in the app or in the command-line tool, and the commit you built from.
+- Whether it happened in the app or in the command-line tool, and what `leftovers --version` prints, or the commit you built from.
 - What you did, what you expected and what happened instead.
 - For a wrong status, the status and the reason that Leftovers showed, and what was really the case.
 - For Docker or GitHub problems, the version of `docker` or `gh`.
