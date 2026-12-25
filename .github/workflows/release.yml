@@ -1,27 +1,44 @@
 # Builds unsigned installers, by hand only, and puts them in a draft release.
 # Nothing is public until someone publishes the draft.
+#
+# To try a branch or a single system, pick that system: the installer is then a
+# file of the run, without a draft.
 name: Installers
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      systems:
+        description: What to build. Only "all", on main, makes a draft release.
+        type: choice
+        options: [all, linux, macos, windows]
+        default: all
 
 permissions:
   contents: read
 
 jobs:
+  # GitHub refused the draft of a branch once, after half an hour of building.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check that a draft can be made
+        if: inputs.systems == 'all' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::A draft release only comes from main. To try a branch, pick one system."
+          exit 1
+
   package:
+    needs: check
     strategy:
-      fail-fast: false
+      # A draft needs all of them.
+      fail-fast: true
       matrix:
-        include:
-          # The oldest Ubuntu available, so that the build runs on older systems too.
-          - os: ubuntu-22.04
-            name: linux
-          - os: macos-latest
-            name: macos
-          # The newest image that comes with NSIS, which makes the installer.
-          - os: windows-2022
-            name: windows
-    runs-on: ${{ matrix.os }}
+        name: ${{ fromJSON(inputs.systems == 'all' && '["linux", "macos", "windows"]' || format('["{0}"]', inputs.systems)) }}
+    # The oldest Ubuntu available, so that the build runs on older systems too.
+    # The newest Windows image that comes with NSIS, which makes the installer.
+    runs-on: ${{ fromJSON('{"linux":"ubuntu-22.04","macos":"macos-latest","windows":"windows-2022"}')[matrix.name] }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,6 +91,7 @@ jobs:
           path: target/installers/*
 
   draft:
+    if: inputs.systems == 'all'
     needs: package
     runs-on: ubuntu-latest
     timeout-minutes: 10
