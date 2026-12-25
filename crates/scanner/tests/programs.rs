@@ -13,7 +13,8 @@ use std::{
 use leftovers::{
     Context,
     cleanup::{Target, plan, run},
-    disk, docker, github,
+    disk, docker,
+    github::{self, Connection},
     model::{Limits, Report, SCHEMA_VERSION},
     processes::Snapshot,
     worktrees::scan_repo,
@@ -291,14 +292,14 @@ fn github_is_asked_about_each_remote_that_is_there() {
     let stubs = Stubs::new();
     let app = stubs.dir.path().join("app");
     let cannot = "Could not ask GitHub about merged pull requests:";
-    let error = github::merged(&app).unwrap_err();
+    let error = github::merged(&app, &Connection::default()).unwrap_err();
     assert_eq!(error, format!("{cannot} the folder cannot be opened"));
 
     fs::create_dir(&app).unwrap();
     git(&app, &["init", "-q", "-b", "main"]);
     git(&app, &["commit", "-q", "--allow-empty", "-m", "First"]);
     git(&app, &["remote", "add", "origin", "https://example.invalid/me/app.git"]);
-    assert!(github::merged(&app).unwrap().is_empty());
+    assert!(github::merged(&app, &Connection::default()).unwrap().is_empty());
     assert_eq!(stubs.asked(), "");
 
     git(&app, &["remote", "set-url", "origin", "git@github.com:me/app.git"]);
@@ -306,7 +307,7 @@ fn github_is_asked_about_each_remote_that_is_there() {
     stubs.answer("owner=me", &pull_request(1));
     stubs.answer("owner=team", &pull_request(2));
     let numbers = || -> Vec<u64> {
-        let merged = github::merged(&app).unwrap();
+        let merged = github::merged(&app, &Connection::default()).unwrap();
         merged.iter().map(|merged| merged.pull_request.number).collect()
     };
     assert_eq!(numbers(), [1, 2]);
@@ -314,13 +315,15 @@ fn github_is_asked_about_each_remote_that_is_there() {
     stubs.answer("owner=me.err", "gh: HTTP 404");
     assert_eq!(numbers(), [2]);
     stubs.answer("owner=team.err", "gh: API rate limit exceeded");
-    let error = github::merged(&app).unwrap_err();
+    let error = github::merged(&app, &Connection::default()).unwrap_err();
     assert_eq!(error, format!("{cannot} this account cannot see me/app"));
 
     // The scan goes on without it.
     let tree = stubs.dir.path().join("tree");
     git(&app, &["worktree", "add", "-q", "--detach", tree.to_str().unwrap()]);
-    let scan = |github| scan_repo(&app, &Snapshot::default(), &context(github)).unwrap();
+    let scan = |github| {
+        scan_repo(&app, &Snapshot::default(), &context(github), &Connection::default()).unwrap()
+    };
     let repo = scan(true);
     assert_eq!((repo.worktrees.len(), repo.warnings), (1, vec![error]));
     stubs.forget("owner=me.err");

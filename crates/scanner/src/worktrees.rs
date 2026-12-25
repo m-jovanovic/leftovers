@@ -10,7 +10,7 @@ use std::{
 use crate::{
     Context, agents,
     git::{self, Entry, Git},
-    github::{self, Merged},
+    github::{self, Connection, Merged},
     in_parallel,
     model::{PullRequest, Status, Worktree},
     paths::{contains, normalize},
@@ -51,11 +51,16 @@ pub fn common_dir(dir: &Path) -> Result<PathBuf, String> {
     git::common_dir(dir)
 }
 
-pub fn scan_repo(dir: &Path, snapshot: &Snapshot, ctx: &Context) -> Result<Repo, String> {
+pub fn scan_repo(
+    dir: &Path,
+    snapshot: &Snapshot,
+    ctx: &Context,
+    connection: &Connection,
+) -> Result<Repo, String> {
     let listing = Listing::read(dir)?;
     // Without linked worktrees there is nothing to ask about.
     let (merged, warning) = match ctx.github && !listing.entries.is_empty() {
-        true => match github::merged(dir) {
+        true => match github::merged(dir, connection) {
             Ok(merged) => (merged, None),
             Err(warning) => (Vec::new(), Some(warning)),
         },

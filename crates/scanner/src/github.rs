@@ -1,7 +1,12 @@
 //! Asks GitHub which pull requests were merged, through the person's own `gh`.
 //! Only runs when they turned it on.
 
-use std::{path::Path, process::Command, time::Duration};
+use std::{
+    path::Path,
+    process::Command,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 use serde::Deserialize;
 
@@ -12,6 +17,8 @@ use crate::{
 };
 
 const TIME_LIMIT: Duration = Duration::from_secs(20);
+
+const TOO_SLOW: &str = "it took too long to answer";
 
 /// Not `gh pr list`: older versions of it cannot tell the base commit, and it
 /// sorts by when a pull request was opened. One page is enough for what was
@@ -32,9 +39,59 @@ pub struct Merged {
     pub base: String,
 }
 
+/// What the requests of one scan find out together about the connection, so
+/// that a lost one costs the time limit once, not once for each repository.
+#[derive(Debug, Default)]
+pub struct Connection(Mutex<Line>);
+
+#[derive(Debug, Default)]
+struct Line {
+    /// When GitHub last answered.
+    heard: Option<Instant>,
+    /// How long requests have waited in vain since then, one after another.
+    /// Time in which nobody asked says nothing, so it does not count.
+    silent: Duration,
+}
+
+impl Connection {
+    /// Gives a request the time that is left of `limit`, or does not start it
+    /// when none is.
+    fn ask<T>(
+        &self,
+        slug: &Slug,
+        limit: Duration,
+        ask: impl FnOnce(Duration) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let (before, started) = {
+            let line = self.0.lock().unwrap();
+            (line.silent, Instant::now())
+        };
+        let left = limit.saturating_sub(before);
+        if left.is_zero() {
+            return Err(TOO_SLOW.into());
+        }
+        let answer = ask(left);
+
+        let mut line = self.0.lock().unwrap();
+        match &answer {
+            // Not a sign of life: whether another error came from GitHub or
+            // from `gh` is not known.
+            Err(why) if *why != cannot_see(slug) => {
+                let silent = match line.heard {
+                    Some(heard) if heard >= started => heard.elapsed(),
+                    _ => before + started.elapsed(),
+                };
+                line.silent = line.silent.max(silent);
+            }
+            _ => *line = Line { heard: Some(Instant::now()), silent: Duration::ZERO },
+        }
+        answer
+    }
+}
+
 /// Recently merged pull requests of the repository at `repo`. Empty when its
 /// remote is not on GitHub.
-pub fn merged(repo: &Path) -> Result<Vec<Merged>, String> {
+pub fn merged(repo: &Path, connection: &Connection) -> Result<Vec<Merged>, String> {
     let git = Git::open(repo).map_err(|error| cannot_ask(&error))?;
     // From a fork, pull requests go to the original or stay in the fork.
     let mut slugs: Vec<Slug> = ["origin", "upstream"]
@@ -46,7 +103,7 @@ pub fn merged(repo: &Path) -> Result<Vec<Merged>, String> {
         return Ok(Vec::new());
     }
     let gh = find_program("gh").ok_or_else(|| cannot_ask("gh is not installed"))?;
-    let answers: Vec<_> = slugs.iter().map(|slug| ask(&gh, slug)).collect();
+    let answers: Vec<_> = slugs.iter().map(|slug| ask(&gh, slug, connection)).collect();
     // One of them can be private. The other still tells the truth.
     if answers.iter().all(Result::is_err) {
         return answers.into_iter().next().unwrap_or_else(|| Ok(Vec::new()));
@@ -58,18 +115,23 @@ fn cannot_ask(why: &str) -> String {
     format!("Could not ask GitHub about merged pull requests: {why}")
 }
 
-fn ask(gh: &Path, slug: &Slug) -> Result<Vec<Merged>, String> {
-    let answer = command::run(question(gh, slug), TIME_LIMIT)
-        .map_err(no_answer)
-        .and_then(|output| answer(&output, slug));
+fn ask(gh: &Path, slug: &Slug, connection: &Connection) -> Result<Vec<Merged>, String> {
+    let answer = connection.ask(slug, TIME_LIMIT, |limit| {
+        let output = command::run(question(gh, slug), limit).map_err(no_answer)?;
+        answer(&output, slug)
+    });
     answer.map_err(|why| cannot_ask(&why))
 }
 
 fn no_answer(failure: Failure) -> String {
     match failure {
-        Failure::TookTooLong(_) => "it took too long to answer".into(),
+        Failure::TookTooLong(_) => TOO_SLOW.into(),
         other => other.about("gh"),
     }
+}
+
+fn cannot_see(slug: &Slug) -> String {
+    format!("this account cannot see {}/{}", slug.owner, slug.name)
 }
 
 fn question(gh: &Path, slug: &Slug) -> Command {
@@ -116,7 +178,7 @@ fn explain(code: Option<i32>, stderr: &str, slug: &Slug) -> String {
         return "GitHub was asked too often. Try again later".into();
     }
     if has(&["Could not resolve to a Repository", "HTTP 404", "SAML"]) {
-        return format!("this account cannot see {}/{}", slug.owner, slug.name);
+        return cannot_see(slug);
     }
     format!("gh failed for {}/{}", slug.owner, slug.name)
 }
@@ -242,7 +304,10 @@ fn milliseconds(time: &str) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
+    use std::thread::sleep;
+
     use super::*;
+    use crate::in_parallel;
 
     fn slug() -> Slug {
         Slug { owner: "me".into(), name: "app".into() }
@@ -315,6 +380,87 @@ mod tests {
         assert_eq!(say(1, "Authorization: token gho_secret"), "gh failed for me/app");
         assert_eq!(no_answer(Failure::TookTooLong(TIME_LIMIT)), "it took too long to answer");
         assert_eq!(no_answer(Failure::NotInstalled), "gh is not installed");
+    }
+
+    const LIMIT: Duration = Duration::from_millis(1500);
+
+    /// Asks `count` times, a few at a time, as a scan does. Gives back the
+    /// answers, how many requests were started and how long all of it took.
+    fn ask_many(
+        count: usize,
+        ask: impl Fn(usize, Duration) -> Result<(), String> + Sync,
+    ) -> (Vec<Result<(), String>>, usize, Duration) {
+        let connection = Connection::default();
+        let asked = Mutex::new(0);
+        let started = Instant::now();
+        let answers = in_parallel(&(0..count).collect::<Vec<_>>(), |at| {
+            connection.ask(&slug(), LIMIT, |limit| {
+                *asked.lock().unwrap() += 1;
+                ask(*at, limit)
+            })
+        });
+        (answers, asked.into_inner().unwrap(), started.elapsed())
+    }
+
+    fn hang(limit: Duration) -> Result<(), String> {
+        sleep(limit);
+        Err(TOO_SLOW.into())
+    }
+
+    #[test]
+    fn a_lost_connection_costs_one_time_limit() {
+        let (answers, asked, took) = ask_many(100, |_, limit| hang(limit));
+        assert!(answers.iter().all(|answer| *answer == Err(TOO_SLOW.into())));
+        assert!(asked < 50 && took < LIMIT * 2, "{asked} in {took:?}");
+
+        // Some answers arrive at different times, then nothing.
+        let (answers, asked, took) = ask_many(100, |at, limit| match at {
+            0..30 => {
+                sleep(Duration::from_millis(at as u64 * 5));
+                Ok(())
+            }
+            _ => hang(limit),
+        });
+        assert!(answers[..30].iter().all(Result::is_ok));
+        assert!(asked < 90 && took < LIMIT * 2, "{asked} in {took:?}");
+    }
+
+    #[test]
+    fn one_slow_answer_does_not_stop_the_others() {
+        let (answers, asked, _) = ask_many(200, |at, limit| match at {
+            0 => hang(limit),
+            _ => {
+                sleep(LIMIT / 20);
+                Ok(())
+            }
+        });
+        assert_eq!((asked, &answers[0]), (200, &Err(TOO_SLOW.into())));
+        assert!(answers[1..].iter().all(Result::is_ok));
+    }
+
+    #[test]
+    fn only_time_spent_waiting_in_vain_counts_as_silence() {
+        let connection = Connection::default();
+        // How long each of these requests was given.
+        let ask = |wait: Duration, answer: Result<(), String>| {
+            let mut given = Duration::ZERO;
+            let _ = connection.ask(&slug(), LIMIT, |limit| {
+                given = limit;
+                sleep(wait);
+                answer
+            });
+            given
+        };
+        let fails = || Err("gh failed for me/app".to_owned());
+        ask(Duration::ZERO, fails());
+        // Nobody asks while the scan does something else.
+        sleep(LIMIT);
+        for answer in [Ok(()), Err(cannot_see(&slug()))] {
+            assert!(ask(LIMIT / 2, fails()) > LIMIT / 2);
+            assert!(ask(Duration::ZERO, answer) <= LIMIT / 2);
+            // Both of these came from GitHub.
+            assert_eq!(ask(Duration::ZERO, Ok(())), LIMIT);
+        }
     }
 
     #[test]
