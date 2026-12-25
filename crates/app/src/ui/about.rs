@@ -1,10 +1,11 @@
 //! Which version this is, and where it comes from.
 
-use gpui::{AnyElement, BoxShadow, Context, FontWeight, Role, Window, div, img, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, Window, div, img, prelude::*, px};
 
 use super::{
     MainView,
     assets::{Icon, LOGO},
+    cleanup::beside,
     controls::{icon_button, soft_button},
     theme::{RADIUS_CARD, Theme},
 };
@@ -42,29 +43,14 @@ impl MainView {
             soft_button(id, label, theme)
                 .on_click(cx.listener(move |_, _, _, cx| cx.open_url(page)))
         };
-        let panel = div()
-            .id("about-sheet")
-            .role(Role::Dialog)
-            .aria_label(title.clone())
-            .key_context("Sheet")
-            .track_focus(&self.sheet.focus)
-            .occlude()
-            .relative()
-            .flex()
-            .flex_col()
+        let panel = self
+            .dialog("about-sheet", title.clone(), div(), theme)
             .items_center()
             .w(px(340.))
             .px(px(24.))
             .pt(px(28.))
             .pb(px(24.))
             .rounded(RADIUS_CARD)
-            .bg(theme.ground)
-            .shadow(vec![
-                BoxShadow::new(px(0.), px(12.), gpui::black().opacity(0.28)).blur_radius(px(36.)),
-            ])
-            // Keys that mean something in the list mean nothing here.
-            .on_action(|_: &super::keys::Down, _, _| {})
-            .on_action(|_: &super::keys::Find, _, _| {})
             .child(
                 div().absolute().top(px(10.)).right(px(10.)).child(
                     icon_button("close-about", "Close", Icon::Close, theme, theme.ground)
@@ -99,15 +85,9 @@ impl MainView {
                     .child(link("changes", "What’s new", CHANGES))
                     .child(link("source", "GitHub", SOURCE)),
             );
-        div()
-            .id("beside")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
+        beside(theme)
             .items_center()
             .justify_center()
-            .bg(theme.scrim)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.store.update(cx, Store::close_about);
             }))

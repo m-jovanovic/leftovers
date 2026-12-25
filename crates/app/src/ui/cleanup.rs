@@ -5,8 +5,8 @@ use std::{ops::Range, time::Duration};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, BoxShadow, ClickEvent, Context, Div, FontWeight, Hsla,
-    Pixels, Role, SharedString, Window, deferred, div, ease_out_quint, list, prelude::*, px,
-    relative,
+    Pixels, Role, SharedString, Stateful, Window, deferred, div, ease_out_quint, list, prelude::*,
+    px, relative,
 };
 use leftovers::cleanup::Target;
 
@@ -767,6 +767,33 @@ impl MainView {
             )
     }
 
+    /// What every panel has that lies over the window.
+    pub(super) fn dialog(
+        &self,
+        id: &'static str,
+        title: impl Into<SharedString>,
+        panel: Div,
+        theme: &Theme,
+    ) -> Stateful<Div> {
+        panel
+            .id(id)
+            .role(Role::Dialog)
+            .aria_label(title)
+            .key_context("Sheet")
+            .track_focus(&self.sheet.focus)
+            .occlude()
+            .relative()
+            .flex()
+            .flex_col()
+            .bg(theme.ground)
+            .shadow(vec![
+                BoxShadow::new(px(0.), px(12.), gpui::black().opacity(0.28)).blur_radius(px(36.)),
+            ])
+            // Keys that mean something in the list mean nothing here.
+            .on_action(|_: &super::keys::Down, _, _| {})
+            .on_action(|_: &super::keys::Find, _, _| {})
+    }
+
     /// Draws a panel along the right side, over everything else.
     pub(super) fn sheet_over(
         &mut self,
@@ -777,41 +804,20 @@ impl MainView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let panel = panel
-            .id("sheet")
-            .role(Role::Dialog)
-            .aria_label(title)
-            .key_context("Sheet")
-            .track_focus(&self.sheet.focus)
-            .occlude()
-            .relative()
-            .flex()
-            .flex_col()
+        let panel = self
+            .dialog("sheet", title, panel, theme)
             .flex_1()
             .min_w_0()
             .max_w(px(width - 2. * MARGIN))
             .m(px(MARGIN))
             .rounded(SHEET_ROUND)
-            .bg(theme.ground)
-            .shadow(vec![
-                BoxShadow::new(px(0.), px(12.), gpui::black().opacity(0.28)).blur_radius(px(36.)),
-            ])
-            // Keys that mean something in the list mean nothing here.
-            .on_action(|_: &super::keys::Down, _, _| {})
-            .on_action(|_: &super::keys::Find, _, _| {})
             .with_animation(
                 "arrive",
                 Animation::new(std::time::Duration::from_millis(180)).with_easing(ease_out_quint()),
                 |panel, t| panel.left(px(28. * (1. - t))).opacity(t),
             );
-        div()
-            .id("beside")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
+        beside(theme)
             .justify_end()
-            .bg(theme.scrim)
             .when(click_beside_closes, |beside| {
                 beside.on_click(cx.listener(|this, _, window, cx| {
                     if this.settings_open {
@@ -824,6 +830,11 @@ impl MainView {
             .child(panel)
             .into_any_element()
     }
+}
+
+/// Covers the window around a panel.
+pub(super) fn beside(theme: &Theme) -> Stateful<Div> {
+    div().id("beside").absolute().inset_0().occlude().flex().bg(theme.scrim)
 }
 
 /// Every command on a line of its own, with its number. The number is what
