@@ -162,20 +162,21 @@ mod tests {
         (dir, path)
     }
 
+    fn repository(top: &Path, parts: &[&str]) {
+        let dir = top.join(parts.iter().collect::<std::path::PathBuf>()).join(".git");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    }
+
     #[test]
     fn another_repository_inside_is_noticed() {
         let (_dir, path) = folder();
         assert_eq!(check(&path), Ok(()));
-        let repository = |parts: &[&str]| {
-            let dir = parts.iter().fold(path.clone(), |dir, part| dir.join(part)).join(".git");
-            fs::create_dir_all(&dir).unwrap();
-            fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
-        };
         // Downloaded, so nobody works in it.
-        repository(&["node_modules", "library"]);
-        repository(&["vendor", "acme", "library"]);
+        repository(&path, &["node_modules", "library"]);
+        repository(&path, &["vendor", "acme", "library"]);
         assert_eq!(check(&path), Ok(()));
-        repository(&["src", "deep"]);
+        repository(&path, &["src", "deep"]);
         let found = check(&path).unwrap_err();
         assert!(found.starts_with("Another repository is inside it: src"), "{found}");
     }
@@ -184,9 +185,7 @@ mod tests {
     fn a_repository_in_a_hidden_or_output_folder_is_noticed() {
         for parts in [&[".scratch", "library"][..], &[".library"], &["dist"]] {
             let (_dir, path) = folder();
-            let dir = parts.iter().fold(path.clone(), |dir, part| dir.join(part)).join(".git");
-            fs::create_dir_all(&dir).unwrap();
-            fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+            repository(&path, parts);
             let found = check(&path).unwrap_err();
             assert!(found.starts_with("Another repository is inside it"), "{found}");
         }
