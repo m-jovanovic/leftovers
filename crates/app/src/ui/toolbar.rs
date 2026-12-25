@@ -1,8 +1,6 @@
 //! Filters with their counts, and the search and the other tools.
 
-use gpui::{
-    Anchor, AnyElement, Context, Div, Role, Stateful, Toggled, Window, div, prelude::*, px,
-};
+use gpui::{Anchor, AnyElement, Context, Div, Role, Stateful, Window, div, prelude::*, px};
 use leftovers::model::Status;
 
 use super::{
@@ -92,7 +90,7 @@ impl MainView {
         .map(|(filter, name, count)| {
             let on = filter == chosen;
             segment(name, format!("{name}, {}", plural(count, "item", "items")), on, theme)
-                .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                .aria_toggled(on.into())
                 .when(narrow, |part| part.h(px(28.)).px(px(10.)).text_size(SIZE_SMALL))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let next = if on { Filter::All } else { filter };

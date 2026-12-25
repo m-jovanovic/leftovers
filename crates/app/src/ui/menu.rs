@@ -3,8 +3,8 @@
 use std::{borrow::Cow, rc::Rc};
 
 use gpui::{
-    Anchor, AnyElement, Context, FocusHandle, FontWeight, Role, SharedString, Toggled, Window,
-    anchored, deferred, div, point, prelude::*, px,
+    Anchor, AnyElement, Context, FocusHandle, FontWeight, Role, SharedString, Window, anchored,
+    deferred, div, point, prelude::*, px,
 };
 
 use super::{
@@ -203,9 +203,7 @@ impl MainView {
             .debug_selector(move || format!("choice-{index}"))
             .role(if chosen.is_some() { Role::MenuItemRadio } else { Role::MenuItem })
             .aria_label(spoken)
-            .when_some(chosen, |line, chosen| {
-                line.aria_toggled(if chosen { Toggled::True } else { Toggled::False })
-            })
+            .when_some(chosen, |line, chosen| line.aria_toggled(chosen.into()))
             .track_focus(&focus)
             .flex()
             .items_center()

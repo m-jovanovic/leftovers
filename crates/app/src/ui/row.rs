@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui::{
     AnimationExt, AnyElement, Context, Div, FontWeight, Hsla, Pixels, Role, SharedString,
-    SpringAnimation, SpringConfig, Toggled, Transformation, Window, div, prelude::*, px, size,
+    SpringAnimation, SpringConfig, Transformation, Window, div, prelude::*, px, size,
 };
 use leftovers::model::{Agent, Status};
 
@@ -252,7 +252,7 @@ fn tile(item: &Item, selected: bool, near: bool, theme: &Theme) -> gpui::Statefu
         .id("tile")
         .role(Role::CheckBox)
         .aria_label(format!("Select {}", visible(&item.name)))
-        .aria_toggled(if selected { Toggled::True } else { Toggled::False })
+        .aria_toggled(selected.into())
         .debug_selector({
             let id = item.id.clone();
             move || format!("tile-{id}")

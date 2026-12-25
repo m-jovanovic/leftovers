@@ -1,8 +1,6 @@
 //! Where to look, when something is probably done, and whether to ask GitHub.
 
-use gpui::{
-    Context, Div, FontWeight, Role, SharedString, Stateful, Toggled, Window, div, prelude::*, px,
-};
+use gpui::{Context, Div, FontWeight, Role, SharedString, Stateful, Window, div, prelude::*, px};
 
 use super::{
     MainView, art,
@@ -321,7 +319,7 @@ impl MainView {
                 named(SharedString::from(format!("{legend}:{hours_}")))
                     .role(Role::RadioButton)
                     .aria_label(hours(*hours_))
-                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                    .aria_toggled(on.into())
                     .aria_position_in_set(ix + 1)
                     .aria_size_of_set(all.len())
                     // One stop for Tab; the arrow keys choose.
@@ -417,7 +415,7 @@ impl MainView {
                     .role(Role::Switch)
                     .aria_label(label)
                     .aria_description(about)
-                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                    .aria_toggled(on.into())
                     .track_focus(&focus)
                     .relative()
                     .flex()
