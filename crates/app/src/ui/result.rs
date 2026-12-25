@@ -5,10 +5,10 @@ use gpui::{FontWeight, Role, div, prelude::*, px};
 
 use super::{
     art,
-    assets::Icon,
+    row::look,
     theme::{SIZE_SMALL, Theme},
 };
-use crate::{format::bytes, store::Frees};
+use crate::{format::bytes, items::Sort, store::Frees};
 
 /// One number and what it counts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,18 +19,8 @@ pub struct Win {
     words: &'static str,
     /// Which ones, when that says something.
     which: Option<String>,
+    /// Whose tile it gets.
     sort: Sort,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Sort {
-    Worktree,
-    Process,
-    Container,
-    Volume,
-    Port,
-    Memory,
-    Disk,
 }
 
 impl Win {
@@ -50,19 +40,19 @@ pub fn wins(freed: &Frees) -> Vec<Win> {
             sort,
         })
     };
-    let ports = some(Sort::Port, freed.ports.len(), "port free again", "ports free again");
+    let ports = some(Sort::Process, freed.ports.len(), "port free again", "ports free again");
     // Less than a megabyte is not worth a word.
     let memory = (freed.memory >= 1 << 20).then(|| Win {
         number: bytes(freed.memory),
         words: "of memory back",
         which: None,
-        sort: Sort::Memory,
+        sort: Sort::Process,
     });
     let room = freed.disk.parts(cfg!(windows)).into_iter().map(|(size, place)| Win {
         number: bytes(size.bytes),
         words: if place == "inside Docker" { "free inside Docker" } else { "of disk space back" },
         which: size.at_least.then(|| "or more, not all was measured".into()),
-        sort: Sort::Disk,
+        sort: Sort::Volume,
     });
     let rest = [
         some(Sort::Worktree, freed.worktrees, "worktree gone", "worktrees gone"),
@@ -94,18 +84,13 @@ pub fn cards(wins: &[Win], theme: &Theme) -> impl IntoElement + use<> {
         .role(Role::List)
         .aria_label("What you got back")
         .grid()
-        .grid_cols(most.min(wins.len().max(1)) as u16)
+        .grid_cols(most.min(wins.len()) as u16)
         .gap(px(10.))
         .children(wins.iter().enumerate().map(|(ix, win)| card(ix, win, theme)))
 }
 
 fn card(ix: usize, win: &Win, theme: &Theme) -> impl IntoElement + use<> {
-    let (shape, colors) = match win.sort {
-        Sort::Worktree => (Icon::Worktree, theme.worktree),
-        Sort::Process | Sort::Port | Sort::Memory => (Icon::Process, theme.process),
-        Sort::Container => (Icon::Container, theme.container),
-        Sort::Volume | Sort::Disk => (Icon::Volume, theme.volume),
-    };
+    let (shape, colors) = look(win.sort, theme);
     art::card(theme)
         .id(("win", ix))
         .role(Role::ListItem)

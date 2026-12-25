@@ -10,7 +10,7 @@ use gpui::{
 use leftovers::model::{Agent, Status};
 
 use super::{
-    MainView,
+    MainView, art,
     assets::Icon,
     controls::{icon, inner_ring, tip},
     keys::{Dismiss, Down, First, Last, Left, Up},
@@ -22,7 +22,7 @@ use super::{
 };
 use crate::{
     format::{full_date, short_age, time_ago},
-    items::{Item, Kind, agent_label, status_label},
+    items::{Item, Kind, Sort, agent_label, status_label},
 };
 
 pub(super) const TILE: Pixels = px(38.);
@@ -38,7 +38,7 @@ pub(super) fn height(theme: &Theme) -> Pixels {
 }
 
 /// Whether the rows above and below are selected too, so all look like one.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub(super) struct Joined {
     pub above: bool,
     pub below: bool,
@@ -94,7 +94,7 @@ impl MainView {
         let row = div()
             .id(id.clone())
             .role(Role::Button)
-            .aria_label(spoken(&item, now, is_exposed(&item)))
+            .aria_label(spoken(&item, now))
             .aria_expanded(open)
             .debug_selector({
                 let id = item.id.clone();
@@ -245,9 +245,8 @@ pub(super) fn leaving(item: &Item, now: i64, theme: &Theme) -> Div {
 
 /// The icon of the type, which is a check box as soon as the mouse is near.
 fn tile(item: &Item, selected: bool, near: bool, theme: &Theme) -> gpui::Stateful<Div> {
-    let [ground, ink] = kind_colors(&item.kind, theme);
-    let shape = kind_icon(&item.kind);
-    let (tick_ground, tick) = tick_colors(theme);
+    let (shape, [ground, ink]) = look(item.kind.sort(), theme);
+    let [tick_ground, tick] = art::marked(theme);
     div()
         .id("tile")
         .role(Role::CheckBox)
@@ -452,26 +451,13 @@ fn pill(item: &Item, now: i64, alive: bool, theme: &Theme) -> impl IntoElement +
         )
 }
 
-/// The tile of a selected row, and its tick.
-fn tick_colors(theme: &Theme) -> (Hsla, Hsla) {
-    if theme.is_dark() { (theme.done, theme.done_ink) } else { (theme.ink, theme.done) }
-}
-
-fn kind_colors(kind: &Kind, theme: &Theme) -> [Hsla; 2] {
-    match kind {
-        Kind::Worktree(_) => theme.worktree,
-        Kind::Process { .. } => theme.process,
-        Kind::Container(_) => theme.container,
-        Kind::Volume(_) => theme.volume,
-    }
-}
-
-pub(super) fn kind_icon(kind: &Kind) -> Icon {
-    match kind {
-        Kind::Worktree(_) => Icon::Worktree,
-        Kind::Process { .. } => Icon::Process,
-        Kind::Container(_) => Icon::Container,
-        Kind::Volume(_) => Icon::Volume,
+/// The icon of a type, and the ground and ink of its tile.
+pub(super) fn look(sort: Sort, theme: &Theme) -> (Icon, [Hsla; 2]) {
+    match sort {
+        Sort::Worktree => (Icon::Worktree, theme.worktree),
+        Sort::Process => (Icon::Process, theme.process),
+        Sort::Container => (Icon::Container, theme.container),
+        Sort::Volume => (Icon::Volume, theme.volume),
     }
 }
 
@@ -499,9 +485,9 @@ fn short_reason(item: &Item) -> &str {
     let age = |rest: &str| {
         let mut words = rest.split(' ');
         let count = words.next().is_some_and(|count| count.parse::<u32>().is_ok());
-        let unit = words.next().is_some_and(|unit| {
-            ["minute", "hour", "day", "year"].contains(&unit.trim_end_matches('s'))
-        });
+        let unit = words
+            .next()
+            .is_some_and(|unit| ["minute", "hour", "day"].contains(&unit.trim_end_matches('s')));
         count && unit && words.next().is_none()
     };
     [", idle ", ", running "]
@@ -529,21 +515,15 @@ fn written(item: &Item) -> String {
     }
 }
 
-fn spoken(item: &Item, now: i64, exposed: bool) -> String {
-    let kind = match &item.kind {
-        Kind::Worktree(_) => "worktree",
-        Kind::Process { .. } => "process",
-        Kind::Container(_) => "container",
-        Kind::Volume(_) => "volume",
-    };
+fn spoken(item: &Item, now: i64) -> String {
     let ports: Vec<String> = item.ports.iter().map(ToString::to_string).collect();
     [
         status_label(item.status).to_owned(),
-        format!("{kind} {}", visible(&item.name)),
+        format!("{} {}", item.kind.sort().one(), visible(&item.name)),
         beside_name(item).unwrap_or_default(),
         visible(&item.reason),
         if ports.is_empty() { String::new() } else { format!("port {}", ports.join(", ")) },
-        if exposed { "open to your network".into() } else { String::new() },
+        if is_exposed(item) { "open to your network".into() } else { String::new() },
         agent_label(item.agent).to_owned(),
         item.at
             .map(|at| format!("{} {}", date_means(item).to_lowercase(), time_ago(at, now)))
