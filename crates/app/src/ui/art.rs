@@ -14,14 +14,10 @@ use super::{
     theme::{RADIUS, RADIUS_CARD, Theme},
 };
 
-pub fn dark(theme: &Theme) -> bool {
-    theme.ink.l > 0.5
-}
-
 /// The soft shadow under a card.
 pub fn lift(theme: &Theme) -> Vec<BoxShadow> {
-    let ink: Hsla = if dark(theme) { gpui::black() } else { rgb(0x1a3542).into() };
-    let [near, far] = if dark(theme) { [0.35, 0.12] } else { [0.10, 0.06] };
+    let ink: Hsla = if theme.is_dark() { gpui::black() } else { rgb(0x1a3542).into() };
+    let [near, far] = if theme.is_dark() { [0.35, 0.12] } else { [0.10, 0.06] };
     let shadow =
         |y, blur, alpha| BoxShadow::new(px(0.), px(y), ink.opacity(alpha)).blur_radius(px(blur));
     vec![shadow(1., 2., near), shadow(6., 20., far)]
@@ -55,12 +51,12 @@ pub fn tile_around(what: impl IntoElement) -> Div {
 
 /// Ground and mark of what is ticked or switched on.
 pub fn marked(theme: &Theme) -> [Hsla; 2] {
-    if dark(theme) { [theme.done, theme.done_ink] } else { [theme.ink, theme.done] }
+    if theme.is_dark() { [theme.done, theme.done_ink] } else { [theme.ink, theme.done] }
 }
 
 /// Behind the yellow that shows how far it is.
 pub fn track(theme: &Theme) -> Hsla {
-    if dark(theme) { gpui::black().opacity(0.45) } else { theme.ink }
+    if theme.is_dark() { gpui::black().opacity(0.45) } else { theme.ink }
 }
 
 /// A tile that says it is done, and pops as it appears.
@@ -68,18 +64,9 @@ pub fn track(theme: &Theme) -> Hsla {
 pub fn tick(t: f32, theme: &Theme) -> Div {
     let t = motion::land(t).max(0.);
     let [ink, ground] = theme.worktree;
-    let ink = if dark(theme) { ink } else { gpui::white() };
-    div().flex().flex_none().items_center().justify_center().size(px(38.)).child(
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(38. * t))
-            .rounded(RADIUS * t)
-            .bg(ground)
-            .child(icon(Icon::Check, ink).size(px(20. * t))),
-    )
+    let ink = if theme.is_dark() { ink } else { gpui::white() };
+    let mark = tile_around(icon(Icon::Check, ink).size(px(20. * t)));
+    tile_around(mark.size(px(38. * t)).rounded(RADIUS * t).bg(ground))
 }
 
 /// Draws in units of its own, placed and scaled into the window.
@@ -174,9 +161,8 @@ impl<'a> Pen<'a> {
             return;
         }
         let mut path = PathBuilder::fill();
-        let tips = [(0., -1.), (1., 0.), (0., 1.), (-1., 0.)];
         path.move_to(self.spot((x, y - radius)));
-        for (right, down) in [tips[1], tips[2], tips[3], tips[0]] {
+        for (right, down) in [(1., 0.), (0., 1.), (-1., 0.), (0., -1.)] {
             path.curve_to(self.spot((x + right * radius, y + down * radius)), self.spot((x, y)));
         }
         path.close();
@@ -231,7 +217,7 @@ fn burst(pen: &mut Pen, width: f32, t: f32, colors: &[Hsla]) {
         // The same for every burst, and spread well enough.
         let chance = |salt: f32| ((ix as f32 * 12.9898 + salt).sin() * 43758.547).fract().abs();
         let (side, up, turn, weight) = (chance(1.), chance(2.), chance(3.), chance(4.));
-        let out = 1. - (1. - t).powi(3);
+        let out = motion::ease_out(t);
         let x = width * (0.5 + (side - 0.5) * (0.15 + 0.8 * out));
         // Not all as fast, or they would come down as one line.
         let y = 130. - (20. + 150. * up) * out + (190. + 230. * weight) * t * t;
@@ -284,7 +270,7 @@ pub fn fridge(
 }
 
 fn draw_fridge(pen: &mut Pen, scene: Scene, t: f32, theme: &Theme) {
-    let dark = theme.ink.l > 0.5;
+    let dark = theme.is_dark();
     let color = |light: u32, night: u32| -> Hsla { rgb(if dark { night } else { light }).into() };
     let (shell, side) = (color(0x9ccbf0, 0x5b93c2), color(0x6fabdd, 0x3f719b));
     let (inner, warm) = (color(0xffffff, 0xe9f1f4), color(0xffeeb0, 0xffe494));
@@ -438,7 +424,7 @@ pub fn looked_for(theme: &Theme) -> impl IntoElement + Styled + use<> {
         |_, _, _| {},
         move |bounds, (), window, _| {
             let mut pen = Pen::new(bounds, 1., window);
-            let shadow = gpui::black().opacity(if dark(&theme) { 0.25 } else { 0.06 });
+            let shadow = gpui::black().opacity(if theme.is_dark() { 0.25 } else { 0.06 });
             let rows =
                 [(34., 6., theme.worktree), (20., 50., theme.process), (34., 94., theme.volume)];
             for (x, y, [ground, ink]) in rows {
