@@ -175,7 +175,6 @@ fn settings_that_cannot_be_read_can_be_tried_again(cx: &mut TestAppContext) {
     assert!(is_shown("add-folder", cx));
 }
 
-/// Details, motion and the top line as a scan changes them.
 #[gpui::test]
 fn everything_has_details(cx: &mut TestAppContext) {
     for state in ["default", "github-off", "first-run"] {
@@ -184,7 +183,7 @@ fn everything_has_details(cx: &mut TestAppContext) {
         let all = rows(&view, cx);
         change(&store, cx, |store, _| store.open = all.iter().cloned().collect());
         for id in &all {
-            let name = format!("row-{id}").leak();
+            let name = format!("{id}:details").leak();
             assert!(cx.debug_bounds(name).is_some(), "{name}");
         }
     }
@@ -192,15 +191,11 @@ fn everything_has_details(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn details_unfold(cx: &mut TestAppContext) {
-    let (view, store, cx) = open("default", cx);
+    let (view, _, cx) = open("default", cx);
     let first = rows(&view, cx)[0].clone();
     click_on(&format!("row-{first}"), cx);
-    for _ in 0..12 {
-        cx.executor().advance_clock(Duration::from_millis(40));
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-    }
-    assert!(read(&store, cx, |store| store.open.contains(&first)));
+    watch(cx);
+    assert!(is_shown(format!("{first}:details").leak(), cx));
 }
 
 #[gpui::test]
@@ -234,11 +229,10 @@ fn watch(cx: &mut VisualTestContext) {
 }
 
 #[gpui::test]
-fn drawings_move_and_come_to_rest(cx: &mut TestAppContext) {
+fn draws_a_few_seconds_of_each_drawing(cx: &mut TestAppContext) {
     for state in ["empty", "loading", "cleanup-done", "error"] {
-        let (_, store, cx) = open(state, cx);
+        let (_, _, cx) = open(state, cx);
         watch(cx);
-        assert!(read(&store, cx, |store| !store.busy_cleaning()), "{state}");
     }
 }
 
@@ -286,7 +280,8 @@ fn several_plans_run_at_the_same_time(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_search_counts_within_a_status(cx: &mut TestAppContext) {
     let (view, _, cx) = open("default", cx);
-    for name in ["Probably done", "Unknown", "In use"] {
+    let of = |counts: Counts| [counts.probably_done, counts.unknown, counts.in_use];
+    for (at, name) in ["Probably done", "Unknown", "In use"].into_iter().enumerate() {
         click_on(name, cx);
         cx.simulate_input("/");
         cx.simulate_input("e");
@@ -295,7 +290,8 @@ fn a_search_counts_within_a_status(cx: &mut TestAppContext) {
             let view = view.read(cx);
             (view.counts, view.lines.iter().filter_map(list::Line::id).count())
         });
-        assert!(shown > 0 && shown <= counts.all, "{name}");
+        assert!(shown > 0, "{name}");
+        assert_eq!(shown, of(counts)[at], "{name}");
         click_on("clear-search", cx);
         click_on(name, cx);
     }

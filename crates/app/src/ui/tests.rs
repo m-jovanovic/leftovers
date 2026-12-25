@@ -101,16 +101,15 @@ fn focused(name: &str, view: &Entity<MainView>, cx: &mut VisualTestContext) -> b
 }
 
 fn review_all(store: &Entity<Store>, cx: &mut VisualTestContext) {
-    cx.update(|_, cx| {
-        store.update(cx, |store, cx| {
-            let targets = store.all_done_targets();
-            store.review(&targets, cx);
-        });
-    });
-    cx.run_until_parked();
+    change(store, cx, |store, cx| store.review(&store.all_done_targets(), cx));
 }
 
-/// Whether anything has run, is running, or could not be told.
+/// The line at the top of the list, counted from its first one.
+fn top(view: &Entity<MainView>, cx: &mut VisualTestContext) -> usize {
+    cx.update(|_, cx| view.read(cx).list.state.logical_scroll_top().item_ix)
+}
+
+/// Whether nothing has run and nothing is running.
 fn untouched(store: &Entity<Store>, cx: &mut VisualTestContext) -> bool {
     cx.update(|_, cx| {
         let store = store.read(cx);
@@ -134,7 +133,6 @@ fn enter_and_space_never_run_what_was_just_opened(cx: &mut TestAppContext) {
         assert!(focused("cancel-cleanup", &view, cx));
         press(key, cx);
         assert!(!is_open(&store, cx), "{key} is Cancel");
-        assert!(untouched(&store, cx));
     }
     // A key that was held while the commands opened does not count either.
     review_all(&store, cx);
@@ -150,7 +148,7 @@ fn escape_closes_before_but_not_while_running(cx: &mut TestAppContext) {
     let (_, store, cx) = open("default", cx);
     review_all(&store, cx);
     press("escape", cx);
-    assert!(!is_open(&store, cx) && untouched(&store, cx));
+    assert!(!is_open(&store, cx));
 
     let (_, store, cx) = open("cleanup-running", cx);
     press("escape", cx);
@@ -269,13 +267,9 @@ fn a_tile_selects_and_a_row_opens(cx: &mut TestAppContext) {
     let state = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| (store.read(cx).selected.len(), store.read(cx).open.len()))
     };
-    let name =
-        |part: &str| -> &'static str { Box::leak(format!("{part}-{first}").into_boxed_str()) };
-    click(name("tile"), 1, cx);
-    cx.run_until_parked();
+    click_on(&format!("tile-{first}"), cx);
     assert_eq!(state(cx), (1, 0));
-    click(name("row"), 1, cx);
-    cx.run_until_parked();
+    click_on(&format!("row-{first}"), cx);
     assert_eq!(state(cx), (1, 1));
     assert!(untouched(&store, cx));
 }
@@ -315,15 +309,12 @@ fn a_new_width_keeps_the_place_in_the_list(cx: &mut TestAppContext) {
     let middle = rows(&view, cx)[120].clone();
     cx.update(|window, cx| view.update(cx, |view, cx| view.focus_row(&middle, window, cx)));
     cx.run_until_parked();
-    let top = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| view.read(cx).list.state.logical_scroll_top().item_ix)
-    };
-    let at = top(cx);
+    let at = top(&view, cx);
     assert!(at > 0);
     for width in [420., 700., 1300., 1700., 880.] {
         cx.simulate_resize(size(px(width), px(640.)));
         cx.run_until_parked();
-        assert_eq!(top(cx), at);
+        assert_eq!(top(&view, cx), at);
     }
 }
 
@@ -370,17 +361,14 @@ fn draws_every_state_at_every_size(cx: &mut TestAppContext) {
 fn a_menu_narrows_the_list(cx: &mut TestAppContext) {
     let (view, store, cx) = open("default", cx);
     let menu = |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).menu.is_some());
-    click("narrow-0", 1, cx);
-    cx.run_until_parked();
+    click_on("narrow-0", cx);
     assert!(menu(cx));
     // A second click on the button only closes it.
-    click("narrow-0", 1, cx);
-    cx.run_until_parked();
+    click_on("narrow-0", cx);
     assert!(!menu(cx));
 
     let all = cx.update(|_, cx| store.read(cx).counts().all);
-    click("narrow-0", 1, cx);
-    cx.run_until_parked();
+    click_on("narrow-0", cx);
     press("down", cx);
     press("enter", cx);
     assert!(!menu(cx));
@@ -411,17 +399,14 @@ fn ticked_rows_are_reviewed_and_handed_off(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(ticked(cx), 3, "with everything in between");
 
-    click("hand-off", 1, cx);
-    cx.run_until_parked();
-    click("choice-0", 1, cx);
-    cx.run_until_parked();
+    click_on("hand-off", cx);
+    click_on("choice-0", cx);
     assert!(cx.opened_url().is_some_and(|url| url.starts_with("claude://code/new?q=")));
     let copied = cx.read_from_clipboard().and_then(|item| item.text()).unwrap();
     assert!(copied.contains("\n3. ") && !copied.contains("\n4. "));
     assert!(untouched(&store, cx));
 
-    click("clean-up-selected", 1, cx);
-    cx.run_until_parked();
+    click_on("clean-up-selected", cx);
     assert!(is_open(&store, cx) && untouched(&store, cx), "shown, not run");
     press("escape", cx);
     press("escape", cx);

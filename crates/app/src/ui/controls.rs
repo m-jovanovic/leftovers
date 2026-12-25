@@ -168,7 +168,8 @@ pub struct Tip(SharedString);
 impl Render for Tip {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
-        div().pt(px(18.)).pl(px(8.)).child(
+        let name = format!("tip: {}", self.0);
+        div().debug_selector(|| name).pt(px(18.)).pl(px(8.)).child(
             div()
                 .px(px(8.))
                 .py(px(4.))

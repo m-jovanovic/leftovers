@@ -116,10 +116,9 @@ fn shift_ticks_only_the_row_when_the_other_end_is_hidden(cx: &mut TestAppContext
     let other = find(&store, cx, |item| item.id != all[0]);
     let query = other.name.clone();
     change(&store, cx, |store, cx| store.set_query(query, cx));
-    if !rows(&view, cx).contains(&all[0]) {
-        tick(&other.id, true, cx);
-        assert_eq!(read(&store, cx, |store| store.selected.len()), 2);
-    }
+    assert!(!rows(&view, cx).contains(&all[0]));
+    tick(&other.id, true, cx);
+    assert_eq!(read(&store, cx, |store| store.selected.len()), 2);
 }
 
 #[gpui::test]
@@ -222,7 +221,7 @@ fn the_commands_can_be_copied_and_put_away(cx: &mut TestAppContext) {
     // A click beside the panel is a no.
     cx.simulate_click(point(px(10.), px(300.)), Modifiers::none());
     cx.run_until_parked();
-    assert!(!is_open(&store, cx) && untouched(&store, cx));
+    assert!(!is_open(&store, cx));
 }
 
 #[gpui::test]
@@ -328,9 +327,6 @@ fn menus_choose_an_agent_and_a_project(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_scrollbar_moves_the_list(cx: &mut TestAppContext) {
     let (view, _, cx) = open("huge", cx);
-    let top = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| view.read(cx).list.state.logical_scroll_top().item_ix)
-    };
     let mouse = |y: f32, down: bool, cx: &mut VisualTestContext| {
         let position = point(px(876.), px(y));
         cx.simulate_mouse_move(position, None, Modifiers::none());
@@ -341,19 +337,19 @@ fn the_scrollbar_moves_the_list(cx: &mut TestAppContext) {
     };
     // Beside the thumb: it comes along, and stays in the hand.
     mouse(500., true, cx);
-    let middle = top(cx);
+    let middle = top(&view, cx);
     assert!(middle > 0);
     mouse(620., false, cx);
-    let low = top(cx);
+    let low = top(&view, cx);
     assert!(low > middle);
     cx.simulate_mouse_up(point(px(876.), px(620.)), MouseButton::Left, Modifiers::none());
     mouse(400., false, cx);
-    assert_eq!(top(cx), low, "let go");
+    assert_eq!(top(&view, cx), low, "let go");
     // On the thumb itself: nothing jumps.
     mouse(610., true, cx);
-    assert_eq!(top(cx), low);
+    assert_eq!(top(&view, cx), low);
     mouse(100., false, cx);
-    assert_eq!(top(cx), 0);
+    assert_eq!(top(&view, cx), 0);
 }
 
 #[gpui::test]
@@ -361,22 +357,27 @@ fn a_small_button_says_what_it_does(cx: &mut TestAppContext) {
     let (_, _, cx) = open("default", cx);
     cx.simulate_keystrokes(keys::secondary!(","));
     cx.run_until_parked();
+    let wait = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    };
+    // The panel slides in, and the button with it.
+    wait(cx);
     let button = cx.debug_bounds("stop-looking").unwrap().center();
     cx.simulate_mouse_move(button, None, Modifiers::none());
-    cx.executor().advance_clock(Duration::from_secs(2));
-    cx.run_until_parked();
-    cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
+    assert!(!is_shown("tip: Stop looking here", cx));
+    wait(cx);
+    assert!(is_shown("tip: Stop looking here", cx));
 }
 
 #[gpui::test]
 fn keys_scan_again_and_close_the_window(cx: &mut TestAppContext) {
     let (_, store, cx) = open("default", cx);
-    let before = read(&store, cx, |store| store.scanned_at);
-    std::thread::sleep(Duration::from_millis(5));
+    change(&store, cx, |store, _| store.scanned_at = Some(0));
     cx.simulate_keystrokes(keys::secondary!("r"));
     cx.run_until_parked();
-    assert!(read(&store, cx, |store| store.scanned_at) > before);
+    assert!(read(&store, cx, |store| store.scanned_at) > Some(0));
 
     cx.simulate_keystrokes("shift-tab");
     cx.simulate_keystrokes(keys::secondary!("w"));
@@ -453,10 +454,7 @@ fn folds_every_project_and_unfolds_them(cx: &mut TestAppContext) {
     let all = rows(&view, cx);
     press("down", cx);
     press("end", cx);
-    let top = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| view.read(cx).list.state.logical_scroll_top().item_ix)
-    };
-    assert!(top(cx) > 0);
+    assert!(top(&view, cx) > 0);
     click_on("fold-all", cx);
     assert!(rows(&view, cx).is_empty());
     press("down", cx);

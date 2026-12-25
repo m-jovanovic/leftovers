@@ -12,7 +12,7 @@ use leftovers::model::{Agent, Status};
 use super::{
     MainView, art,
     assets::Icon,
-    controls::{icon, inner_ring, tip},
+    controls::{icon, inner_ring, named, tip},
     keys::{Dismiss, Down, First, Last, Left, Up},
     list::{CARD_INSET, Step},
     motion::{ease_out, progress, settling},
@@ -196,8 +196,7 @@ impl MainView {
         if share <= 0. {
             return None;
         }
-        let details = div()
-            .id(SharedString::from(format!("{}:details", item.id)))
+        let details = named(SharedString::from(format!("{}:details", item.id)))
             .role(Role::Group)
             .aria_label(format!("About {}", visible(&item.name)))
             .cursor_default()
