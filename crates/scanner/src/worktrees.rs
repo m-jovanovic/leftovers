@@ -4,6 +4,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
+    sync::OnceLock,
     time::UNIX_EPOCH,
 };
 
@@ -178,8 +179,9 @@ impl Listing {
                     self.path.display()
                 )),
             }
-            shared =
-                settings.ok().map(|git| Shared::new(git, &self.entries, has_remote_branches, ctx));
+            shared = settings.ok().map(|git| {
+                Shared::new(git, &self.entries, &self.common_dir, has_remote_branches, ctx)
+            });
         }
         let inside = self.inside(snapshot);
         // Only a merged pull request makes a difference between them, and only
@@ -437,16 +439,38 @@ struct Shared {
     git: Git,
     /// By HEAD commit. Empty when git could not tell for all of them.
     unpushed: HashMap<String, u32>,
+    /// Only read when the folder of a worktree is gone.
+    records: OnceLock<Result<Records, String>>,
+    /// By HEAD commit of the worktrees whose folder is gone. Empty when git could
+    /// not tell for all of them.
+    stranded: HashMap<String, u32>,
 }
 
 impl Shared {
-    fn new(git: Git, entries: &[Entry], has_remote_branches: bool, ctx: &Context) -> Self {
+    fn new(
+        git: Git,
+        entries: &[Entry],
+        common_dir: &Path,
+        has_remote_branches: bool,
+        ctx: &Context,
+    ) -> Self {
         let can_tell = has_remote_branches && git.config.has_remote;
         // Without its folder, a worktree is asked about other things.
-        let there = entries.iter().filter(|entry| can_tell && entry.path.is_dir());
-        let heads: Vec<&str> = there.filter_map(|entry| entry.head.as_deref()).collect();
-        let unpushed = git.unpushed_from(&heads).unwrap_or_default();
-        Self { ctx: *ctx, git, unpushed }
+        let (there, gone): (Vec<&Entry>, Vec<&Entry>) =
+            entries.iter().partition(|entry| entry.path.is_dir());
+        let heads = |entries: Vec<&'_ Entry>| -> Vec<String> {
+            entries.into_iter().filter_map(|entry| entry.head.clone()).collect()
+        };
+        let unpushed = match can_tell {
+            true => git.unpushed_from(&heads(there)).unwrap_or_default(),
+            false => HashMap::new(),
+        };
+        // Asked from the repository, whose HEAD is not that of a worktree.
+        let stranded = git
+            .also_for(common_dir)
+            .and_then(|git| git.stranded_from(&heads(gone)).ok())
+            .unwrap_or_default();
+        Self { ctx: *ctx, git, unpushed, records: OnceLock::new(), stranded }
     }
 }
 
@@ -472,7 +496,7 @@ fn look_at(
         }
         _ => {
             facts.folder_missing = true;
-            look_at_record(&mut facts, entry, common_dir);
+            look_at_record(&mut facts, entry, common_dir, shared);
             return facts;
         }
     };
@@ -545,31 +569,54 @@ fn look_at(
 }
 
 /// What the repository still holds of a worktree whose folder is gone.
-fn look_at_record(facts: &mut Facts, entry: &Entry, common_dir: &Path) {
-    let Some(git_dir) = facts.note("what is left of it", record_of(&entry.path, common_dir)) else {
-        return;
+fn look_at_record(facts: &mut Facts, entry: &Entry, common_dir: &Path, shared: Option<&Shared>) {
+    let record = match shared {
+        Some(shared) => record_of(&entry.path, shared.records.get_or_init(|| records(common_dir))),
+        None => record_of(&entry.path, &records(common_dir)),
     };
+    let Some(git_dir) = facts.note("what is left of it", record) else { return };
     facts.locked |= git_dir.join("locked").exists();
     facts.unfinished = unfinished(&git_dir);
     let id = git_dir.file_name().unwrap_or_default().to_string_lossy();
     if let Some(head) = &entry.head {
-        let left = Git::open(common_dir)
-            .and_then(|git| git.stranded_commits(&id, entry.branch.is_none(), head));
-        facts.left = facts.note("which commits it had", left);
+        let detached = entry.branch.is_none();
+        let known = shared.and_then(|shared| shared.stranded.get(head).copied());
+        facts.left = match known {
+            Some(commits) if git::never_left_a_commit(&git_dir, detached) => Some(commits),
+            _ => {
+                let left =
+                    Git::open(common_dir).and_then(|git| git.stranded_commits(&id, detached, head));
+                facts.note("which commits it had", left)
+            }
+        };
     }
 }
 
-/// Where the repository keeps its side of the worktree at `path`.
-fn record_of(path: &Path, common_dir: &Path) -> Result<PathBuf, String> {
-    let records = fs::read_dir(common_dir.join("worktrees")).map_err(|error| error.to_string())?;
-    let mut found = records.flatten().map(|record| record.path()).filter(|record| {
+/// The folders where a repository keeps its side of the worktrees, by the path
+/// of the worktree. More than one can name the same.
+type Records = HashMap<PathBuf, Vec<PathBuf>>;
+
+fn records(common_dir: &Path) -> Result<Records, String> {
+    let entries = fs::read_dir(common_dir.join("worktrees")).map_err(|error| error.to_string())?;
+    let entries: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    let paths = in_parallel(&entries, |record| {
         // It names the `.git` file in the worktree.
-        git::path_in(&record.join("gitdir")).is_ok_and(|link| {
-            record.join(link).parent().is_some_and(|folder| normalize(folder) == path)
-        })
+        let link = git::path_in(&record.join("gitdir")).ok()?;
+        record.join(link).parent().map(normalize)
     });
-    match (found.next(), found.next()) {
-        (Some(record), None) => Ok(record),
+    let mut records = Records::new();
+    for (record, path) in entries.into_iter().zip(paths) {
+        if let Some(path) = path {
+            records.entry(path).or_default().push(record);
+        }
+    }
+    Ok(records)
+}
+
+/// Where the repository keeps its side of the worktree at `path`.
+fn record_of(path: &Path, records: &Result<Records, String>) -> Result<PathBuf, String> {
+    match records.as_ref().map_err(String::clone)?.get(path).map(Vec::as_slice) {
+        Some([record]) => Ok(record.clone()),
         _ => Err("the repository has no single record of it".into()),
     }
 }

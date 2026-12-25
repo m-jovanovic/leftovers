@@ -35,6 +35,9 @@ const KEPT_VARIABLES: [&str; 4] =
 /// The most unpushed commits to go through for all worktrees at once.
 const MAX_COMMITS: usize = 10_000;
 
+/// What keeps commits once the worktree they were made in is gone.
+const KEPT: &[&str] = &["HEAD", "--branches", "--tags", "--remotes"];
+
 /// The most bytes to read in one worktree to compare files of Git LFS.
 const MAX_COMPARED: u64 = 1 << 30;
 
@@ -231,12 +234,27 @@ impl Git {
 
     /// The same for every one of `heads`, starting git once. An error when one
     /// of them is missing, or when there are too many commits to go through.
-    pub(crate) fn unpushed_from(&self, heads: &[&str]) -> Result<HashMap<String, u32>, String> {
+    pub(crate) fn unpushed_from(&self, heads: &[String]) -> Result<HashMap<String, u32>, String> {
+        self.commits_outside(heads, &["--remotes"])
+    }
+
+    /// What `stranded_commits` says of worktrees that never left a commit, for
+    /// every one of `heads`, starting git once. Fails like `unpushed_from`.
+    pub(crate) fn stranded_from(&self, heads: &[String]) -> Result<HashMap<String, u32>, String> {
+        self.commits_outside(heads, KEPT)
+    }
+
+    fn commits_outside(
+        &self,
+        heads: &[String],
+        kept: &[&str],
+    ) -> Result<HashMap<String, u32>, String> {
         let limit = format!("--max-count={MAX_COMMITS}");
         let mut parents: HashMap<String, Vec<String>> = HashMap::new();
         // Windows limits the length of a command.
         for some in heads.chunks(400) {
-            let which = [&["rev-list", "--parents", &limit], some, &["--not", "--remotes", "--"]];
+            let some: Vec<&str> = some.iter().map(String::as_str).collect();
+            let which = [&["rev-list", "--parents", &limit], &some[..], &["--not"], kept, &["--"]];
             let output = self.run(&which.concat())?;
             let commits = String::from_utf8_lossy(&output.stdout);
             if commits.lines().count() == MAX_COMMITS {
@@ -247,8 +265,8 @@ impl Git {
                 parents.insert(ids.next().unwrap_or_default(), ids.collect());
             }
         }
-        // Git lists every commit that is not pushed. So a HEAD that it left out
-        // is pushed, and any other has at least itself.
+        // Git lists every commit that is not kept. So a HEAD that it left out
+        // is kept, and any other has at least itself.
         let count = |head: &str| {
             let mut seen = HashSet::new();
             let mut next = vec![head];
@@ -261,7 +279,7 @@ impl Git {
             }
             seen.len() as u32
         };
-        Ok(heads.iter().map(|head| ((*head).to_owned(), count(head))).collect())
+        Ok(heads.iter().map(|head| (head.clone(), count(head))).collect())
     }
 
     /// Commits that were checked out here without a branch before moving on to
@@ -298,8 +316,8 @@ impl Git {
         let mut commits = 0;
         // Windows limits the length of a command.
         for some in left.chunks(400) {
-            let others = ["--not", "HEAD", "--branches", "--tags", "--remotes"];
-            commits += self.count_commits(&[&["--ignore-missing"], some, &others].concat())?;
+            let which = [&["--ignore-missing"], some, &["--not"], KEPT].concat();
+            commits += self.count_commits(&which)?;
         }
         Ok(commits)
     }
@@ -932,14 +950,14 @@ mod tests {
         let apart = repo.commit("apart", &[]);
         let heads = [&old, &pushed, &one, &two, &side, &merge, &apart, &one];
 
-        let found = repo.git.unpushed_from(&heads.map(String::as_str)).unwrap();
+        let found = repo.git.unpushed_from(&heads.map(String::clone)).unwrap();
         assert_eq!(heads.map(|id| found[id]), [0, 0, 1, 2, 1, 4, 1, 1]);
         for id in heads {
             assert_eq!(found[id], repo.git.count_commits(&[id, "--not", "--remotes"]).unwrap());
         }
         // Must not pass for pushed.
         let missing = "1234567890123456789012345678901234567890";
-        assert!(repo.git.unpushed_from(&[&one, missing]).is_err());
+        assert!(repo.git.unpushed_from(&[one, missing.into()]).is_err());
     }
 
     #[test]
@@ -959,9 +977,9 @@ mod tests {
         assert!(import.wait().unwrap().success());
 
         let head = repo.ask(&["rev-parse", "long"]);
-        assert!(repo.git.unpushed_from(&[&head]).is_err());
+        assert!(repo.git.unpushed_from(&[head]).is_err());
         let before = repo.ask(&["rev-parse", "long~1"]);
-        let found = repo.git.unpushed_from(&[&before]).unwrap();
+        let found = repo.git.unpushed_from(std::slice::from_ref(&before)).unwrap();
         assert_eq!(found[&before], MAX_COMMITS as u32 - 1);
     }
 

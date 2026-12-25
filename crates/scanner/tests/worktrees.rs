@@ -326,6 +326,43 @@ fn a_missing_folder_can_leave_commits_behind() {
 }
 
 #[test]
+fn each_missing_folder_is_judged_by_its_own_record() {
+    let sandbox = Sandbox::new();
+    let names = ["ahead", "left", "plain", "twice"];
+    let paths = names.map(|name| sandbox.worktree(name));
+    git(&paths[0], &["checkout", "-q", "--detach"]);
+    commit(&paths[0], "x\n");
+    // Commits that only its history still knows about.
+    git(&paths[1], &["checkout", "-q", "--detach"]);
+    commit(&paths[1], "y\n");
+    git(&paths[1], &["checkout", "-q", "--detach", "origin/main"]);
+    let records = sandbox.app.join(".git").join("worktrees");
+    let copy = records.join("copy");
+    fs::create_dir(&copy).unwrap();
+    for file in ["HEAD", "commondir", "gitdir"] {
+        fs::copy(records.join("twice").join(file), copy.join(file)).unwrap();
+    }
+    for path in &paths {
+        fs::remove_dir_all(path).unwrap();
+    }
+    let reasons = || -> Vec<String> {
+        sandbox.scan().worktrees.into_iter().map(|worktree| worktree.reason).collect()
+    };
+    let unclear = "Could not read what is left of it: the repository has no single record of it";
+    let stranded = "Folder is gone, with 1 commit on no branch";
+    let listed = "Folder is gone, but git still lists it";
+    assert_eq!(reasons(), [stranded, stranded, listed, unclear]);
+
+    // One commit that is lost does not hide what is known about the others.
+    let head = fs::read_to_string(records.join("ahead").join("HEAD")).unwrap();
+    let object = sandbox.app.join(".git").join("objects").join(&head[..2]);
+    fs::remove_file(object.join(head[2..].trim())).unwrap();
+    let found = reasons();
+    assert!(found[0].starts_with("Could not read which commits it had"), "{}", found[0]);
+    assert_eq!(found[1..], [stranded, listed, unclear]);
+}
+
+#[test]
 fn a_folder_that_lost_its_link_is_not_mistaken_for_the_checkout_around_it() {
     let sandbox = Sandbox::new();
     let path = sandbox.app.join(".claude").join("unlinked");

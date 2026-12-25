@@ -37,7 +37,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 #[test]
-fn a_scan_starts_git_once_for_each_worktree_and_a_cleanup_asks_everything() {
+fn a_scan_starts_git_rarely_and_a_cleanup_asks_everything() {
     let dir = tempfile::tempdir().unwrap();
     let root = normalize(dir.path());
     let app = root.join("app");
@@ -102,7 +102,7 @@ fn a_scan_starts_git_once_for_each_worktree_and_a_cleanup_asks_everything() {
     assert_eq!(repo.worktrees[0].status, Status::ProbablyDone);
     assert_eq!(count(&started(), "ls-files"), 1, "only one could be done");
     let path = repo.worktrees[0].path.clone();
-    let report = Report {
+    let mut report = Report {
         schema_version: SCHEMA_VERSION,
         scanned_at: now,
         duration_ms: 0,
@@ -117,11 +117,30 @@ fn a_scan_starts_git_once_for_each_worktree_and_a_cleanup_asks_everything() {
         other: Docker::default(),
         warnings: Vec::new(),
     };
-    let plan = plan(&report, &Target::Worktree(path.clone())).unwrap();
-    run(&plan, |_| ()).unwrap();
+    run(&plan(&report, &Target::Worktree(path.clone())).unwrap(), |_| ()).unwrap();
     assert!(!path.exists());
     let cleanup = started();
     for command in ["rev-list", "log", "status", "ls-files"] {
+        assert!(count(&cleanup, command) > 0, "{command} was not asked: {cleanup:#?}");
+    }
+
+    // However many folders are gone, the worktrees, the settings, the remote
+    // branches and the commits are each asked for once.
+    for worktree in &report.projects[0].worktrees[1..] {
+        fs::remove_dir_all(&worktree.path).unwrap();
+    }
+    let gone = scan_with(&app, &Snapshot::default(), &ctx, &[]).unwrap().worktrees;
+    assert_eq!(gone.len(), WORKTREES - 1);
+    for worktree in &gone {
+        assert_eq!(worktree.reason, "Folder is gone, but git still lists it");
+    }
+    let scan = started();
+    assert_eq!(scan.len(), 4, "{scan:#?}");
+    let target = Target::Worktree(gone[0].path.clone());
+    report.projects[0].worktrees = gone;
+    run(&plan(&report, &target).unwrap(), |_| ()).unwrap();
+    let cleanup = started();
+    for command in ["rev-list", "log"] {
         assert!(count(&cleanup, command) > 0, "{command} was not asked: {cleanup:#?}");
     }
 }
