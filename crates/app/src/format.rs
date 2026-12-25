@@ -3,16 +3,13 @@
 
 use std::path::Path;
 
-use jiff::{Timestamp, Zoned, tz::TimeZone};
+use jiff::{Timestamp, tz::TimeZone};
 use leftovers::disk::Size;
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 const YEAR: i64 = 365 * DAY;
-
-const MONTHS: [&str; 12] =
-    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// With a capital first letter.
 pub fn capital(words: &str) -> String {
@@ -58,17 +55,8 @@ pub fn time_ago(at: i64, now: i64) -> String {
 
 /// "14 Dec 2026, 09:05". Local time.
 pub fn full_date(at: i64) -> String {
-    let date = local(at);
-    let (day, month, year) = (date.day(), month(&date), date.year());
-    format!("{day} {month} {year}, {:02}:{:02}", date.hour(), date.minute())
-}
-
-fn local(at: i64) -> Zoned {
-    Timestamp::from_millisecond(at).unwrap_or_default().to_zoned(TimeZone::system())
-}
-
-fn month(date: &Zoned) -> &'static str {
-    MONTHS[date.month() as usize - 1]
+    let date = Timestamp::from_millisecond(at).unwrap_or_default().to_zoned(TimeZone::system());
+    date.strftime("%-d %b %Y, %H:%M").to_string()
 }
 
 /// "1.2 GB", or "at least 1.2 GB".
@@ -168,6 +156,11 @@ mod tests {
     #[test]
     fn dates_in_full() {
         assert_eq!(full_date(at(2026, 1, 2, 9, 5)), "2 Jan 2026, 09:05");
+        for (m, name) in (1..).zip([
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ]) {
+            assert_eq!(full_date(at(2026, m, 14, 19, 45)), format!("14 {name} 2026, 19:45"));
+        }
         // Out of range must not panic.
         full_date(i64::MAX);
     }
