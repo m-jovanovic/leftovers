@@ -204,7 +204,7 @@ impl MainView {
             .opacity(share)
             // Under the words, not under the tile.
             .when(!theme.size.narrow(), |panel| panel.pl(px(46.)))
-            .child(self.details(item, theme, window, cx));
+            .child(self.details(item, theme, cx));
         if share >= 1. {
             return Some(details.into_any_element());
         }

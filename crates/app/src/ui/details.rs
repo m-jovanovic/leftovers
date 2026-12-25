@@ -1,8 +1,6 @@
 //! What is known about one thing, and what can be done with it.
 
-use gpui::{
-    AnyElement, Context, Div, FontWeight, Role, SharedString, Window, canvas, div, prelude::*, px,
-};
+use gpui::{AnyElement, Context, Div, FontWeight, Role, SharedString, canvas, div, prelude::*, px};
 use leftovers::model::{Agent, Container, Port, Process, PullRequest, Status, Volume, Worktree};
 
 use super::{
@@ -33,30 +31,25 @@ enum Value {
     /// Each on a line of its own.
     Lines(Vec<String>),
     Code(String),
-    Command(String),
     Path(String),
 }
 
 impl Value {
     /// Paths, commands and names get a ground of their own and can be copied.
     fn in_a_block(&self) -> bool {
-        matches!(self, Self::Code(_) | Self::Command(_) | Self::Path(_))
+        matches!(self, Self::Code(_) | Self::Path(_))
     }
 
     fn raw(&self) -> String {
         match self {
-            Self::Text(text) | Self::Code(text) | Self::Command(text) | Self::Path(text) => {
-                text.clone()
-            }
+            Self::Text(text) | Self::Code(text) | Self::Path(text) => text.clone(),
             Self::Lines(lines) => lines.join("\n"),
         }
     }
 
     fn spoken(&self) -> String {
         match self {
-            Self::Text(text) | Self::Code(text) | Self::Command(text) | Self::Path(text) => {
-                visible(text)
-            }
+            Self::Text(text) | Self::Code(text) | Self::Path(text) => visible(text),
             Self::Lines(lines) => {
                 lines.iter().map(|line| visible(line)).collect::<Vec<_>>().join("; ")
             }
@@ -158,7 +151,7 @@ fn about_process(p: &Process, now: i64) -> Vec<Fact> {
     let mut facts = vec![folder(&p.cwd, p.folder_missing)];
     // Not known until the first scan is done: it is not kept on the disk.
     if !p.command.is_empty() {
-        facts.insert(0, wide("Command", Value::Command(p.command.clone())));
+        facts.insert(0, wide("Command", Value::Code(p.command.clone())));
     }
     if !p.ports.is_empty() {
         facts.push(wide(
@@ -227,7 +220,6 @@ impl MainView {
         &mut self,
         item: &Item,
         theme: &Theme,
-        _: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let store = self.store.read(cx);
@@ -306,7 +298,7 @@ impl MainView {
             .p(px(6.))
             .rounded(px(9.))
             .hover(move |style| style.bg(press))
-            .focus_visible(ring(theme, ground(theme)))
+            .focus_visible(ring(theme, theme.ground))
             .on_click(cx.listener(move |this, _, _, cx| this.copy(name.clone(), raw.clone(), cx)))
             .child(
                 icon(if copied { Icon::Check } else { Icon::Copy }, theme.ink_soft).size(px(14.)),
@@ -318,7 +310,7 @@ impl MainView {
                 .items_start()
                 .gap(px(8.))
                 .rounded(RADIUS)
-                .bg(ground(theme))
+                .bg(theme.ground)
                 .pl(px(12.))
                 .pr(px(4.))
                 .py(px(4.))
@@ -455,11 +447,6 @@ pub(super) fn in_view(focus: &gpui::FocusHandle) -> AnyElement {
     .into_any_element()
 }
 
-/// Behind what a terminal would show.
-fn ground(theme: &Theme) -> gpui::Hsla {
-    theme.ground
-}
-
 fn term(term: &'static str, theme: &Theme) -> Div {
     div()
         .text_size(SIZE_SMALL)
@@ -478,7 +465,6 @@ fn draw(fact: Fact, theme: &Theme) -> impl IntoElement + use<> {
     let value = match &fact.value {
         Value::Lines(lines) => div().children(lines.iter().map(|line| div().child(visible(line)))),
         Value::Code(code) => div().font_family(CODE).text_size(SIZE_SMALL).child(visible(code)),
-        Value::Command(command) => code_words(command),
         Value::Path(path) => code_path(path),
         Value::Text(text) => div().child(visible(text)),
     };
