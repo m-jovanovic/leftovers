@@ -132,31 +132,39 @@ pub struct Choices {
 }
 
 /// `all` decides which choices there are, `found` how many each one shows.
+/// Goes through each of them once, however many projects there are.
 pub fn choices(all: &[Group], found: &[Group], narrow: &Narrow) -> Choices {
-    let count = |narrow: Narrow| -> usize {
-        found
-            .iter()
-            .map(|group| group.items.iter().filter(|item| narrow.keeps(item, group)).count())
-            .sum()
-    };
-    let exists = |test: &dyn Fn(&Item) -> bool| all.iter().flat_map(|group| &group.items).any(test);
-    let agents = [Agent::ClaudeCode, Agent::Codex, Agent::Cursor, Agent::Unknown];
+    let (mut sorts, mut agents, mut projects) = (HashMap::new(), HashMap::new(), HashMap::new());
+    for item in all.iter().flat_map(|group| &group.items) {
+        sorts.insert(item.kind.sort(), 0);
+        agents.insert(item.agent, 0);
+    }
+    let any_sort = Narrow { sort: None, ..narrow.clone() };
+    let any_agent = Narrow { agent: None, ..narrow.clone() };
+    let any_project = Narrow { project: None, ..narrow.clone() };
+    for group in found {
+        let mut here = 0;
+        for item in &group.items {
+            if any_sort.keeps(item, group) {
+                sorts.entry(item.kind.sort()).and_modify(|count| *count += 1);
+            }
+            if any_agent.keeps(item, group) {
+                agents.entry(item.agent).and_modify(|count| *count += 1);
+            }
+            here += usize::from(any_project.keeps(item, group));
+        }
+        *projects.entry(&group.path).or_default() += here;
+    }
     Choices {
-        sorts: Sort::ALL
+        sorts: Sort::ALL.into_iter().filter_map(|sort| Some((sort, *sorts.get(&sort)?))).collect(),
+        agents: [Agent::ClaudeCode, Agent::Codex, Agent::Cursor, Agent::Unknown]
             .into_iter()
-            .filter(|sort| exists(&|item| item.kind.sort() == *sort))
-            .map(|sort| (sort, count(Narrow { sort: Some(sort), ..narrow.clone() })))
-            .collect(),
-        agents: agents
-            .into_iter()
-            .filter(|agent| exists(&|item| item.agent == *agent))
-            .map(|agent| (agent, count(Narrow { agent: Some(agent), ..narrow.clone() })))
+            .filter_map(|agent| Some((agent, *agents.get(&agent)?)))
             .collect(),
         projects: all
             .iter()
             .map(|group| {
-                let project = Some(group.path.clone());
-                let count = count(Narrow { project, ..narrow.clone() });
+                let count = projects.get(&group.path).copied().unwrap_or(0);
                 (group.path.clone(), group.name.clone(), count)
             })
             .collect(),
@@ -649,5 +657,87 @@ mod tests {
             [["busy", "live"], ["quiet", "a"]]
         );
         assert_eq!(names(&filter_by_status(&groups, Filter::All)), names(&groups));
+    }
+
+    /// What `choices` has to give, with a pass over the list for every choice.
+    fn slow_choices(all: &[Group], found: &[Group], narrow: &Narrow) -> Choices {
+        let count = |narrow: Narrow| {
+            let kept =
+                |group: &Group| group.items.iter().filter(|i| narrow.keeps(i, group)).count();
+            found.iter().map(kept).sum()
+        };
+        let exists = |test: &dyn Fn(&Item) -> bool| all.iter().any(|g| g.items.iter().any(test));
+        let mut choices = Choices::default();
+        for sort in Sort::ALL {
+            if exists(&|item| item.kind.sort() == sort) {
+                let count = count(Narrow { sort: Some(sort), ..narrow.clone() });
+                choices.sorts.push((sort, count));
+            }
+        }
+        for agent in AGENTS {
+            if exists(&|item| item.agent == agent) {
+                let count = count(Narrow { agent: Some(agent), ..narrow.clone() });
+                choices.agents.push((agent, count));
+            }
+        }
+        for group in all {
+            let count = count(Narrow { project: Some(group.path.clone()), ..narrow.clone() });
+            choices.projects.push((group.path.clone(), group.name.clone(), count));
+        }
+        choices
+    }
+
+    const AGENTS: [Agent; 4] = [Agent::ClaudeCode, Agent::Codex, Agent::Cursor, Agent::Unknown];
+
+    /// A made-up list, the same one every time for the same seed.
+    fn made_up(mut seed: u64) -> Vec<Group> {
+        let (sorts, agents) = (1 + seed % 4, 1 + seed / 4 % 4);
+        let mut pick = |below: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % below
+        };
+        let mut projects = Vec::new();
+        for at in 0..pick(9) {
+            let mut project = project(&format!("p{at}"), vec![], vec![]);
+            for n in 0..pick(12) {
+                let status = [ProbablyDone, Unknown, InUse][pick(3) as usize];
+                let agent = AGENTS[pick(agents) as usize];
+                let name = &format!("{at}-{n}");
+                let docker = &mut project.docker;
+                match pick(sorts) {
+                    0 => project.worktrees.push(Worktree { agent, ..worktree(name, status) }),
+                    1 => project.processes.push(Process { agent, ..process(n as u32, status) }),
+                    2 => docker.containers.push(Container { agent, ..container(name, status) }),
+                    _ => docker.volumes.push(Volume { agent, ..volume(name, status) }),
+                }
+            }
+            projects.push(project);
+        }
+        let other = projects.pop().map(|project| project.docker).unwrap_or_default();
+        group_report(&Report { other, ..report(projects) })
+    }
+
+    #[test]
+    fn choices_are_the_same_as_counted_one_by_one() {
+        for seed in 0..48 {
+            let all = made_up(seed);
+            let mut projects = vec![None, Some(None), Some(Some("/not/there".into()))];
+            projects.extend(all.iter().map(|group| Some(group.path.clone())));
+            for query in ["", "1", "p2", "claude", "postgres", "in use", "nowhere"] {
+                let found = search(&all, query);
+                for sort in Sort::ALL.map(Some).into_iter().chain([None]) {
+                    for agent in AGENTS.map(Some).into_iter().chain([None]) {
+                        for project in &projects {
+                            let narrow = Narrow { sort, agent, project: project.clone() };
+                            assert_eq!(
+                                choices(&all, &found, &narrow),
+                                slow_choices(&all, &found, &narrow),
+                                "list {seed}, {query:?}, {narrow:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }
