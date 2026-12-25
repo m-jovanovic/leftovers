@@ -9,8 +9,6 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-/// The same folder as the first release used, so that nobody loses settings.
-const FOLDER: &str = "tech.milanjovanovic.leftovers";
 const FILE_NAME: &str = "settings.json";
 const MAX_HOURS: u32 = 24 * 365;
 
@@ -31,10 +29,11 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
+        let limits = leftovers::model::Limits::default();
         Self {
             roots: Vec::new(),
-            worktree_idle_hours: 72,
-            process_age_hours: 24,
+            worktree_idle_hours: limits.worktree_idle_hours,
+            process_age_hours: limits.process_age_hours,
             github: false,
             updates: true,
             folded: BTreeSet::new(),
@@ -74,7 +73,7 @@ impl SettingsFile {
     /// The file in the person's own config folder.
     pub fn of_this_user() -> Result<Self, String> {
         let config = dirs::config_dir().ok_or("Could not find the folder for settings.")?;
-        Ok(Self::in_folder(config.join(FOLDER)))
+        Ok(Self::in_folder(config.join(crate::APP_ID)))
     }
 
     pub fn in_folder(dir: PathBuf) -> Self {

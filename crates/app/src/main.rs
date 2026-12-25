@@ -25,7 +25,8 @@ use gpui::{App, prelude::*};
 use single_instance::Instance;
 use store::{Order, Store};
 
-/// Also the name of the folder with the settings.
+/// Also the name of the folder with the settings since the first release, so
+/// changing it would lose them.
 pub const APP_ID: &str = "tech.milanjovanovic.leftovers";
 
 /// What the tray and a second launch ask for.
