@@ -38,6 +38,9 @@ jobs:
         if: runner.os == 'macOS'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
+      # Only what is built from crates.io. Leftovers itself is always built anew.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
       - name: Build
         shell: bash
         run: packaging/${{ matrix.name }}/package.sh
