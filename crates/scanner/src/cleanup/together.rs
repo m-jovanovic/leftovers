@@ -5,15 +5,22 @@
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
+    path::PathBuf,
     sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, mpsc},
     thread,
 };
 
-use super::{Plan, Target};
+use super::{Action, Plan, Target};
 
 /// Most of their time goes into waiting for something to stop. Docker stops
 /// more than this at once when it is given several.
 const MOST: usize = 16;
+
+/// Deleting a worktree keeps a core and the disk busy, so with more of them
+/// each would only take longer between its last look and its command.
+fn most_worktrees() -> usize {
+    thread::available_parallelism().map_or(1, |cores| cores.get()).min(4)
+}
 
 /// What happens to one plan in `run_all`.
 #[derive(Debug)]
@@ -34,15 +41,21 @@ pub fn run_all(
     mut tell: impl FnMut(usize, Event),
 ) {
     let run = &run;
+    let most_worktrees = most_worktrees();
     let reach: Vec<Reach> = plans.iter().map(Reach::of).collect();
     let mut waiting: Vec<usize> = (0..plans.len()).collect();
     let mut running: Vec<usize> = Vec::new();
     let (sender, events) = mpsc::channel();
     thread::scope(|scope| {
         loop {
-            while running.len() < MOST
-                && let Some(at) = next(&reach, &waiting, &running)
-            {
+            while let Some(at) = next(&reach, &waiting, &running) {
+                let most = match reach[waiting[at]].target {
+                    Target::Worktree(_) => most_worktrees,
+                    _ => MOST,
+                };
+                if running.len() >= most {
+                    break;
+                }
                 let index = waiting.remove(at);
                 running.push(index);
                 tell(index, Event::Started);
@@ -84,21 +97,31 @@ fn next(reach: &[Reach], waiting: &[usize], running: &[usize]) -> Option<usize> 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Reach {
     target: Target,
+    /// The repository it changes.
+    project: Option<PathBuf>,
 }
 
 impl Reach {
     fn of(plan: &Plan) -> Self {
-        Self { target: plan.target.clone() }
+        let project = plan.actions.iter().find_map(|action| match action {
+            Action::RemoveWorktree { project, .. } => Some(project.clone()),
+            _ => None,
+        });
+        Self { target: plan.target.clone(), project }
     }
 
     fn is_like(&self, other: &Self) -> bool {
         std::mem::discriminant(&self.target) == std::mem::discriminant(&other.target)
     }
 
-    /// Whether one could change what the other goes by.
+    /// Whether one could change what the other goes by. In one repository, a
+    /// branch that is deleted may be what still has the commits of another
+    /// worktree, and git can only change some of its files one at a time.
     fn clashes(&self, other: &Self) -> bool {
         match (&self.target, &other.target) {
-            (Target::Worktree(_), Target::Worktree(_)) => true,
+            (Target::Worktree(_), Target::Worktree(_)) => {
+                self.project.is_none() || other.project.is_none() || self.project == other.project
+            }
             (one, two) => !self.is_like(other) || one == two,
         }
     }

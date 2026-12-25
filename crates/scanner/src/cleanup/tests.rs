@@ -774,3 +774,34 @@ fn a_volume_that_cannot_be_read_stops_only_its_own_plan() {
     // Together first, and then each on its own.
     assert_eq!(asked.into_inner().unwrap(), [1, 2, 1, 1]);
 }
+
+#[test]
+fn worktrees_of_one_repository_go_one_by_one() {
+    let plans = ["/code/app", "/code/app", "/code/other"].map(|project| {
+        let mut plan = plan_for(&worktree("fix")).unwrap();
+        for action in &mut plan.actions {
+            if let Action::RemoveWorktree { project: of, .. } = action {
+                *of = at(project);
+            }
+        }
+        plan
+    });
+    let running = Mutex::new(Vec::new());
+    let seen = Mutex::new(Vec::new());
+    let run = |index: usize, _: &mut dyn FnMut(usize)| {
+        running.lock().unwrap().push(index);
+        for _ in 0..30 {
+            let mut now = running.lock().unwrap().clone();
+            now.sort_unstable();
+            seen.lock().unwrap().push(now);
+            thread::sleep(Duration::from_millis(10));
+        }
+        running.lock().unwrap().retain(|other| *other != index);
+        Ok(())
+    };
+    run_all(&plans, run, |_, _| ());
+    let seen = seen.into_inner().unwrap();
+    assert!(!seen.iter().any(|now| now.starts_with(&[0, 1])), "{seen:?}");
+    let two = thread::available_parallelism().is_ok_and(|cores| cores.get() > 1);
+    assert_eq!(seen.contains(&vec![0, 2]), two, "{seen:?}");
+}
