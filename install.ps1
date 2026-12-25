@@ -96,6 +96,7 @@
     # Someone is there to read and answer.
     $canAsk = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
     $work = $null
+    $installed = $false
     try {
         if (-not [Environment]::Is64BitOperatingSystem) {
             throw 'it needs 64-bit Windows.'
@@ -130,8 +131,8 @@
             throw 'the download is not the file that was released. Nothing was changed.'
         }
 
-        # Comes last, when everything is ready.
-        if ((Get-Running).Count -gt 0) {
+        $open = (Get-Running).Count -gt 0
+        if ($open) {
             if (-not $agreed -and -not $canAsk) {
                 throw "it is open. $quitFirst"
             }
@@ -142,20 +143,31 @@
                 Write-Host 'Nothing was changed.'
                 return
             }
-            Close-Running
+            Assert-NotCleaning
         }
-        # /S installs without asking, and stops if Leftovers is open.
-        $run = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+        # /S installs without asking. With /BESIDE it leaves an open Leftovers
+        # running, and without it, it stops if there is one.
+        $options = if ($open) { '/S /BESIDE' } else { '/S' }
+        $run = Start-Process $setup -ArgumentList $options -Wait -PassThru
         if ($run.ExitCode -ne 0) {
-            if ((Get-Running).Count -gt 0) {
+            if (-not $open -and (Get-Running).Count -gt 0) {
                 throw "it is open. $quitFirst"
             }
             throw "the installer ended with $($run.ExitCode). You can download it from $page"
         }
 
         $folder = Get-Folder
+        $app = Join-Path $folder 'leftovers-app.exe'
         Write-Host "Installed Leftovers $version in $folder."
-        Start-Process (Join-Path $folder 'leftovers-app.exe')
+        # Comes last, when everything is ready, so that it is gone only briefly.
+        if ($open) {
+            # Windows looks through a new program the first time it starts.
+            Start-Process $app -ArgumentList '--version' -Wait
+            $installed = $true
+            Close-Running
+        }
+        Start-Process $app
+        Remove-Item (Join-Path $folder 'leftovers-app.old.exe') -Force -ErrorAction SilentlyContinue
         Write-Host 'Its icon is in the taskbar corner.'
         $bin = Join-Path $folder 'bin'
         if (Test-Path $bin) {
@@ -166,7 +178,11 @@
             Write-Host 'In a terminal, type: leftovers --help'
         }
     } catch {
-        $message = "Leftovers was not installed: $_"
+        $message = if ($installed) {
+            "Leftovers $version is installed, but the old one is still open. Quit it from its icon in the taskbar corner, and open Leftovers again."
+        } else {
+            "Leftovers was not installed: $_"
+        }
         if ($agreed) {
             # The app shows this line.
             Write-Host $message

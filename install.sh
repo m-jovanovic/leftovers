@@ -104,9 +104,12 @@ close() {
             kill "$pid" 2>/dev/null || true
         fi
     done
-    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    # Up to 15 seconds.
+    waited=0
+    while [ "$waited" -lt 150 ]; do
         running >/dev/null || return 0
-        sleep 1
+        sleep 0.1
+        waited=$((waited + 1))
     done
     fail "it did not close. Choose Quit Leftovers from its icon in the tray or menu bar, then run this again."
 }
