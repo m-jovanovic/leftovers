@@ -547,8 +547,11 @@ impl MainView {
     ) -> AnyElement {
         let Entry { at, run, left_out, current, .. } = *entry;
         let title = visible(&run.plan.title);
-        // Tells a screen reader that there are more than it finds.
-        let plans = self.store.read(cx).cleanup.as_ref().map_or(0, |cleanup| cleanup.plans.len());
+        // Tells a screen reader that there are more than it finds. At the end,
+        // what failed comes first.
+        let plans = self.sheet.parts.iter().filter(|part| matches!(part, Part::Plan(_)));
+        let place = plans.clone().position(|part| *part == Part::Plan(at)).unwrap_or(at) + 1;
+        let plans = plans.count();
         let review = self.sheet.stage == Stage::Review;
         let (shape, colors, over) = match run.plan.target {
             Target::Worktree(_) => (Icon::Worktree, theme.worktree, "Gone"),
@@ -597,7 +600,7 @@ impl MainView {
                 .role(Role::CheckBox)
                 .aria_label(title.clone())
                 .aria_toggled((!left_out).into())
-                .aria_position_in_set(at + 1)
+                .aria_position_in_set(place)
                 .aria_size_of_set(plans)
                 .track_focus(&focus)
                 .relative()
@@ -625,7 +628,7 @@ impl MainView {
                 .id(("plan-state", at))
                 .role(Role::ListItem)
                 .aria_label(format!("{title}, {state}"))
-                .aria_position_in_set(at + 1)
+                .aria_position_in_set(place)
                 .aria_size_of_set(plans)
                 .into_any_element()
         };
@@ -665,6 +668,9 @@ impl MainView {
         };
 
         div()
+            // Without it, what is in one card has the same ids as in the next,
+            // and screen readers only get the first of each.
+            .id(("plan", at))
             .when_some(self.sheet.cards.get(at), |place, card| {
                 // Only there to know where the keyboard is: a click beside the
                 // controls still goes to the sheet.
