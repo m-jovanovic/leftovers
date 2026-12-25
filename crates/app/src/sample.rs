@@ -10,7 +10,7 @@ use std::{
 
 use gpui::Context;
 use leftovers::{
-    Options,
+    Options, agents,
     cleanup::{Plan, Step, Target},
     disk::Size,
     model::{
@@ -20,6 +20,7 @@ use leftovers::{
 };
 
 use crate::{
+    format::{DAY, HOUR, MINUTE},
     items::{Group, Kind},
     settings::Settings,
     store::{Machine, Sizes, Store, Update},
@@ -43,9 +44,6 @@ pub const STATES: [&str; 13] = [
     "update-failed",
 ];
 
-const MINUTE: i64 = 60_000;
-const HOUR: i64 = 60 * MINUTE;
-const DAY: i64 = 24 * HOUR;
 const MB: u64 = 1 << 20;
 
 const CODE: &str = "/Users/sam/code";
@@ -111,7 +109,7 @@ pub fn store(state: &str, _cx: &mut Context<Store>) -> Store {
     store
 }
 
-/// The same every time, and different for each.
+/// The same every time.
 fn sizes(groups: &[Group]) -> Sizes {
     let items = groups.iter().flat_map(|group| &group.items);
     let worktrees = [1430, 612, 2180, 96, 875].into_iter().cycle();
@@ -363,10 +361,10 @@ fn keep_docker_in_use(docker: &mut Docker) {
     docker.volumes.retain(|item| item.status != Status::ProbablyDone);
 }
 
-fn worktree(path: String, branch: &str, status: Status, reason: &str) -> Worktree {
+pub fn worktree(path: String, branch: &str, status: Status, reason: &str) -> Worktree {
     let name = Path::new(&path).file_name().unwrap_or_default().to_string_lossy().into_owned();
     Worktree {
-        agent: agent_of(&path),
+        agent: agents::from_path(Path::new(&path)),
         path: path.into(),
         name,
         branch: (!branch.is_empty()).then(|| branch.to_owned()),
@@ -384,14 +382,14 @@ fn worktree(path: String, branch: &str, status: Status, reason: &str) -> Worktre
     }
 }
 
-fn process(pid: u32, name: &str, cwd: &str, status: Status, reason: &str) -> Process {
+pub fn process(pid: u32, name: &str, cwd: &str, status: Status, reason: &str) -> Process {
     Process {
         pid,
         name: name.into(),
         command: name.into(),
         cwd: cwd.into(),
         worktree_path: None,
-        agent: agent_of(cwd),
+        agent: agents::from_path(Path::new(cwd)),
         status,
         reason: reason.into(),
         started_at: None,
@@ -403,13 +401,6 @@ fn process(pid: u32, name: &str, cwd: &str, status: Status, reason: &str) -> Pro
     }
 }
 
-fn agent_of(path: &str) -> Agent {
-    [("/.claude/", Agent::ClaudeCode), ("/.codex/", Agent::Codex), ("/.cursor/", Agent::Cursor)]
-        .into_iter()
-        .find(|(folder, _)| path.contains(folder))
-        .map_or(Agent::Unknown, |(_, agent)| agent)
-}
-
 fn port(port: u16, pid: u32) -> Port {
     Port { port, pid, exposed: false, connections: 0 }
 }
@@ -418,7 +409,7 @@ fn children(pids: std::ops::Range<u32>, age: i64) -> Vec<Member> {
     pids.map(|pid| Member { pid, started_at: ago(age) }).collect()
 }
 
-fn container(name: &str, image: &str, status: Status, reason: &str) -> Container {
+pub fn container(name: &str, image: &str, status: Status, reason: &str) -> Container {
     Container {
         id: made_up_id(name),
         name: name.into(),
@@ -439,7 +430,7 @@ fn container(name: &str, image: &str, status: Status, reason: &str) -> Container
     }
 }
 
-fn volume(name: &str, status: Status, reason: &str) -> Volume {
+pub fn volume(name: &str, status: Status, reason: &str) -> Volume {
     Volume {
         name: name.into(),
         status,
@@ -474,7 +465,7 @@ fn pull_request(repo: &str, number: u64, title: &str, merged: i64) -> Option<Pul
     })
 }
 
-fn project(path: &str, worktrees: Vec<Worktree>, processes: Vec<Process>) -> Project {
+pub fn project(path: &str, worktrees: Vec<Worktree>, processes: Vec<Process>) -> Project {
     Project {
         path: path.into(),
         name: path.rsplit('/').next().unwrap_or(path).into(),

@@ -6,9 +6,9 @@ use std::path::Path;
 use jiff::{Timestamp, tz::TimeZone};
 use leftovers::disk::Size;
 
-const MINUTE: i64 = 60_000;
-const HOUR: i64 = 60 * MINUTE;
-const DAY: i64 = 24 * HOUR;
+pub const MINUTE: i64 = 60_000;
+pub const HOUR: i64 = 60 * MINUTE;
+pub const DAY: i64 = 24 * HOUR;
 const YEAR: i64 = 365 * DAY;
 
 /// With a capital first letter.
