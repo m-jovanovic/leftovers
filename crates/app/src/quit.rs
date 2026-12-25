@@ -41,8 +41,9 @@ pub fn init(store: &Entity<Store>, requests: Requests, cx: &mut App) {
         } else {
             system::stop_commands();
         }
-        // macOS ends the process itself, without going back to `main`.
-        if cfg!(target_os = "macos") {
+        // macOS ends the process itself, without going back to `main`. On
+        // Windows, going back takes seconds while a scan starts commands.
+        if cfg!(any(target_os = "macos", windows)) {
             finish();
             std::process::exit(0);
         }
@@ -154,24 +155,37 @@ mod system {
 
 #[cfg(windows)]
 mod system {
-    use std::{mem::size_of, ptr};
+    use std::{
+        ffi::c_void,
+        mem::size_of,
+        ptr,
+        sync::atomic::{AtomicPtr, Ordering},
+    };
 
-    use sysinfo::System;
+    use sysinfo::{Pid, System};
     use windows_sys::{
         Win32::{
-            Foundation::{HWND, LPARAM},
+            Foundation::{CloseHandle, HANDLE, HWND, LPARAM},
             System::{
                 JobObjects::{
-                    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-                    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-                    SetInformationJobObject,
+                    AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
+                    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+                    JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
                 },
-                Threading::{GetCurrentProcess, GetCurrentThreadId},
+                Threading::{
+                    GetCurrentProcess, GetCurrentThreadId, OpenProcess,
+                    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+                },
             },
             UI::WindowsAndMessaging::{EnumThreadWindows, SW_HIDE, ShowWindow},
         },
         core::BOOL,
     };
+
+    const MOST_LOOKS: u32 = 20;
+
+    /// This process and its commands, once `stop_commands` has run.
+    static JOB: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
     /// GPUI only asks for its windows to be hidden, and the event loop that
     /// would do it has ended. They would stay until the process is gone.
@@ -185,12 +199,12 @@ mod system {
         unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(hide), 0) };
     }
 
-    /// Ends the scan's commands. Those it starts from here on end together
-    /// with this process.
+    /// Puts the scan's commands into a job together with this process, where
+    /// those it starts from here on are as well. `finish` ends all of it.
     pub fn stop_commands() {
         // SAFETY: the structure is zeroes and one flag, and its size is passed
         // along. The job stays open until the process ends, which is the point.
-        unsafe {
+        let job = unsafe {
             let job = CreateJobObjectW(ptr::null(), ptr::null());
             let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
             limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -200,19 +214,51 @@ mod system {
                 (&raw const limits).cast(),
                 size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
             );
-            if set != 0 {
-                AssignProcessToJobObject(job, GetCurrentProcess());
+            if set == 0 || AssignProcessToJobObject(job, GetCurrentProcess()) == 0 {
+                return;
             }
-        }
+            job
+        };
+        JOB.store(job, Ordering::Release);
         let Ok(mut system) = System::new() else { return };
-        for pid in super::commands(&mut system) {
-            if let Some(process) = system.process(pid) {
-                process.kill();
+        // A command that was not in the job yet may have started another one
+        // since they were listed, so look until there is nothing to add.
+        for _ in 0..MOST_LOOKS {
+            let added = super::commands(&mut system).into_iter().filter(|pid| add(job, *pid));
+            if added.count() == 0 {
+                break;
             }
         }
     }
 
-    pub fn finish() {}
+    /// Whether it was not in the job before, and is now.
+    fn add(job: HANDLE, pid: Pid) -> bool {
+        const ACCESS: u32 =
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA | PROCESS_TERMINATE;
+        // SAFETY: the handle is checked, and closed right after.
+        unsafe {
+            let process = OpenProcess(ACCESS, 0, pid.as_u32());
+            if process.is_null() {
+                return false;
+            }
+            let mut inside = 0;
+            let added = IsProcessInJob(process, job, &mut inside) != 0
+                && inside == 0
+                && AssignProcessToJobObject(job, process) != 0;
+            CloseHandle(process);
+            added
+        }
+    }
+
+    /// Ends all of the job at once, and this process with it. The usual end
+    /// waits for each command that is just being started.
+    pub fn finish() {
+        let job = JOB.load(Ordering::Acquire);
+        if !job.is_null() {
+            // SAFETY: the job is open until the process ends.
+            unsafe { TerminateJobObject(job, 0) };
+        }
+    }
 }
 
 #[cfg(test)]
