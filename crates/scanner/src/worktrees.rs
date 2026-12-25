@@ -1,7 +1,7 @@
 //! Reads a repository's linked worktrees and decides their status.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
@@ -252,14 +252,21 @@ fn merged_into(git: &Git, entry: &Entry, merged: &[Merged]) -> Result<Option<Pul
     if let Some(pr) = merged.iter().find(|pr| pr.head == head && same_branch(pr)) {
         return found(pr);
     }
-    // Whether HEAD was simply what the base branch once pointed to.
-    let is_ordinary = |pr: &Merged| {
+    // Whether HEAD was simply what the base branch once pointed to. Most pull
+    // requests went to the same branch, so the answers are kept.
+    let mut ordinary: HashMap<String, Result<Option<bool>, String>> = HashMap::new();
+    let mut is_ordinary = |pr: &Merged| {
+        if let Some(answer) = ordinary.get(&pr.base_branch) {
+            return answer.clone();
+        }
         let names = ["origin", "upstream"].map(|remote| {
             let refs = format!("refs/remotes/{remote}");
             [format!("{refs}/HEAD"), format!("{refs}/{}", pr.base_branch)]
         });
         let names = names.concat();
-        git.was_tip_of(head, &names.iter().map(String::as_str).collect::<Vec<_>>())
+        let answer = git.was_tip_of(head, &names.iter().map(String::as_str).collect::<Vec<_>>());
+        ordinary.insert(pr.base_branch.clone(), answer.clone());
+        answer
     };
     for pr in merged.iter().filter(|pr| pr.head == head) {
         // Pushed straight to the base branch, both look the same.
@@ -274,7 +281,22 @@ fn merged_into(git: &Git, entry: &Entry, merged: &[Merged]) -> Result<Option<Pul
     }
     let mut candidates: Vec<&Merged> = merged.iter().collect();
     candidates.sort_by_key(|pr| !same_branch(pr));
-    for pr in candidates {
+    let ends = merged.iter().flat_map(|pr| [pr.head.as_str(), pr.base.as_str()]);
+    let ends: Vec<&str> = ends.collect();
+    let mut holding = None;
+    for (index, pr) in candidates.into_iter().enumerate() {
+        // One walk instead of two questions for each pull request. It only
+        // rules out: what is left is asked one by one, and so is everything
+        // when it fails. Not worth it when the branch already tells which one.
+        if index > 0 || !same_branch(pr) {
+            let ids = holding.get_or_insert_with(|| git.which_have(head, &ends).ok());
+            if ids.as_ref().is_some_and(|ids| !ids.contains(&pr.head) || ids.contains(&pr.base)) {
+                continue;
+            }
+        }
+        if matches!(is_ordinary(pr), Ok(None | Some(true))) {
+            continue;
+        }
         // Errors mean that a commit is missing here, so nothing is proved.
         if git.is_in(head, &pr.head) == Ok(true)
             && git.is_in(head, &pr.base) == Ok(false)

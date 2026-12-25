@@ -897,6 +897,77 @@ fn a_fresh_worktree_is_not_merged() {
 }
 
 #[test]
+fn every_base_branch_is_looked_at_on_its_own() {
+    let sandbox = Sandbox::new();
+    let start = git(&sandbox.app, &["rev-parse", "HEAD"]);
+    git(&sandbox.app, &["update-ref", "refs/remotes/origin/next", "HEAD"]);
+    commit(&sandbox.app, "newer\n");
+    push(&sandbox.app);
+    let path = sandbox.worktree("fresh");
+    commit(&sandbox.app, "fix\n");
+    let head = git(&sandbox.app, &["rev-parse", "HEAD"]);
+
+    // It was the newest commit of "main", but never of "next".
+    let to = |number: u64, base_branch: &str| {
+        let mut merged = pull_request("fix", &head, &start);
+        merged.pull_request.number = number;
+        Merged { base_branch: base_branch.into(), ..merged }
+    };
+    let number = |merged: &[Merged]| sandbox.only_with(merged).merged_pr.map(|pr| pr.number);
+    assert_eq!(number(&[to(1, "main"), to(2, "main")]), None);
+    assert_eq!(number(&[to(1, "main"), to(2, "next"), to(3, "next")]), Some(2));
+    // Nothing is known about a branch that is not here.
+    assert_eq!(number(&[to(1, "gone"), to(2, "main")]), None);
+    assert_eq!(number(&[to(1, "gone"), to(2, "next")]), Some(2));
+
+    // The base already had it.
+    let newer = git(&path, &["rev-parse", "HEAD"]);
+    let had_it = Merged { base_branch: "next".into(), ..pull_request("fix", &head, &newer) };
+    assert_eq!(number(&[had_it]), None);
+}
+
+#[test]
+fn a_broken_pull_request_does_not_hide_another() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.worktree("behind");
+    let start = git(&path, &["rev-parse", "HEAD"]);
+    commit(&path, "lost\n");
+    let lost = git(&path, &["rev-parse", "HEAD"]);
+    commit(&path, "broken\n");
+    let broken = git(&path, &["rev-parse", "HEAD"]);
+    git(&path, &["checkout", "-q", "--detach", &start]);
+    commit(&path, "x\n");
+    let first = git(&path, &["rev-parse", "HEAD"]);
+    commit(&path, "y\n");
+    let last = git(&path, &["rev-parse", "HEAD"]);
+    git(&path, &["checkout", "-q", "--detach", &first]);
+
+    let app = Git::open(&sandbox.app).unwrap();
+    let nowhere = "1234567890".repeat(4);
+    let which = |commit: &str, commits: &[&str]| {
+        let mut found: Vec<_> = app.which_have(commit, commits)?.into_iter().collect();
+        found.sort();
+        Ok::<_, String>(found)
+    };
+    let sorted = |ids: &[&String]| {
+        let mut ids: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
+        ids.sort();
+        Ok(ids)
+    };
+    assert_eq!(which(&first, &[&start, &first, &last, &broken]), sorted(&[&first, &last]));
+    assert_eq!(which(&first, &[&nowhere, &last]), sorted(&[&first, &last]));
+    assert_eq!(which(&first, &[&nowhere]), sorted(&[&first]));
+
+    // Moved, because Windows does not like to delete what is read-only.
+    let object = sandbox.app.join(".git/objects").join(&lost[..2]).join(&lost[2..]);
+    fs::rename(object, sandbox.root.join("lost")).unwrap();
+    assert!(app.which_have(&first, &[&broken, &last]).is_err());
+    let merged = [pull_request("other", &broken, &start), pull_request("fix", &last, &start)];
+    assert!(sandbox.only_with(&merged).merged_pr.is_some());
+    assert_eq!(sandbox.only_with(&merged[..1]).merged_pr, None);
+}
+
+#[test]
 fn a_merged_pull_request_does_not_cover_other_work() {
     let sandbox = Sandbox::new();
     let path = sandbox.worktree("merged");

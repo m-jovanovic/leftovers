@@ -5,7 +5,7 @@
 //! running those, from writing and from using the network.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashSet},
     ffi::OsStr,
     path::{Path, PathBuf},
     process::Command,
@@ -283,6 +283,23 @@ impl Git {
             Some(1) => Ok(false),
             _ => output.success().map(|_| true),
         }
+    }
+
+    /// Those of `commits` that `is_in` finds `commit` in, all in one walk. Ones
+    /// that are not in this repository are left out. An error when any history
+    /// cannot be read, also when the others could be.
+    pub fn which_have(&self, commit: &str, commits: &[&str]) -> Result<HashSet<String>, String> {
+        let wanted: HashSet<&str> = commits.iter().copied().collect();
+        let not_before = format!("^{commit}");
+        // The walk stops at `commit` and does not name it.
+        let mut found = HashSet::from([commit.to_owned()]);
+        for some in commits.chunks(400) {
+            let which = [&["--ancestry-path", "--ignore-missing"], some, &[&not_before]].concat();
+            let output = self.run(&[&["rev-list"], &which[..], &["--"]].concat())?.stdout;
+            let ids = String::from_utf8_lossy(&output);
+            found.extend(ids.lines().filter(|id| wanted.contains(id)).map(str::to_owned));
+        }
+        Ok(found)
     }
 
     /// Whether `commit` was the newest commit of one of these remote branches
