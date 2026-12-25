@@ -23,8 +23,9 @@ use std::{
     sync::{
         Mutex,
         atomic::{AtomicUsize, Ordering},
+        mpsc::{self, RecvTimeoutError},
     },
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use model::{Limits, Project, Report, SCHEMA_VERSION};
@@ -49,38 +50,79 @@ pub struct Context {
     pub github: bool,
 }
 
+/// How long the rest of a scan waits for Docker before it is shown without.
+const DOCKER_IS_LATE: Duration = Duration::from_millis(500);
+
 pub fn scan(options: &Options) -> Report {
+    scan_showing(options, &|_| ())
+}
+
+/// The same. When Docker takes long to answer, `early` gets everything else
+/// first, only for looking.
+pub fn scan_showing(options: &Options, early: &dyn Fn(Report)) -> Report {
     let started = Instant::now();
     let ctx = Context { now: now_ms(), limits: options.limits, github: options.github };
-
-    let (snapshot, containers) = std::thread::scope(|scope| {
-        let containers = scope.spawn(docker::snapshot);
-        (processes::snapshot(), containers.join().unwrap_or_default())
-    });
-    let mut warnings = snapshot.warnings.clone();
-
-    let mut dirs: Vec<PathBuf> =
-        snapshot.processes.iter().filter_map(|process| process.cwd.clone()).collect();
-    dirs.extend(containers.folders());
-    let found = discover::find_repos(&options.roots, &dirs);
-    warnings.extend(found.warnings);
-
-    let mut seen = HashSet::new();
-    let mut listings = Vec::new();
-    for (dir, listing) in in_parallel(&found.repos, |dir| (dir.clone(), Listing::read(dir))) {
-        match listing {
-            Ok(listing) if seen.insert(listing.common_dir.clone()) => listings.push((dir, listing)),
-            Ok(_) => {}
-            Err(error) => warnings.push(format!("Could not read {}: {error}", dir.display())),
-        }
-    }
-
     let connection = github::Connection::default();
-    let mut repos: Vec<Repo> =
-        in_parallel(&listings, |(dir, listing)| listing.scan(dir, &snapshot, &ctx, &connection));
-    warnings.extend(repos.iter().flat_map(|repo| repo.warnings.iter().cloned()));
-    repos.sort_by(|a, b| a.path.cmp(&b.path));
 
+    std::thread::scope(|scope| {
+        // Dropped when the thread ends, whatever it ends with.
+        let (working, ended) = mpsc::channel::<()>();
+        let docker = scope.spawn(move || {
+            let _working = working;
+            docker::snapshot()
+        });
+        let snapshot = processes::snapshot();
+        let mut warnings = snapshot.warnings.clone();
+        let folders: Vec<PathBuf> =
+            snapshot.processes.iter().filter_map(|process| process.cwd.clone()).collect();
+        let found = discover::find_repos(&options.roots, &folders);
+        warnings.extend(found.warnings);
+
+        let mut seen = HashSet::new();
+        let mut read = |dirs: &[PathBuf], warnings: &mut Vec<String>| -> Vec<Repo> {
+            let mut listings = Vec::new();
+            for (dir, listing) in in_parallel(dirs, |dir| (dir.clone(), Listing::read(dir))) {
+                match listing {
+                    Ok(listing) if seen.insert(listing.common_dir.clone()) => {
+                        listings.push((dir, listing));
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        warnings.push(format!("Could not read {}: {error}", dir.display()));
+                    }
+                }
+            }
+            let repos = in_parallel(&listings, |(dir, listing)| {
+                listing.scan(dir, &snapshot, &ctx, &connection)
+            });
+            warnings.extend(repos.iter().flat_map(|repo| repo.warnings.iter().cloned()));
+            repos
+        };
+        let mut repos = read(&found.repos, &mut warnings);
+
+        if ended.recv_timeout(DOCKER_IS_LATE) == Err(RecvTimeoutError::Timeout) {
+            let mut warnings = warnings.clone();
+            warnings.push("Docker has not answered yet.".into());
+            let nothing = docker::Snapshot::default();
+            early(put_together(repos.clone(), &snapshot, nothing, warnings, &ctx, started));
+        }
+        let containers = docker.join().unwrap_or_default();
+        let more = discover::repos_above(&containers.folders(), &found.common_dirs);
+        repos.extend(read(&more, &mut warnings));
+        put_together(repos, &snapshot, containers, warnings, &ctx, started)
+    })
+}
+
+/// Sorts what was found into projects.
+fn put_together(
+    mut repos: Vec<Repo>,
+    snapshot: &processes::Snapshot,
+    containers: docker::Snapshot,
+    mut warnings: Vec<String>,
+    ctx: &Context,
+    started: Instant,
+) -> Report {
+    repos.sort_by(|a, b| a.path.cmp(&b.path));
     let places: Vec<processes::Place> = repos
         .iter()
         .map(|repo| processes::Place {
@@ -88,8 +130,8 @@ pub fn scan(options: &Options) -> Report {
             worktrees: repo.worktrees.iter().map(|worktree| worktree.path.clone()).collect(),
         })
         .collect();
-    let rows = processes::rows(&snapshot, &places, &ctx);
-    let docker = docker::assign(containers, &places, &ctx);
+    let rows = processes::rows(snapshot, &places, ctx);
+    let docker = docker::assign(containers, &places, ctx);
     warnings.extend(docker.warnings);
     // One cause, such as a missing `gh`, can show up in every repository.
     let mut said = HashSet::new();
@@ -121,7 +163,7 @@ pub fn scan(options: &Options) -> Report {
         schema_version: SCHEMA_VERSION,
         scanned_at: ctx.now,
         duration_ms: started.elapsed().as_millis() as u64,
-        limits: options.limits,
+        limits: ctx.limits,
         projects,
         other: docker.other,
         warnings,

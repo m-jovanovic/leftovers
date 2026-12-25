@@ -4,6 +4,7 @@
 mod stub;
 
 use std::{
+    cell::RefCell,
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -11,12 +12,13 @@ use std::{
 };
 
 use leftovers::{
-    Context,
+    Context, Options,
     cleanup::{Target, plan, run},
     disk, docker,
     github::{self, Connection},
     model::{Limits, Report, SCHEMA_VERSION},
     processes::Snapshot,
+    scan_showing,
     worktrees::scan_repo,
 };
 use serde_json::json;
@@ -232,6 +234,68 @@ fn a_docker_that_systemd_keeps_asleep_is_left_alone() {
     assert_empty(&[]);
     let asked = stubs.asked();
     assert!(!asked.contains("--host"), "{asked}");
+}
+
+#[test]
+fn the_rest_is_shown_while_docker_takes_long() {
+    let stubs = Stubs::with_leftovers();
+    let homes = ["HOME", "USERPROFILE", "CODEX_HOME"].map(|name| (name, std::env::var(name).ok()));
+    for (name, _) in &homes {
+        set(name, stubs.dir.path().to_str());
+    }
+    // One is in a chosen folder, and only a container leads to the other.
+    let [chosen, other] = ["chosen", "other"].map(|name| {
+        let app = stubs.dir.path().join(name).join(format!("{name}-app"));
+        fs::create_dir_all(&app).unwrap();
+        git(&app, &["init", "-q", "-b", "main"]);
+        git(&app, &["commit", "-q", "--allow-empty", "-m", "First"]);
+        git(&app, &["worktree", "add", "-q", "--detach", "../tree"]);
+        app
+    });
+    let container = |id: String, folder: &Path| {
+        json!({
+            "Id": id,
+            "Name": "/db",
+            "Mounts": [],
+            "State": { "Status": "running" },
+            "Config": {
+                "Image": "postgres:16",
+                "Labels": { "com.docker.compose.project.working_dir": folder }
+            }
+        })
+    };
+    let ids = ["ab".repeat(32), "cd".repeat(32)];
+    stubs.answer("ps", &ids.join("\n"));
+    let containers = json!([container(ids[0].clone(), &chosen), container(ids[1].clone(), &other)]);
+    stubs.answer("container-inspect", &containers.to_string());
+    let options = Options { roots: vec![chosen.parent().unwrap().into()], ..Options::default() };
+    // By project: how many worktrees and containers.
+    let found = |report: &Report| {
+        let rows = |name: &str| {
+            let project = report.projects.iter().find(|project| project.name == name)?;
+            Some((project.worktrees.len(), project.docker.containers.len()))
+        };
+        (rows("chosen-app"), rows("other-app"))
+    };
+
+    let early = RefCell::new(Vec::new());
+    let show = |report: Report| {
+        early.borrow_mut().push(report);
+        let _ = fs::remove_file(stubs.answers().join("ps.wait"));
+    };
+    stubs.answer("ps.wait", "");
+    let report = scan_showing(&options, &show);
+    for (name, value) in &homes {
+        set(name, value.as_deref());
+    }
+
+    let early = early.into_inner();
+    assert_eq!(early.len(), 1);
+    assert_eq!(found(&early[0]), (Some((1, 0)), None));
+    let waiting = "Docker has not answered yet.".to_owned();
+    assert!(early[0].warnings.contains(&waiting));
+    assert_eq!(found(&report), (Some((1, 1)), Some((1, 1))));
+    assert!(!report.warnings.contains(&waiting), "{:?}", report.warnings);
 }
 
 #[test]

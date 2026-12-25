@@ -36,7 +36,7 @@ pub(crate) const ONLY_LISTED: &str = "Folder is gone, but git still lists it";
 /// How many changed files to read the time of.
 const MAX_TIMES: usize = 5_000;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Repo {
     /// Normalized path of the main checkout, or of the repository if bare.
     pub path: PathBuf,

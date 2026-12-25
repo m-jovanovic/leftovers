@@ -130,7 +130,7 @@ struct SampleMachine {
 }
 
 impl Machine for SampleMachine {
-    fn scan(&self, _options: &Options) -> Result<Report, String> {
+    fn scan(&self, _options: &Options, _early: &dyn Fn(Report)) -> Result<Report, String> {
         pause(500);
         if self.state == "error" {
             return Err(NO_GIT.into());

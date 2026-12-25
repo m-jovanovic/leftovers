@@ -47,6 +47,8 @@ const SYSTEM: &[&str] =
 #[derive(Debug)]
 pub struct Discovery {
     pub repos: Vec<PathBuf>,
+    /// Where each of these repositories is.
+    pub common_dirs: HashSet<PathBuf>,
     pub warnings: Vec<String>,
 }
 
@@ -54,6 +56,13 @@ pub struct Discovery {
 /// and upwards from the folders of running processes.
 pub fn find_repos(roots: &[PathBuf], process_dirs: &[PathBuf]) -> Discovery {
     find(roots, &agents::worktree_folders(), process_dirs, home().as_deref(), MAX_FOLDERS)
+}
+
+/// The same for repositories around `dirs` alone, without those in `known`.
+pub fn repos_above(dirs: &[PathBuf], known: &HashSet<PathBuf>) -> Vec<PathBuf> {
+    let home = home();
+    let found = Upwards { home: home.as_deref(), known: HashMap::new() }.whole(dirs);
+    one_for_each(found, &mut known.clone())
 }
 
 /// A path for people to read, with the home folder written as `~`.
@@ -135,22 +144,18 @@ fn find(
     found.extend(chosen.found);
     found.extend(agents.found);
 
-    let mut process_dirs: Vec<&PathBuf> = process_dirs.iter().collect();
-    process_dirs.sort();
-    process_dirs.dedup();
-    // A process in a folder without a repository is not worth a warning.
-    found.extend(
-        process_dirs
-            .into_iter()
-            .filter_map(|dir| upwards.nearest(dir))
-            .filter(|checkout| checkout.link == Link::Whole),
-    );
+    found.extend(upwards.whole(process_dirs));
 
     let places: Vec<PathBuf> = agent_folders.into_iter().chain(starts).collect();
     warn_about_broken(&found, &places, &show, &mut warnings);
 
-    // One folder per repository is enough: git lists the other worktrees.
-    let mut seen = HashSet::new();
+    let mut common_dirs = HashSet::new();
+    let repos = one_for_each(found, &mut common_dirs);
+    Discovery { repos, common_dirs, warnings }
+}
+
+/// One folder per repository is enough: git lists the other worktrees.
+fn one_for_each(found: Vec<Checkout>, seen: &mut HashSet<PathBuf>) -> Vec<PathBuf> {
     let mut repos: Vec<PathBuf> = found
         .into_iter()
         .filter(|checkout| checkout.link != Link::RepoGone)
@@ -158,7 +163,7 @@ fn find(
         .map(|checkout| checkout.dir)
         .collect();
     repos.sort();
-    Discovery { repos, warnings }
+    repos
 }
 
 fn warn_about_broken(
@@ -399,6 +404,18 @@ struct Upwards<'a> {
 }
 
 impl Upwards<'_> {
+    /// Around each of `dirs`. One in a folder without a repository is not worth
+    /// a warning.
+    fn whole(&mut self, dirs: &[PathBuf]) -> Vec<Checkout> {
+        let mut dirs: Vec<&PathBuf> = dirs.iter().collect();
+        dirs.sort();
+        dirs.dedup();
+        dirs.into_iter()
+            .filter_map(|dir| self.nearest(dir))
+            .filter(|checkout| checkout.link == Link::Whole)
+            .collect()
+    }
+
     fn nearest(&mut self, dir: &Path) -> Option<Checkout> {
         let mut passed = Vec::new();
         let mut answer = None;

@@ -6,6 +6,8 @@ use std::{
     io::Write,
     path::PathBuf,
     process::{Command, exit},
+    thread::sleep,
+    time::Duration,
 };
 
 fn main() {
@@ -30,6 +32,10 @@ fn main() {
         "api" => args.iter().find(|arg| arg.starts_with("owner=")).unwrap().clone(),
         _ => args[..2].join("-"),
     };
+    // Does not answer while this file is there.
+    while answers.join(format!("{name}.wait")).exists() {
+        sleep(Duration::from_millis(5));
+    }
     let answer = fs::read_to_string(answers.join(&name));
     print!("{}", match &answer {
         Err(_) if name == "version" => "Docker version 29.1.0, build stub\n",

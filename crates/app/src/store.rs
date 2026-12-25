@@ -19,7 +19,7 @@ use leftovers::{
     Options,
     cleanup::{self, Event, Plan, Target},
     disk::{self, Size},
-    model::{Limits, Report, Status},
+    model::{Limits, Project, Report, Status},
     now_ms as now,
 };
 
@@ -46,8 +46,9 @@ const LOOK_AGAIN: Duration = Duration::from_secs(60 * 60);
 /// Everything the store asks of the computer. Tests and `--sample` answer the
 /// same questions without touching it.
 pub trait Machine: Send + Sync + 'static {
-    /// Blocks. Called on a background thread, as is `run`.
-    fn scan(&self, options: &Options) -> Result<Report, String>;
+    /// Blocks. Called on a background thread, as is `run`. While something
+    /// takes long to answer, `early` gets the rest, only for looking.
+    fn scan(&self, options: &Options, early: &dyn Fn(Report)) -> Result<Report, String>;
     fn plan(&self, report: &Report, target: &Target) -> Result<Plan, String>;
     /// The same for many at once, in their order.
     fn plans(&self, report: &Report, targets: &[&Target]) -> Vec<Result<Plan, String>> {
@@ -92,8 +93,8 @@ struct ThisMachine {
 }
 
 impl Machine for ThisMachine {
-    fn scan(&self, options: &Options) -> Result<Report, String> {
-        Ok(leftovers::scan(options))
+    fn scan(&self, options: &Options, early: &dyn Fn(Report)) -> Result<Report, String> {
+        Ok(leftovers::scan_showing(options, early))
     }
 
     fn plan(&self, report: &Report, target: &Target) -> Result<Plan, String> {
@@ -338,6 +339,24 @@ impl Scanned {
         self.cleanable.retain(|target| !gone.contains(target));
         self.groups = group_report(report);
     }
+}
+
+/// Fills in what Docker had the last time, while it has not answered yet.
+fn with_last_docker(mut report: Report, last: Option<&Report>) -> Report {
+    let Some(last) = last else { return report };
+    report.other = last.other.clone();
+    for before in last.projects.iter().filter(|project| !project.docker.is_empty()) {
+        match report.projects.iter_mut().find(|project| project.path == before.path) {
+            Some(project) => project.docker = before.docker.clone(),
+            None => report.projects.push(Project {
+                worktrees: Vec::new(),
+                processes: Vec::new(),
+                ..before.clone()
+            }),
+        }
+    }
+    report.projects.sort_by(|a, b| a.path.cmp(&b.path));
+    report
 }
 
 /// Observe it with `cx.observe`; every change calls `cx.notify`.
@@ -713,19 +732,48 @@ impl Store {
             github: settings.github,
         };
         let asked_github = options.github;
+        // A list that is fresh stays until the scan is complete.
+        let before = (self.stale || self.report.is_none()).then(|| self.report.clone());
+        let (sender, early) = async_channel::unbounded();
         let scan = cx.background_executor().spawn(async move {
-            let scan = || machine.scan(&options).map(|report| Scanned::new(report, &*machine));
+            let show = |report: Report| {
+                if let Some(before) = &before {
+                    let report = with_last_docker(report, before.as_ref());
+                    let _ = sender.try_send(Scanned::new(report, &*machine));
+                }
+            };
+            let scan =
+                || machine.scan(&options, &show).map(|report| Scanned::new(report, &*machine));
             catch_unwind(AssertUnwindSafe(scan)).unwrap_or_else(|panic| {
                 Err(format!("The scan stopped before it finished: {}.", panic_message(&*panic)))
             })
         });
         cx.spawn(async move |store, cx| {
+            let mut order = order;
+            // Ends when the scan does, which drops the sender.
+            while let Ok(scanned) = early.recv().await {
+                let _ = store.update(cx, |store, cx| store.show_early(scanned, order, cx));
+                order = Order::Keep;
+            }
             let result = scan.await;
             // An error here only means that the app is closing.
             let _ =
                 store.update(cx, |store, cx| store.finish_scan(result, order, asked_github, cx));
         })
         .detach();
+    }
+
+    /// Shows what a scan has so far. Like the results from the last time, it is
+    /// only for looking: a cleanup waits until the scan is complete.
+    fn show_early(&mut self, scanned: Scanned, order: Order, cx: &mut Context<Self>) {
+        // Nothing yet does not mean that there is nothing.
+        if scanned.groups.is_empty() {
+            return;
+        }
+        self.now = now();
+        self.take(scanned, order);
+        self.stale = true;
+        cx.notify();
     }
 
     fn finish_scan(
@@ -1269,6 +1317,7 @@ fn panic_message(panic: &(dyn Any + Send)) -> &str {
 #[cfg(test)]
 mod tests {
     use std::{
+        cell::RefCell,
         collections::VecDeque,
         path::PathBuf,
         sync::{Mutex, MutexGuard},
@@ -1291,6 +1340,8 @@ mod tests {
     struct Script {
         /// Reports to give in turn; the last one again and again.
         reports: Mutex<VecDeque<Report>>,
+        /// Given by the next scan before its report.
+        early: Mutex<Option<Report>>,
         loads: Mutex<VecDeque<Load>>,
         disk_full: bool,
         scans: Mutex<Vec<Options>>,
@@ -1322,8 +1373,11 @@ mod tests {
     }
 
     impl Machine for Script {
-        fn scan(&self, options: &Options) -> Result<Report, String> {
+        fn scan(&self, options: &Options, early: &dyn Fn(Report)) -> Result<Report, String> {
             lock(&self.scans).push(options.clone());
+            if let Some(report) = lock(&self.early).take() {
+                early(report);
+            }
             let mut reports = lock(&self.reports);
             let next =
                 if reports.len() > 1 { reports.pop_front() } else { reports.front().cloned() };
@@ -1432,6 +1486,87 @@ mod tests {
 
     fn volume_target(name: &str) -> Target {
         Target::Volume(name.into())
+    }
+
+    #[gpui::test]
+    fn an_early_list_is_only_for_looking(cx: &mut TestAppContext) {
+        let early = Report {
+            warnings: vec!["Docker has not answered yet.".into()],
+            ..one(vec![worktree("done", ProbablyDone)], vec![])
+        };
+        let mut complete = Report { warnings: vec![], ..early.clone() };
+        complete.other.volumes = vec![volume("data", Unknown)];
+        let script = Script { early: Mutex::new(Some(early.clone())), ..Script::new([complete]) };
+        let (script, store) = open(script, cx);
+        // What the window can draw while a scan runs: how fresh, and what.
+        let drawn = Rc::new(RefCell::new(Vec::<(bool, Vec<String>)>::new()));
+        let seen = drawn.clone();
+        let _looking = cx.update(|cx| {
+            cx.observe(&store, move |store, cx| {
+                store.update(cx, |store, cx| {
+                    if !store.scanning || store.report.is_none() {
+                        return;
+                    }
+                    seen.borrow_mut().push((store.is_stale(), names(store)));
+                    // Between the two lists, somebody wants to clean up.
+                    if store.is_stale() && !store.checking_first() {
+                        assert_eq!(store.warnings, ["Docker has not answered yet."]);
+                        store.review(&[Target::Worktree(worktree("done", ProbablyDone).path)], cx);
+                        assert!(store.cleanup.is_none() && store.checking_first());
+                    }
+                });
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(drawn.borrow()[0], (true, vec!["done".to_owned()]));
+        store.read_with(cx, |store, _| {
+            assert!(!store.is_stale() && store.warnings.is_empty());
+            assert_eq!(names(store), ["done", "data"]);
+            assert_eq!(store.cleanup.as_ref().unwrap().plans.len(), 1, "now it is shown");
+        });
+        assert!(lock(&script.ran).is_empty());
+
+        // A complete list stays until the next one is complete.
+        drawn.borrow_mut().clear();
+        *lock(&script.early) = Some(early);
+        store.update(cx, |store, cx| store.scan(Order::Keep, cx));
+        cx.run_until_parked();
+        let complete = (false, vec!["done".to_owned(), "data".to_owned()]);
+        assert!(!drawn.borrow().is_empty() && drawn.borrow().iter().all(|it| *it == complete));
+
+        // An early list with nothing in it says nothing.
+        let (_, store) = open(
+            Script { early: Mutex::new(Some(report(vec![]))), ..Script::new([marked("error")]) },
+            cx,
+        );
+        cx.run_until_parked();
+        store.read_with(cx, |store, _| assert!(store.report.is_none() && !store.is_stale()));
+    }
+
+    #[test]
+    fn an_early_list_keeps_what_docker_had_the_last_time() {
+        let with_volume = |mut project: Project, name: &str| {
+            project.docker.volumes = vec![volume(name, Unknown)];
+            project
+        };
+        let tree = |name| vec![worktree(name, InUse)];
+        let mut last = report(vec![
+            with_volume(project("app", tree("old"), vec![]), "app-data"),
+            with_volume(project("only", tree("gone"), vec![]), "only-data"),
+            project("plain", tree("gone"), vec![]),
+        ]);
+        last.other.volumes = vec![volume("data", Unknown)];
+        let early = one(tree("new"), vec![]);
+        assert_eq!(with_last_docker(early.clone(), None).projects.len(), 1);
+        let filled = with_last_docker(early, Some(&last));
+        let rows: Vec<_> = filled
+            .projects
+            .iter()
+            .map(|it| (&*it.name, it.worktrees.len(), it.docker.volumes.len()))
+            .collect();
+        assert_eq!(rows, [("app", 1, 1), ("only", 0, 1)]);
+        assert_eq!(filled.projects[0].worktrees[0].name, "new");
+        assert_eq!(filled.other.volumes.len(), 1);
     }
 
     #[gpui::test]
