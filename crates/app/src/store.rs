@@ -520,13 +520,15 @@ impl Store {
             return;
         }
         self.next_look = Some(now + LOOK);
-        let look = cx.background_executor().spawn(async move {
-            let version = machine.latest_version()?;
-            let command = machine.update_command();
-            Ok::<_, String>((version, command))
+        let (sender, found) = async_channel::bounded(1);
+        on_own_thread(cx, move || {
+            if let Ok(version) = machine.latest_version() {
+                let _ = sender.try_send((version, machine.update_command()));
+            }
         });
         cx.spawn(async move |store, cx| {
-            let found = look.await;
+            // Ends without an answer when the work does, which drops the sender.
+            let found = found.recv().await;
             let _ = store.update(cx, |store, cx| match found {
                 Ok((version, command)) => store.offer(version, command, cx),
                 // Most likely offline. Not worth a word.
@@ -806,13 +808,10 @@ impl Store {
         let (sender, found) = async_channel::unbounded();
         let work = targets.clone();
         let stopped = stop.clone();
-        cx.background_executor()
-            .spawn(async move {
-                let found = |some| drop(sender.try_send(some));
-                let measure = || machine.measure(&work, &stopped, &found);
-                let _ = catch_unwind(AssertUnwindSafe(measure));
-            })
-            .detach();
+        on_own_thread(cx, move || {
+            let found = |some| drop(sender.try_send(some));
+            machine.measure(&work, &stopped, &found);
+        });
         cx.spawn(async move |store, cx| {
             // Ends when the work does, which drops the sender.
             while let Ok(some) = found.recv().await {
@@ -1254,6 +1253,16 @@ fn in_tray(cx: &App) -> bool {
     cx.windows().is_empty()
 }
 
+/// For work that may wait for minutes on another program. GPUI has as few as
+/// two background threads, and a scan needs one of them. If the work panics or
+/// there cannot be another thread, it is dropped, with what it holds.
+fn on_own_thread(cx: &App, work: impl FnOnce() + Send + 'static) {
+    let executor = cx.background_executor().scheduler_executor();
+    let work = async move || drop(catch_unwind(AssertUnwindSafe(work)));
+    let start = || executor.spawn_dedicated(move |_| work()).detach();
+    let _ = catch_unwind(AssertUnwindSafe(start));
+}
+
 fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as i64)
 }
@@ -1459,6 +1468,32 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(lock(&script.measured)[3..], [volume_target("new")]);
         store.read_with(cx, |store, _| assert_eq!(known(store), 3));
+    }
+
+    #[gpui::test]
+    fn slow_questions_leave_the_background_threads_free(cx: &mut TestAppContext) {
+        let mut found = one(vec![], vec![]);
+        found.other.volumes = vec![volume("data", Unknown)];
+        let versions = Mutex::new([Ok("999.0.0".into())].into());
+        let (script, store) = open(Script { versions, ..Script::new([found]) }, cx);
+        let dispatcher = cx.dispatcher.clone();
+        // Runs only what is on GPUI's background threads.
+        let run_background = || while dispatcher.tick(true) {};
+        run_background();
+        assert_eq!(script.scan_count(), 1);
+        assert_eq!(lock(&script.versions).len(), 1, "asked for the version");
+        cx.run_until_parked();
+        assert!(lock(&script.versions).is_empty());
+        assert_eq!(lock(&script.measured).len(), 1);
+
+        store.update(cx, |store, cx| {
+            store.measured.clear();
+            store.measure(cx);
+        });
+        run_background();
+        assert_eq!(lock(&script.measured).len(), 1, "measured");
+        cx.run_until_parked();
+        assert_eq!(lock(&script.measured).len(), 2);
     }
 
     #[gpui::test]
