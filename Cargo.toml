@@ -11,6 +11,7 @@ license = "MIT"
 repository = "https://github.com/m-jovanovic/leftovers"
 
 [profile.release]
-lto = true
+# "fat" would make the app a tenth smaller, but links it on one core for minutes.
+lto = "thin"
 codegen-units = 1
 strip = true
