@@ -6,22 +6,25 @@
 pub fn can_show(text: &str) -> bool {
     !text.chars().any(|c| {
         c.is_control()
-            || matches!(c,
-                '\u{ad}'
-                | '\u{61c}'
-                | '\u{180e}'
-                | '\u{200b}'..='\u{200f}'
-                | '\u{2028}'..='\u{202e}'
-                | '\u{2060}'..='\u{206f}'
-                | '\u{feff}'
-                // Letters and tags that leave no trace.
-                | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}'
-                | '\u{e0000}'..='\u{e0fff}'
-                // Stands for bytes that are not text.
-                | '\u{fffd}')
+            || is_hidden(c)
+            // Lines end here, and the last one stands for bytes that are not text.
+            || matches!(c, '\u{2028}' | '\u{2029}' | '\u{fffd}')
             // PowerShell 5 loses these on the way to a program.
             || cfg!(windows) && c == '"'
     })
+}
+
+/// Whether it leaves no trace or turns the reading direction around.
+pub fn is_hidden(c: char) -> bool {
+    matches!(c,
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+        | '\u{180b}'..='\u{180f}'
+        | '\u{200b}'..='\u{200f}'
+        | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}'
+        | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
+        | '\u{fff9}'..='\u{fffb}'
+        | '\u{e0000}'..='\u{e0fff}')
 }
 
 /// For sh, bash, zsh and fish.
@@ -130,6 +133,7 @@ mod tests {
             "\u{fffd}",
             "a\tb",
             "a\u{3164}",
+            "a\u{2800}",
             "a\u{e0041}",
         ] {
             assert!(!can_show(word), "{word:?}");

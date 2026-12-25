@@ -1,6 +1,8 @@
 //! Names and commands come from other people's repositories and containers.
 //! Before one is drawn, anything that could change how it reads is spelled out.
 
+use leftovers::cleanup::is_hidden;
+
 /// Spells out line breaks, control characters, invisible characters, marks
 /// that turn the reading direction around, and blanks that are not a space.
 pub fn visible(text: &str) -> String {
@@ -18,18 +20,6 @@ pub fn visible(text: &str) -> String {
         }
     }
     shown
-}
-
-fn is_hidden(c: char) -> bool {
-    matches!(c,
-        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
-        | '\u{180b}'..='\u{180f}'
-        | '\u{200b}'..='\u{200f}'
-        | '\u{202a}'..='\u{202e}'
-        | '\u{2060}'..='\u{206f}'
-        | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
-        | '\u{fff9}'..='\u{fffb}'
-        | '\u{e0000}'..='\u{e0fff}')
 }
 
 #[cfg(test)]

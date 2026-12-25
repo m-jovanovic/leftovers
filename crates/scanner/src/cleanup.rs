@@ -37,6 +37,7 @@ mod quote;
 mod together;
 
 use known::Known;
+pub use quote::is_hidden;
 
 #[cfg(test)]
 mod tests;
