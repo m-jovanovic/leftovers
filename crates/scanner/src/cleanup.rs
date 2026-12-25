@@ -29,6 +29,7 @@ use crate::{
     worktrees::{self, ONLY_LISTED, ONLY_TOO_RECENT},
 };
 
+mod changes;
 mod folder;
 mod known;
 mod quote;
@@ -37,6 +38,8 @@ use known::Known;
 
 #[cfg(test)]
 mod tests;
+
+pub use changes::{is_changing, start_no_more};
 
 /// How long a process gets to end after it was asked to.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -460,6 +463,7 @@ fn run_with(plan: &Plan, mut done: impl FnMut(usize), engine: &Engine) -> Result
     // A second one waits, and then sees what the first one left.
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    changes::may_start()?;
 
     // The steps are public. What was shown must be what is checked.
     let expected: Vec<Step> = plan.actions.iter().map(Action::step).collect::<Result<_, _>>()?;
@@ -814,7 +818,7 @@ fn presence(members: &[Member]) -> Result<Presence, String> {
 fn remove_worktree(project: &Path, worktree: &Worktree, step: &Step) -> Result<(), String> {
     let path = &worktree.path;
     let git = Git::open(if worktree.folder_missing { project } else { path })?;
-    let Err(why) = git.change(&step.args) else { return Ok(()) };
+    let Err(why) = change(&git, step) else { return Ok(()) };
     let listed = git::worktree_list(project)
         .is_ok_and(|entries| entries.iter().any(|entry| normalize(&entry.path) == *path));
     if listed || !path.exists() {
@@ -842,7 +846,12 @@ fn delete_branch(
     if git.branch_head(branch).ok().as_deref() != head {
         return Err(kept("it has changed".into()));
     }
-    git.change(&step.args).map_err(kept)
+    change(&git, step).map_err(kept)
+}
+
+fn change(git: &Git, step: &Step) -> Result<(), String> {
+    let _change = changes::start()?;
+    git.change(&step.args)
 }
 
 /// Runs a step of any program but git, to its end. `host` is the Docker engine
@@ -855,6 +864,7 @@ fn execute(step: &Step, host: Option<&str>) -> Result<(), String> {
     if let Some(host) = host {
         docker::stay_with(&mut command, host);
     }
+    let _change = changes::start()?;
     let output = command::run(command, NO_LIMIT).map_err(|failure| failure.about(&step.program))?;
     if output.status.success() {
         return Ok(());

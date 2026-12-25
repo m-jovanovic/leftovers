@@ -1,11 +1,12 @@
 //! What happens to running commands when the app ends.
 //!
 //! A scan only reads, so its commands are stopped. A cleanup changes things,
-//! so its current command gets to finish.
+//! so its current commands get to finish, and no more are started.
 
 use std::{collections::HashSet, ffi::OsStr, path::Path, thread, time::Duration};
 
 use gpui::{App, Entity, QuitMode};
+use leftovers::cleanup;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use crate::{Requests, store::Store, tray};
@@ -58,9 +59,11 @@ pub fn finish() {
 }
 
 fn wait_for_commands() {
+    cleanup::start_no_more();
     let Ok(mut system) = System::new() else { return };
     for _ in 0..LONGEST_WAIT {
-        if commands(&mut system).is_empty() {
+        // In this order: once nothing changes, nothing will again.
+        if !cleanup::is_changing() && commands(&mut system).is_empty() {
             return;
         }
         thread::sleep(PAUSE);
