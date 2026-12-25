@@ -246,6 +246,105 @@ fn a_worktree_with_something_else_inside_is_refused() {
 }
 
 #[test]
+fn many_plans_are_the_same_as_one_by_one() {
+    let (tree, outer) = (merged("fix"), worktree("outer"));
+    let inner = Worktree { path: outer.path.join("inner"), ..worktree("inner") };
+    let docker = Docker {
+        containers: vec![container('a', Some(&tree)), container('b', None)],
+        volumes: vec![volume("data")],
+    };
+    let twice = Worktree { name: "second".into(), ..tree.clone() };
+    let trees = vec![tree.clone(), outer.clone(), inner.clone(), twice];
+    let report = report(trees, vec![process(70, Some(&tree)), process(80, None)], docker);
+    let targets = [
+        Target::Volume("data".into()),
+        Target::Worktree(inner.path),
+        Target::Worktree(tree.path),
+        Target::Worktree(outer.path),
+        Target::Worktree(at("/code/gone")),
+        Target::Process { pid: 80, started_at: Some(1000) },
+        Target::Process { pid: 81, started_at: Some(1000) },
+        Target::Container("b".repeat(64)),
+    ];
+    let all = plans(&report, &targets.iter().collect::<Vec<_>>());
+    let singly: Vec<_> = targets.iter().map(|target| plan(&report, target)).collect();
+    assert_eq!(format!("{all:?}"), format!("{singly:?}"));
+    let made: Vec<_> = all.iter().map(Result::is_ok).collect();
+    assert_eq!(made, [true, true, true, false, false, true, false, true]);
+    assert_eq!(all[2].as_ref().unwrap().title, "Remove worktree fix", "the first of two");
+}
+
+/// What `Known` says against a look at every pair, for checkouts that lie
+/// inside each other, are listed twice, are gone or are spelled differently.
+#[test]
+fn a_worktree_is_only_alone_when_nothing_is_inside() {
+    let mut seed = 7_u32;
+    let mut any = |below: u32| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (seed >> 16) % below
+    };
+    let (mut alone, mut around) = (0, 0);
+    for _ in 0..400 {
+        let mut tree = || {
+            let names = (0..1 + any(4)).map(|_| ["a", "A", "ab", "\u{e9}"][any(4) as usize]);
+            let path = names.fold(at("/code"), |path, name| path.join(name));
+            Worktree { path, folder_missing: any(4) == 0, ..worktree("fix") }
+        };
+        let mut all = report(Vec::new(), Vec::new(), Docker::default());
+        all.projects.push(Project { path: tree().path, ..all.projects[0].clone() });
+        for project in &mut all.projects {
+            project.worktrees = (0..3).map(|_| tree()).collect();
+        }
+
+        let known = Known::new(&all);
+        let trees = || all.projects.iter().flat_map(|project| &project.worktrees);
+        let present = trees().filter(|tree| !tree.folder_missing).map(|tree| &tree.path);
+        let folders: Vec<_> =
+            present.chain(all.projects.iter().map(|project| &project.path)).collect();
+        for Worktree { path, .. } in trees() {
+            // The same rule as in `check_surroundings`.
+            let inside = folders.iter().any(|other| *other != path && contains(path, other));
+            assert!(!(known.is_alone(path) && inside), "{path:?} in {folders:?}");
+            alone += usize::from(known.is_alone(path));
+            around += usize::from(inside);
+        }
+    }
+    // Both happen often, or this says nothing.
+    assert!(alone > 200 && around > 200, "{alone} and {around}");
+}
+
+#[test]
+fn another_checkout_in_the_folder_is_never_missed() {
+    let alone = |others: Vec<Worktree>| {
+        let trees = [vec![worktree("fix")], others].concat();
+        let all = report(trees, Vec::new(), Docker::default());
+        Known::new(&all).is_alone(&at("/code/fix"))
+    };
+    let other = |path| Worktree { path: at(path), ..worktree("other") };
+    assert!(alone(vec![]));
+    assert!(alone(vec![other("/code/fix-2"), other("/code/fi"), other("/else/fix/deep")]));
+    // Every one of these is left to the search through all of them.
+    for path in ["/code/fix", "/code/fix/a", "/code/fix/a/b/c", "/code/FIX", "/Code/Fix/a"] {
+        assert!(!alone(vec![other(path)]), "{path}");
+        assert!(!alone(vec![Worktree { folder_missing: true, ..other(path) }]), "{path}");
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn another_spelling_is_the_same_folder() {
+    let trees = |missing| {
+        let upper = Worktree { path: at("/code/FIX"), folder_missing: missing, ..worktree("fix") };
+        let reason = if missing { ONLY_LISTED.into() } else { upper.reason.clone() };
+        report(vec![Worktree { reason, ..upper }, worktree("fix")], Vec::new(), Docker::default())
+    };
+    for missing in [false, true] {
+        let error = plan(&trees(missing), &Target::Worktree(at("/code/FIX"))).unwrap_err();
+        assert!(error.starts_with("Another checkout"), "{error}");
+    }
+}
+
+#[test]
 fn a_worktree_with_something_running_is_refused() {
     let tree = merged("fix");
     let target = Target::Worktree(tree.path.clone());
@@ -543,7 +642,7 @@ fn an_abandoned_program_must_be_the_same_as_before() {
     let row = processes::rows(&before, std::slice::from_ref(&place), &ctx).remove(0).remove(0);
     let plan = Plan {
         actions: vec![stop(&row).unwrap()],
-        places: vec![place.clone()],
+        places: vec![place.clone()].into(),
         ..Plan::example(
             Target::Process { pid: 10, started_at: Some(1000) },
             String::new(),
