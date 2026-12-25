@@ -228,8 +228,7 @@ impl Listing {
         let paths: Vec<&Path> = self.entries.iter().map(|entry| entry.path.as_path()).collect();
         let mut inside: Vec<Vec<&RawProcess>> = vec![Vec::new(); paths.len()];
         for process in &snapshot.processes {
-            if process.pid != std::process::id()
-                && let Some(cwd) = &process.cwd
+            if let Some(cwd) = &process.cwd
                 && let Some(index) = innermost(&paths, cwd)
             {
                 inside[index].push(process);
@@ -834,9 +833,9 @@ fn most_telling(processes: &[&RawProcess]) -> Option<String> {
 fn called(process: &RawProcess) -> (u8, String) {
     const SHELLS: [&str; 11] =
         ["sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "cmd", "powershell", "pwsh", "conhost"];
-    let name = program(&process.name);
-    let (rank, name) = match agent_name(process) {
-        Some(agent) => (0, agent.to_owned()),
+    let name = processes::program(&process.name).to_owned();
+    let (rank, name) = match processes::agent(process) {
+        Some(agent) => (0, agent.name().to_owned()),
         None if !process.ports.is_empty() => (1, name),
         None if SHELLS.contains(&name.to_ascii_lowercase().as_str()) => (3, name),
         None => (2, name),
@@ -844,43 +843,10 @@ fn called(process: &RawProcess) -> (u8, String) {
     (rank, if name.is_empty() { format!("Process {}", process.pid) } else { name })
 }
 
-/// "node" for "C:\\bin\\node.exe", "zsh" for the login shell "-zsh".
-fn program(command: &str) -> String {
-    let name = command.rsplit(['/', '\\']).next().unwrap_or(command);
-    let name = name.strip_prefix('-').unwrap_or(name);
-    match name.len().checked_sub(4).and_then(|end| name.split_at_checked(end)) {
-        Some((stem, end)) if end.eq_ignore_ascii_case(".exe") => stem.into(),
-        _ => name.into(),
-    }
-}
-
-pub(crate) fn agent_name(process: &RawProcess) -> Option<&'static str> {
-    let known = |command: &str| match program(command).to_ascii_lowercase().as_str() {
-        "claude" => Some("Claude Code"),
-        "codex" => Some("Codex"),
-        "cursor" | "cursor-agent" => Some("Cursor"),
-        _ => None,
-    };
-    let command = process.args.first().map(String::as_str).unwrap_or_default();
-    known(&process.name).or_else(|| known(command)).or_else(|| {
-        // Installed with npm, they run as a script.
-        let runtime = ["node", "bun", "deno"].contains(&program(command).as_str());
-        let script = process.args.get(1).filter(|_| runtime)?;
-        known(script).or_else(|| {
-            let parts: Vec<&str> = script.split(['/', '\\']).collect();
-            parts.windows(2).find_map(|pair| match pair {
-                ["@anthropic-ai", "claude-code"] => Some("Claude Code"),
-                ["@openai", "codex"] => Some("Codex"),
-                _ => None,
-            })
-        })
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Limits, Port};
+    use crate::model::{Agent, Limits, Port};
 
     const NOW: i64 = 1_800_000_000_000;
 
@@ -1109,7 +1075,7 @@ mod tests {
     fn knows_agents_by_their_command() {
         let name = |args: &[&str]| {
             let args = args.iter().map(|arg| (*arg).to_owned()).collect();
-            agent_name(&RawProcess { args, ..RawProcess::default() })
+            processes::agent(&RawProcess { args, ..RawProcess::default() }).map(Agent::name)
         };
         assert_eq!(name(&["/opt/cursor-agent"]), Some("Cursor"));
         assert_eq!(name(&["codex.exe"]), Some("Codex"));

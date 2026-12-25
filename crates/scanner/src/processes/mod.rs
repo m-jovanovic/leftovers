@@ -19,6 +19,7 @@ use crate::{
 };
 use tree::{Candidate, Origin, Tree};
 
+pub(crate) use name::program;
 pub use snapshot::snapshot;
 
 /// Every process on the machine that this user can see, except this one.
@@ -138,6 +139,14 @@ pub fn rows(snapshot: &Snapshot, places: &[Place], ctx: &Context) -> Vec<Vec<Pro
 pub(crate) fn is_worked_in(process: &RawProcess) -> bool {
     use kind::Kind;
     matches!(kind::classify(process), Kind::Agent(_) | Kind::Editor(_) | Kind::Shell(_))
+}
+
+/// The agent that this program is.
+pub(crate) fn agent(process: &RawProcess) -> Option<Agent> {
+    match kind::classify(process) {
+        kind::Kind::Agent(agent) => Some(agent),
+        _ => None,
+    }
 }
 
 /// One row per port, also when several processes in the group share it.
