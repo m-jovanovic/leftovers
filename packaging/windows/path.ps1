@@ -1,6 +1,6 @@
 # Adds a folder to the PATH of the current user, or takes it out again. The rest
 # of PATH stays exactly as it is. The installer and the uninstaller run this:
-# NSIS itself cuts off a long PATH.
+# NSIS itself cuts off a long PATH. Ends with 2 if there was nothing to change.
 param([ValidateSet('add', 'remove')] [string]$Action, [string]$Folder)
 $ErrorActionPreference = 'Stop'
 
@@ -17,6 +17,6 @@ if ($Action -eq 'add' -and -not $there) {
 } elseif ($Action -eq 'remove' -and $there) {
     $new = @($parts | Where-Object { -not (& $isFolder) }) -join ';'
 } else {
-    exit
+    exit 2
 }
 $key.SetValue('Path', $new, $kind)

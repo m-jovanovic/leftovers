@@ -4,6 +4,7 @@
 Unicode true
 SetCompressor /SOLID lzma
 !include MUI2.nsh
+!include FileFunc.nsh
 
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Leftovers"
 
@@ -53,17 +54,36 @@ VIAddVersionKey "LegalCopyright" "MIT licence"
   ${EndIf}
 !macroend
 
-; Terminals that open from here on know the new PATH.
+; Terminals that open from here on know the new PATH. Every open program is told,
+; and each one that hangs takes a while, so only if it did change.
 !macro ChangePath ACTION
   InitPluginsDir
   File "/oname=$PLUGINSDIR\path.ps1" "path.ps1"
   nsExec::Exec 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\path.ps1" ${ACTION} "$INSTDIR\bin"'
   Pop $0
-  SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
+  ${If} $0 != 2
+    ; SMTO_ABORTIFHUNG
+    System::Call 'user32::SendMessageTimeout(p ${HWND_BROADCAST}, i ${WM_SETTINGCHANGE}, p 0, t "Environment", i 2, i 1000, *i .r0)'
+  ${EndIf}
+!macroend
+
+; With /BESIDE an open app keeps running, from its old file under another name.
+; Whoever passes that closes it after this, and then starts the new one.
+!macro MoveAside
+  Delete "$INSTDIR\leftovers-app.old.exe"
+  Rename "$INSTDIR\leftovers-app.exe" "$INSTDIR\leftovers-app.old.exe"
 !macroend
 
 Section
-  !insertmacro WaitUntilClosed
+  ${GetParameters} $1
+  ClearErrors
+  ${GetOptions} $1 "/BESIDE" $2
+  ${If} ${Errors}
+    !insertmacro WaitUntilClosed
+    Delete "$INSTDIR\leftovers-app.old.exe"
+  ${Else}
+    !insertmacro MoveAside
+  ${EndIf}
   SetOutPath "$INSTDIR"
   File "${BIN}\leftovers-app.exe"
   ; In a folder of its own, because everything in a folder on PATH is a command.
@@ -89,11 +109,20 @@ Section
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" $0
 SectionEnd
 
+; An old version that is still there is better than half a new one.
+Function .onInstFailed
+  ${If} ${FileExists} "$INSTDIR\leftovers-app.old.exe"
+    Delete "$INSTDIR\leftovers-app.exe"
+    Rename "$INSTDIR\leftovers-app.old.exe" "$INSTDIR\leftovers-app.exe"
+  ${EndIf}
+FunctionEnd
+
 ; Leaves the settings in %APPDATA% alone.
 Section Uninstall
   !insertmacro WaitUntilClosed
   !insertmacro ChangePath remove
   Delete "$INSTDIR\leftovers-app.exe"
+  Delete "$INSTDIR\leftovers-app.old.exe"
   Delete "$INSTDIR\bin\leftovers.exe"
   RMDir "$INSTDIR\bin"
   Delete "$INSTDIR\uninstall.exe"
