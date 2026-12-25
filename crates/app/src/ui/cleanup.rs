@@ -176,8 +176,9 @@ impl MainView {
         let (before, now) = (self.sheet.stage, Stage::of(cleanup));
         let current =
             cleanup.and_then(|cleanup| cleanup.plans.iter().position(|run| run.result.is_none()));
-        let ended = cleanup
-            .map_or(0, |cleanup| cleanup.plans.iter().filter(|run| run.result.is_some()).count());
+        let ended: Vec<bool> = cleanup.map_or_else(Vec::new, |cleanup| {
+            cleanup.plans.iter().map(|run| run.result.is_some()).collect()
+        });
         let parts = cleanup.map(|cleanup| Part::all(cleanup, now)).unwrap_or_default();
         // Each stage begins at the top. Later changes stay where the person is.
         let fresh = before != now || parts != self.sheet.parts;
@@ -191,7 +192,11 @@ impl MainView {
         self.sheet.stage = now;
         self.sheet.parts = parts;
         let time = cx.background_executor().now();
-        self.sheet.ended.resize(ended, time);
+        // They do not end in the order of the list.
+        self.sheet.ended.resize(ended.len(), None);
+        for (at, ended) in self.sheet.ended.iter_mut().zip(ended) {
+            *at = ended.then(|| at.unwrap_or(time));
+        }
         let long = self.sheet.is_long();
         if fresh {
             let choices = if long && now == Stage::Review { plans } else { 0 };
@@ -553,7 +558,7 @@ impl MainView {
         };
         let mark = match &run.result {
             Some(Ok(())) => {
-                let ended = self.sheet.ended.get(at).copied();
+                let ended = self.sheet.ended.get(at).copied().flatten();
                 art::tick(progress(ended, POP, window, cx), theme).into_any_element()
             }
             Some(Err(_)) => {
