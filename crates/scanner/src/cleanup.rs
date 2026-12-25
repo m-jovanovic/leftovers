@@ -483,7 +483,7 @@ fn run_with(plan: &Plan, mut done: impl FnMut(usize), engine: &Engine) -> Result
             Action::RemoveWorktree { project, worktree } => {
                 if index > 0 {
                     // The steps before took time, and may have had effects.
-                    plan.check_worktree_after_stopping(project, worktree)?;
+                    plan.check_worktree_after_stopping(project, worktree, engine)?;
                 }
                 remove_worktree(project, worktree, step)?;
             }
@@ -570,21 +570,31 @@ impl Plan {
                         return Err(warning.clone());
                     }
                 }
-                // Its processes are often hidden, so only Docker can tell.
                 Action::RemoveWorktree { worktree, .. } => {
-                    let running = dockers().flat_map(|docker| &docker.containers).find(|it| {
-                        it.running
-                            && it.worktree_path.as_ref() == Some(&worktree.path)
-                            && !self.stops_container(&it.id)
-                    });
-                    if let Some(container) = running {
-                        return Err(format!("Container {} is running from it", container.name));
-                    }
+                    self.check_containers_in(worktree, found)?;
                 }
                 _ => {}
             }
         }
         Ok(())
+    }
+
+    /// Its processes are often hidden, so only Docker can tell.
+    fn check_containers_in(
+        &self,
+        worktree: &Worktree,
+        found: &docker::Found,
+    ) -> Result<(), String> {
+        let dockers = found.projects.iter().chain([&found.other]);
+        let running = dockers.flat_map(|docker| &docker.containers).find(|it| {
+            it.running
+                && it.worktree_path.as_ref() == Some(&worktree.path)
+                && !self.stops_container(&it.id)
+        });
+        match running {
+            Some(container) => Err(format!("Container {} is running from it", container.name)),
+            None => Ok(()),
+        }
     }
 
     fn stops_container(&self, id: &str) -> bool {
@@ -715,7 +725,12 @@ impl Plan {
         &self,
         project: &Path,
         worktree: &Worktree,
+        engine: &Engine,
     ) -> Result<(), String> {
+        if !worktree.folder_missing {
+            let found = (engine.look)(&self.places, &self.context());
+            self.check_containers_in(worktree, &found)?;
+        }
         // Helpers of a program end shortly after it.
         let mut tries = 3;
         loop {
