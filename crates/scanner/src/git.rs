@@ -9,17 +9,20 @@ use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Condvar, Mutex, OnceLock},
-    time::Duration,
+    sync::{Arc, Condvar, Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 use crate::{
-    command::{self, Output, find_program},
+    command::{self, Failure, Output, Silence, find_program},
     lfs,
     paths::normalize,
 };
 
 const TIME_LIMIT: Duration = Duration::from_secs(30);
+
+/// What a command still gets when others like it have used up the time limit.
+const LAST_CHANCE: Duration = Duration::from_secs(2);
 
 /// How many git commands may run at once, over all threads.
 fn max_running() -> usize {
@@ -59,6 +62,7 @@ pub struct Git {
     /// finds that out by itself.
     common_dir: Option<PathBuf>,
     pub(crate) config: Config,
+    patience: Arc<Patience>,
 }
 
 /// Commits by their id, with the ids of their parents.
@@ -87,6 +91,41 @@ pub(crate) struct Lost {
     asked: HashSet<String>,
     commits: Commits,
 }
+
+/// What the git commands for one repository find out together about how it
+/// answers, so that a drive that does not costs the time limit once, not once
+/// for each worktree. By command: that `git config` answers says nothing about
+/// `git status`, which reads all files.
+#[derive(Debug, Default)]
+pub(crate) struct Patience(Mutex<HashMap<String, Silence>>);
+
+impl Patience {
+    /// Runs a command with the time that is left. An answer in the last chance
+    /// gives the others all of their time back.
+    fn run(&self, name: &str, command: Command, limit: Duration) -> Result<Output, String> {
+        let lasted = |silences: &HashMap<_, Silence>| silences.get(name).map(Silence::lasted);
+        let before = lasted(&self.0.lock().unwrap()).unwrap_or_default();
+        let started = Instant::now();
+        let left = limit.saturating_sub(before).max(LAST_CHANCE.min(limit));
+        let answer = command::run(command, left);
+
+        let mut silences = self.0.lock().unwrap();
+        let silence = silences.entry(name.to_owned()).or_default();
+        match answer {
+            Err(Failure::TookTooLong(_)) => {
+                silence.no_answer(before, started);
+                let why = Failure::TookTooLong(limit).about("git");
+                Err(if left < limit { TOO_SLOW.into() } else { why })
+            }
+            answer => {
+                silence.answered();
+                answer.map_err(|failure| failure.about("git"))
+            }
+        }
+    }
+}
+
+const TOO_SLOW: &str = "git took too long to answer";
 
 /// One checkout from `git worktree list`. The first one is the main checkout,
 /// or the repository itself if it is bare.
@@ -206,12 +245,21 @@ fn parse_worktree_list(output: &[u8], separator: u8) -> Result<Vec<Entry>, Strin
 impl Git {
     /// Reads the configuration that applies in `dir`, without acting on it.
     pub fn open(dir: &Path) -> Result<Self, String> {
-        Self::read(dir, None)
+        Self::open_with(dir, &Arc::default())
+    }
+
+    /// The same as one of several questions about its repository.
+    pub(crate) fn open_with(dir: &Path, patience: &Arc<Patience>) -> Result<Self, String> {
+        Self::read(dir, None, patience)
     }
 
     /// The same for a repository whose worktrees are looked at with `also_for`.
-    pub(crate) fn open_shared(dir: &Path, common_dir: &Path) -> Result<Self, String> {
-        Self::read(dir, Some(common_dir))
+    pub(crate) fn open_shared(
+        dir: &Path,
+        common_dir: &Path,
+        patience: &Arc<Patience>,
+    ) -> Result<Self, String> {
+        Self::read(dir, Some(common_dir), patience)
     }
 
     /// The same settings for a worktree of the repository, which saves starting
@@ -224,10 +272,14 @@ impl Git {
         may_share.then(|| Self { dir: worktree.to_path_buf(), ..self.clone() })
     }
 
-    fn read(dir: &Path, common_dir: Option<&Path>) -> Result<Self, String> {
+    fn read(
+        dir: &Path,
+        common_dir: Option<&Path>,
+        patience: &Arc<Patience>,
+    ) -> Result<Self, String> {
         let wanted = r"^(filter\.|lfs\.extension\.|remote\..*\.url$|core\.(logallrefupdates|worktree)$|includeif\.|extensions\.worktreeconfig$)";
         let args = ["config", "--show-scope", "-z", "--includes", "--get-regexp", wanted];
-        let output = run_in(dir, common_dir, &[], &args)?;
+        let output = run_in(dir, common_dir, &[], &args, patience)?;
         let listing = match output.status.code() {
             // Nothing matched.
             Some(1) if output.stdout.is_empty() => Vec::new(),
@@ -238,6 +290,7 @@ impl Git {
             dir: dir.to_path_buf(),
             common_dir: common_dir.map(Path::to_path_buf),
             config: Config::parse(&listing)?,
+            patience: patience.clone(),
         })
     }
 
@@ -246,7 +299,8 @@ impl Git {
     }
 
     fn output(&self, args: &[&str]) -> Result<Output, String> {
-        run_in(&self.dir, self.common_dir.as_deref(), &self.config.overrides, args)
+        let common_dir = self.common_dir.as_deref();
+        run_in(&self.dir, common_dir, &self.config.overrides, args, &self.patience)
     }
 
     pub fn has_remote_branches(&self) -> Result<bool, String> {
@@ -760,7 +814,7 @@ fn explain(stderr: &[u8]) -> String {
 }
 
 fn run(dir: &Path, overrides: &[String], args: &[&str]) -> Result<Output, String> {
-    run_in(dir, None, overrides, args)
+    run_in(dir, None, overrides, args, &Patience::default())
 }
 
 fn run_in(
@@ -768,13 +822,16 @@ fn run_in(
     common_dir: Option<&Path>,
     overrides: &[String],
     args: &[&str],
+    patience: &Patience,
 ) -> Result<Output, String> {
     let mut command = command(dir, overrides);
     if let Some(common_dir) = common_dir {
         command.env("GIT_COMMON_DIR", common_dir);
     }
     command.args(args);
-    run_command(command, TIME_LIMIT)
+    // Waiting for a turn says nothing about how git answers.
+    let _turn = Turn::wait();
+    patience.run(args[0], command, TIME_LIMIT)
 }
 
 fn command(dir: &Path, overrides: &[String]) -> Command {
@@ -818,11 +875,6 @@ fn isolated() -> Command {
 /// option or a name.
 pub fn is_commit_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|c| c.is_ascii_hexdigit())
-}
-
-fn run_command(command: Command, limit: Duration) -> Result<Output, String> {
-    let _turn = Turn::wait();
-    command::run(command, limit).map_err(|failure| failure.about("git"))
 }
 
 /// A place among the commands that may run at once.
@@ -926,7 +978,10 @@ mod tests {
         assert_eq!(common_dir(dir.path()).unwrap_err(), "not a git repository");
         assert_eq!(common_dir(&dir.path().join("no")).unwrap_err(), "the folder cannot be opened");
         let missing = Command::new("leftovers-no-such-program");
-        assert_eq!(run_command(missing, TIME_LIMIT).unwrap_err(), "git is not installed");
+        assert_eq!(
+            Patience::default().run("x", missing, TIME_LIMIT).unwrap_err(),
+            "git is not installed"
+        );
         let owner = b"fatal: detected dubious ownership in repository at '/x'\n";
         assert!(explain(owner).contains("another user owns"));
         assert_eq!(explain(b"hint: x\nfatal: bad thing\n"), "git says \"bad thing\"");
@@ -934,6 +989,33 @@ mod tests {
         assert_eq!(explain(b""), "git failed without saying why");
         let no_tools = b"xcode-select: note: no developer tools were found\n";
         assert_eq!(explain(no_tools), "git is not installed");
+    }
+
+    #[test]
+    fn what_does_not_answer_costs_the_time_limit_once() {
+        let limit = LAST_CHANCE * 2;
+        let git = |script: &str| {
+            let mut command = Command::new("git");
+            command.arg("-c").arg(format!("alias.leftovers-test=!{script}")).arg("leftovers-test");
+            command
+        };
+        let patience = Patience::default();
+        let ask = |name: &str, script: &str| {
+            let started = Instant::now();
+            let answer = patience.run(name, git(script), limit);
+            (answer.map(|output| output.status.success()), started.elapsed())
+        };
+        let (answer, took) = ask("status", "sleep 20");
+        assert_eq!(answer.unwrap_err(), "git took longer than 4 seconds");
+        assert!(took >= limit, "{took:?}");
+        let (answer, took) = ask("status", "sleep 20");
+        assert_eq!(answer.unwrap_err(), TOO_SLOW);
+        assert!(took >= LAST_CHANCE && took < limit, "{took:?}");
+        // Others have their own time.
+        assert_eq!(ask("log", "sleep 2.5").0, Ok(true));
+        // A failure is an answer too, and all of the time is back.
+        assert_eq!(ask("status", "false").0, Ok(false));
+        assert_eq!(ask("status", "sleep 2.5").0, Ok(true));
     }
 
     #[test]
@@ -1019,12 +1101,12 @@ mod tests {
             String::from_utf8(value).unwrap().trim().to_owned()
         };
         assert_eq!(from(&Git::open(&worktree).unwrap()), "elsewhere");
-        let shared = Git::open_shared(&folder, &common_dir).unwrap();
+        let shared = Git::open_shared(&folder, &common_dir, &Arc::default()).unwrap();
         assert_eq!(from(&shared.also_for(&worktree).unwrap()), "here");
         assert!(Git::open(&folder).unwrap().also_for(&worktree).is_none(), "nothing holds it");
 
         repo.ask(&["config", "includeIf.onbranch:evil.path", "extra"]);
-        let shared = Git::open_shared(&folder, &common_dir).unwrap();
+        let shared = Git::open_shared(&folder, &common_dir, &Arc::default()).unwrap();
         assert!(shared.also_for(&worktree).is_none(), "it depends on the branch");
     }
 

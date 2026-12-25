@@ -4,13 +4,13 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
     time::UNIX_EPOCH,
 };
 
 use crate::{
     Context, agents,
-    git::{self, Entry, Git, Lost},
+    git::{self, Entry, Git, Lost, Patience},
     github::{self, Connection, Merged},
     in_parallel,
     model::{PullRequest, Status, Worktree},
@@ -122,6 +122,7 @@ pub(crate) struct Listing {
     path: PathBuf,
     /// Without the main checkout.
     entries: Vec<Entry>,
+    patience: Arc<Patience>,
 }
 
 impl Listing {
@@ -142,7 +143,7 @@ impl Listing {
         let mut seen = HashSet::from([path.clone()]);
         entries.retain(|entry| seen.insert(entry.path.clone()));
         entries.sort_by(|a, b| a.path.cmp(&b.path));
-        Ok(Self { common_dir, path, entries })
+        Ok(Self { common_dir, path, entries, patience: Arc::default() })
     }
 
     pub fn scan(
@@ -170,7 +171,7 @@ impl Listing {
         let mut has_remote_branches = false;
         let mut shared = None;
         if !self.entries.is_empty() {
-            let settings = Git::open_shared(dir, &self.common_dir);
+            let settings = Git::open_shared(dir, &self.common_dir, &self.patience);
             let found = settings.as_ref().map_err(String::clone);
             match found.and_then(|git| git.has_remote_branches()) {
                 Ok(found) => has_remote_branches = found,
@@ -215,7 +216,7 @@ impl Listing {
         shared: Option<&Shared>,
         merged: impl Fn(&Git) -> Option<PullRequest>,
     ) -> Facts {
-        let mut facts = look_at(entry, &self.common_dir, has_remote_branches, shared, merged);
+        let mut facts = look_at(entry, self, has_remote_branches, shared, merged);
         facts.open_in = most_telling(inside);
         let held: Vec<&RawProcess> =
             inside.iter().copied().filter(|process| !abandoned.contains(&process.pid)).collect();
@@ -519,11 +520,12 @@ impl Shared {
 
 fn look_at(
     entry: &Entry,
-    common_dir: &Path,
+    listing: &Listing,
     has_remote_branches: bool,
     shared: Option<&Shared>,
     merged: impl Fn(&Git) -> Option<PullRequest>,
 ) -> Facts {
+    let Listing { common_dir, patience, .. } = listing;
     let mut facts = Facts {
         locked: entry.locked,
         lock_reason: entry.lock_reason.clone(),
@@ -539,7 +541,7 @@ fn look_at(
         }
         _ => {
             facts.folder_missing = true;
-            look_at_record(&mut facts, entry, common_dir, shared);
+            look_at_record(&mut facts, entry, listing, shared);
             return facts;
         }
     };
@@ -548,7 +550,7 @@ fn look_at(
     };
     let settings = shared
         .and_then(|shared| shared.git.also_for(&entry.path))
-        .map_or_else(|| Git::open(&entry.path), Ok);
+        .map_or_else(|| Git::open_with(&entry.path, patience), Ok);
     let Some(git) = facts.note("its git settings", settings) else { return facts };
     if git.config.names_folder
         && let Some(top) = facts.note("it", git::top_level(&entry.path))
@@ -616,7 +618,8 @@ fn look_at(
 }
 
 /// What the repository still holds of a worktree whose folder is gone.
-fn look_at_record(facts: &mut Facts, entry: &Entry, common_dir: &Path, shared: Option<&Shared>) {
+fn look_at_record(facts: &mut Facts, entry: &Entry, listing: &Listing, shared: Option<&Shared>) {
+    let Listing { common_dir, patience, .. } = listing;
     let record = match shared {
         Some(shared) => record_of(&entry.path, shared.records.get_or_init(|| records(common_dir))),
         None => record_of(&entry.path, &records(common_dir)),
@@ -631,8 +634,8 @@ fn look_at_record(facts: &mut Facts, entry: &Entry, common_dir: &Path, shared: O
         facts.left = match known {
             Some(commits) if git::never_left_a_commit(&git_dir, detached) => Some(commits),
             _ => {
-                let left =
-                    Git::open(common_dir).and_then(|git| git.stranded_commits(&id, detached, head));
+                let left = Git::open_with(common_dir, patience)
+                    .and_then(|git| git.stranded_commits(&id, detached, head));
                 facts.note("which commits it had", left)
             }
         };

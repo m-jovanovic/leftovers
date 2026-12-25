@@ -44,6 +44,35 @@ impl Failure {
     }
 }
 
+/// How long something has not answered, over all questions to it.
+#[derive(Debug, Default)]
+pub(crate) struct Silence {
+    /// When it last answered.
+    heard: Option<Instant>,
+    /// How long questions have waited in vain since then, one after another.
+    /// Time in which nobody asked says nothing, so it does not count.
+    lasted: Duration,
+}
+
+impl Silence {
+    pub fn lasted(&self) -> Duration {
+        self.lasted
+    }
+
+    pub fn answered(&mut self) {
+        *self = Self { heard: Some(Instant::now()), lasted: Duration::ZERO };
+    }
+
+    /// For a question from `started`, when the silence had lasted for `before`.
+    pub fn no_answer(&mut self, before: Duration, started: Instant) {
+        let lasted = match self.heard {
+            Some(heard) if heard >= started => heard.elapsed(),
+            _ => before + started.elapsed(),
+        };
+        self.lasted = self.lasted.max(lasted);
+    }
+}
+
 /// Runs a program to its end without input and without a console window.
 pub(crate) fn run(mut command: Command, limit: Duration) -> Result<Output, Failure> {
     #[cfg(windows)]

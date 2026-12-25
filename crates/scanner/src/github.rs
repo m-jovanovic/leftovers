@@ -11,7 +11,7 @@ use std::{
 use serde::Deserialize;
 
 use crate::{
-    command::{self, Failure, Output, find_program},
+    command::{self, Failure, Output, Silence, find_program},
     git::{Git, is_commit_id},
     model::PullRequest,
     time,
@@ -43,16 +43,7 @@ pub struct Merged {
 /// What the requests of one scan find out together about the connection, so
 /// that a lost one costs the time limit once, not once for each repository.
 #[derive(Debug, Default)]
-pub struct Connection(Mutex<Line>);
-
-#[derive(Debug, Default)]
-struct Line {
-    /// When GitHub last answered.
-    heard: Option<Instant>,
-    /// How long requests have waited in vain since then, one after another.
-    /// Time in which nobody asked says nothing, so it does not count.
-    silent: Duration,
-}
+pub struct Connection(Mutex<Silence>);
 
 impl Connection {
     /// Gives a request the time that is left of `limit`, or does not start it
@@ -64,8 +55,8 @@ impl Connection {
         ask: impl FnOnce(Duration) -> Result<T, String>,
     ) -> Result<T, String> {
         let (before, started) = {
-            let line = self.0.lock().unwrap();
-            (line.silent, Instant::now())
+            let silence = self.0.lock().unwrap();
+            (silence.lasted(), Instant::now())
         };
         let left = limit.saturating_sub(before);
         if left.is_zero() {
@@ -73,18 +64,12 @@ impl Connection {
         }
         let answer = ask(left);
 
-        let mut line = self.0.lock().unwrap();
+        let mut silence = self.0.lock().unwrap();
         match &answer {
             // Not a sign of life: whether another error came from GitHub or
             // from `gh` is not known.
-            Err(why) if *why != cannot_see(slug) => {
-                let silent = match line.heard {
-                    Some(heard) if heard >= started => heard.elapsed(),
-                    _ => before + started.elapsed(),
-                };
-                line.silent = line.silent.max(silent);
-            }
-            _ => *line = Line { heard: Some(Instant::now()), silent: Duration::ZERO },
+            Err(why) if *why != cannot_see(slug) => silence.no_answer(before, started),
+            _ => silence.answered(),
         }
         answer
     }
