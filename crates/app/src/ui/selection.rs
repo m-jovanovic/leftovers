@@ -150,7 +150,7 @@ impl MainView {
         }
         let said = self.said.as_ref().map(|(words, _)| words.clone());
         let menu = self.menu(Which::HandOff, Anchor::BottomRight, theme, cx);
-        let (bar, on_bar) = (theme.ink, theme.shelf);
+        let (bar, on_bar) = (theme.ink, theme.card);
         let quiet = on_bar.opacity(0.14);
         let part = |id: &'static str, label: SharedString| {
             bare_pill(id, label, theme)

@@ -159,7 +159,7 @@ pub fn code_words(command: &str) -> Div {
 pub fn code_path(path: &str) -> Div {
     let path = text::visible(path);
     div().flex().flex_wrap().font_family(CODE).text_size(SIZE_SMALL).children(
-        text::path_parts(&path).into_iter().map(|part| div().max_w_full().child(part.to_owned())),
+        path.split_inclusive(['/', '\\']).map(|part| div().max_w_full().child(part.to_owned())),
     )
 }
 
@@ -174,7 +174,7 @@ impl Render for Tip {
                 .py(px(4.))
                 .rounded(RADIUS)
                 .bg(theme.ink)
-                .text_color(theme.shelf)
+                .text_color(theme.card)
                 .font_family(TEXT)
                 .text_size(SIZE_SMALL)
                 .line_height(px(16.))
@@ -462,7 +462,7 @@ pub fn main_button(
 }
 
 fn rounded_button(id: impl Into<ElementId>, label: SharedString, theme: &Theme) -> Stateful<Div> {
-    bare_button(id, label, theme, theme.shelf)
+    bare_button(id, label, theme, theme.card)
         .h(px(34.))
         .px(px(15.))
         .rounded(px(12.))

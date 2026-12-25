@@ -53,12 +53,8 @@ impl AssetSource for Assets {
         Ok(ICONS.iter().find(|(name, _)| *name == path).map(|(_, bytes)| Cow::Borrowed(*bytes)))
     }
 
-    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        Ok(ICONS
-            .iter()
-            .filter(|(name, _)| name.starts_with(path))
-            .map(|(name, _)| (*name).into())
-            .collect())
+    fn list(&self, _: &str) -> Result<Vec<SharedString>> {
+        Ok(Vec::new())
     }
 }
 
@@ -71,7 +67,6 @@ pub fn fonts() -> Vec<Cow<'static, [u8]>> {
         include_bytes!("../../assets/fonts/Onest-SemiBold.ttf"),
         include_bytes!("../../assets/fonts/Onest-Bold.ttf"),
         include_bytes!("../../assets/fonts/SplineSansMono-Regular.ttf"),
-        include_bytes!("../../assets/fonts/SplineSansMono-Medium.ttf"),
     ]
     .map(Cow::Borrowed)
     .to_vec()
@@ -82,11 +77,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_icon_is_listed_and_can_be_loaded() {
-        let listed = Assets.list("icons/").unwrap();
-        assert_eq!(listed.len(), ICONS.len());
-        assert!(listed.iter().all(|path| Assets.load(path).unwrap().is_some()));
-        assert!(Assets.list("fonts/").unwrap().is_empty());
+    fn every_icon_can_be_loaded() {
+        assert!(ICONS.iter().all(|(path, _)| Assets.load(path).unwrap().is_some()));
         assert!(Assets.load(LOGO).unwrap().is_some());
         assert!(Assets.load("icons/none.svg").unwrap().is_none());
     }

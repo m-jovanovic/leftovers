@@ -84,7 +84,7 @@ fn problem(
         .px(theme.size.gutter)
         .py(px(12.))
         .border_b_1()
-        .border_color(theme.shelf)
+        .border_color(theme.card)
         .bg(theme.alarm_ground)
         .text_color(theme.alarm)
         .child(

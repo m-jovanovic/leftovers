@@ -1,6 +1,6 @@
 //! Small menus that hang from a button: the filters and the hand-off.
 
-use std::{borrow::Cow, rc::Rc};
+use std::rc::Rc;
 
 use gpui::{
     Anchor, AnyElement, Context, FocusHandle, FontWeight, Role, SharedString, Window, anchored,
@@ -242,8 +242,8 @@ impl MainView {
     fn menu_choices(&self, which: Which, cx: &Context<Self>) -> Vec<Choice> {
         let store = self.store.read(cx);
         let narrow = store.narrow.clone();
-        let narrowed = |label: Cow<'static, str>, count: Option<usize>, to: Narrow| Choice {
-            label: label.into_owned().into(),
+        let narrowed = |label: SharedString, count: Option<usize>, to: Narrow| Choice {
+            label,
             note: count.map(|count| count.to_string().into()),
             chosen: Some(narrow == to),
             act: Rc::new(move |this, _, cx| {

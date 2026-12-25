@@ -29,7 +29,6 @@ pub const RADIUS_CARD: Pixels = px(18.);
 
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
-    pub shelf: Hsla,
     pub press: Hsla,
     pub field: Hsla,
     pub line: Hsla,
@@ -139,7 +138,6 @@ impl Theme {
 
     fn light(size: Sizes) -> Self {
         Self {
-            shelf: rgb(0xffffff).into(),
             press: rgb(0xedf2f5).into(),
             field: rgb(0xffffff).into(),
             line: rgb(0xe3eaee).into(),
@@ -171,7 +169,6 @@ impl Theme {
 
     fn dark(size: Sizes) -> Self {
         Self {
-            shelf: rgb(0x1d2a31).into(),
             press: rgb(0x27373f).into(),
             field: rgb(0x16222a).into(),
             line: rgb(0x2c3c44).into(),
