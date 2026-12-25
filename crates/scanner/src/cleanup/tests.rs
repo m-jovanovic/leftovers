@@ -510,7 +510,7 @@ fn stops_real_processes_and_waits_for_them() {
     let earlier = Member { started_at: first.started_at.map(|at| at - 60_000), ..first };
     let action = |members: Vec<Member>| {
         let action = Action::StopProcess { name: "sleeper".into(), members: members.clone() };
-        stop_processes("sleeper", &members, &action.step().unwrap())
+        stop_processes("sleeper", &members, &action.step().unwrap(), PATIENCE)
     };
     assert_eq!(action(vec![earlier]), Ok(()));
     assert!(action(vec![second, earlier]).unwrap_err().contains("not running any more"));
@@ -639,9 +639,9 @@ fn a_program_that_will_not_stop_is_reported() {
     let members = vec![Member { pid, started_at: found.started_at }];
     let stop = |program: &str| {
         let step = Step::new(program, vec![pid.to_string()]).unwrap();
-        stop_processes("api", &members, &step).unwrap_err()
+        stop_processes("api", &members, &step, Duration::from_secs(2)).unwrap_err()
     };
-    assert_eq!(stop("kill"), "api is still running 10 seconds later");
+    assert_eq!(stop("kill"), "api is still running 2 seconds later");
     assert!(stop("false").starts_with("api could not be stopped. false failed"));
     child.kill().unwrap();
     child.wait().unwrap();

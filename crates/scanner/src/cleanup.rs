@@ -466,7 +466,7 @@ fn run_with(plan: &Plan, mut done: impl FnMut(usize), engine: &Engine) -> Result
     let head = plan.check(engine)?;
     for (index, (action, step)) in plan.actions.iter().zip(&plan.steps).enumerate() {
         match action {
-            Action::StopProcess { name, members } => stop_processes(name, members, step)?,
+            Action::StopProcess { name, members } => stop_processes(name, members, step, PATIENCE)?,
             Action::StopContainer(_) | Action::RemoveContainer(_) | Action::RemoveVolume(_) => {
                 (engine.run)(step)?;
             }
@@ -739,7 +739,12 @@ fn check_own_folders(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn stop_processes(name: &str, members: &[Member], step: &Step) -> Result<(), String> {
+fn stop_processes(
+    name: &str,
+    members: &[Member],
+    step: &Step,
+    patience: Duration,
+) -> Result<(), String> {
     match presence(members)? {
         // Stopping another one took it along.
         Presence::Gone => return Ok(()),
@@ -749,13 +754,13 @@ fn stop_processes(name: &str, members: &[Member], step: &Step) -> Result<(), Str
     let result = execute(step, None);
     // It also fails when one of several ended by itself, so what counts is
     // whether they are gone.
-    let patience = if result.is_ok() { PATIENCE } else { PATIENCE / 5 };
+    let limit = if result.is_ok() { patience } else { patience / 5 };
     let started = Instant::now();
     while presence(members)? == Presence::There {
-        if started.elapsed() > patience {
+        if started.elapsed() > limit {
             return Err(match result {
                 Err(why) => format!("{name} could not be stopped. {why}"),
-                Ok(()) => format!("{name} is still running {} seconds later", PATIENCE.as_secs()),
+                Ok(()) => format!("{name} is still running {} seconds later", patience.as_secs()),
             });
         }
         thread::sleep(Duration::from_millis(100));
