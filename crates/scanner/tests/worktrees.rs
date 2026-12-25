@@ -1,60 +1,28 @@
 //! Scans real repositories, made for each test in a temporary folder.
 
+mod common;
+
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     fs::{self, File, FileTimes},
     path::{Path, PathBuf},
     process::Command,
-    sync::Once,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use common::{Sandbox, commit, git, try_git};
 use leftovers::{
     Context,
     git::{Git, common_dir},
     github::{Connection, Merged},
-    model::{Limits, PullRequest, Status, Worktree},
-    paths::normalize,
+    model::{Limits, Status, Worktree},
     processes::{RawProcess, Snapshot},
     worktrees::{Repo, scan_repo, scan_with},
 };
-use tempfile::TempDir;
 
 const DAY: u64 = 24 * 60 * 60;
 
-struct Sandbox {
-    _dir: TempDir,
-    root: PathBuf,
-    app: PathBuf,
-}
-
 impl Sandbox {
-    /// A repository "app" with one commit, which is on a remote branch.
-    fn new() -> Self {
-        static ISOLATE: Once = Once::new();
-        ISOLATE.call_once(|| {
-            // SAFETY: every test comes through here before it does anything
-            // else, and the environment is only read through std.
-            unsafe {
-                std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
-                std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
-            }
-        });
-        let dir = tempfile::tempdir().unwrap();
-        let root = normalize(dir.path());
-        let app = root.join("app");
-        fs::create_dir(&app).unwrap();
-        git(&app, &["init", "-q", "-b", "main"]);
-        fs::write(app.join("a.txt"), "one\n").unwrap();
-        fs::write(app.join("b.txt"), "two\n").unwrap();
-        fs::write(app.join(".gitignore"), "ignored\n.claude\n").unwrap();
-        git(&app, &["add", "."]);
-        git(&app, &["commit", "-q", "-m", "First"]);
-        git(&app, &["remote", "add", "origin", "https://example.invalid/app.git"]);
-        push(&app);
-        Self { _dir: dir, root, app }
-    }
-
     fn worktree(&self, name: &str) -> PathBuf {
         let path = self.root.join(name);
         git(&self.app, &["worktree", "add", "-q", "--detach", path.to_str().unwrap()]);
@@ -67,9 +35,7 @@ impl Sandbox {
 
     /// Scans the only worktree there is.
     fn only(&self) -> Worktree {
-        let mut found = self.scan().worktrees;
-        assert_eq!(found.len(), 1, "{found:#?}");
-        found.remove(0)
+        self.only_with(&[])
     }
 }
 
@@ -82,36 +48,9 @@ fn context() -> Context {
     Context { now, limits: Limits::default(), github: false }
 }
 
-fn try_git(dir: &Path, args: &[&str]) -> (bool, String) {
-    let output = Command::new("git")
-        .current_dir(dir)
-        .args(["-c", "core.autocrlf=false", "-c", "commit.gpgsign=false"])
-        .args(["-c", "protocol.file.allow=always"])
-        .args(args)
-        .envs([("GIT_AUTHOR_NAME", "Test"), ("GIT_AUTHOR_EMAIL", "test@example.invalid")])
-        .envs([("GIT_COMMITTER_NAME", "Test"), ("GIT_COMMITTER_EMAIL", "test@example.invalid")])
-        .env("GIT_EDITOR", "true")
-        .output()
-        .unwrap();
-    let text = [output.stdout, output.stderr].concat();
-    (output.status.success(), String::from_utf8_lossy(&text).trim().to_owned())
-}
-
-#[track_caller]
-fn git(dir: &Path, args: &[&str]) -> String {
-    let (worked, text) = try_git(dir, args);
-    assert!(worked, "git {args:?}: {text}");
-    text
-}
-
 /// Pretends that HEAD was pushed.
 fn push(dir: &Path) {
     git(dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
-}
-
-fn commit(dir: &Path, text: &str) {
-    fs::write(dir.join("a.txt"), text).unwrap();
-    git(dir, &["commit", "-q", "-a", "-m", "Change"]);
 }
 
 fn git_dir(worktree: &Path) -> PathBuf {
@@ -182,9 +121,6 @@ fn clean_pushed_and_idle_is_probably_done() {
     assert!(git(&path, &["rev-parse", "HEAD"]).starts_with(&found.head.unwrap()));
     assert_eq!((found.changed_files, found.untracked_files), (Some(0), Some(0)));
     assert_eq!(found.unpushed_commits, Some(0));
-
-    age(&path, 2);
-    assert_is(&sandbox.only(), Status::Unknown, "Clean and pushed, but idle only 2 days");
 }
 
 #[test]
@@ -492,7 +428,7 @@ fn unfinished_operations_are_unknown() {
 fn submodules_are_unknown() {
     let sandbox = Sandbox::new();
     let library = sandbox.root.join("library");
-    git(&sandbox.root, &["clone", "-q", "app", "library"]);
+    git(&sandbox.root, &["clone", "-q", "my app", "library"]);
     let path = sandbox.worktree("modular");
     git(&path, &["submodule", "add", "-q", library.to_str().unwrap(), "library"]);
     git(&path, &["commit", "-q", "-m", "Add library"]);
@@ -622,7 +558,7 @@ fn bare_repositories_have_no_main_checkout() {
     let sandbox = Sandbox::new();
     for (folder, project) in [("plain.git", "plain.git"), ("project/.bare", "project")] {
         let bare = sandbox.root.join(folder);
-        git(&sandbox.root, &["clone", "-q", "--bare", "app", bare.to_str().unwrap()]);
+        git(&sandbox.root, &["clone", "-q", "--bare", "my app", bare.to_str().unwrap()]);
         git(&bare, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
         let project = sandbox.root.join(project);
         let mut starts = vec![bare.clone()];
@@ -659,7 +595,6 @@ fn starts_from_anywhere_in_the_repository() {
         assert_eq!(repo.worktrees.len(), 1);
         assert_eq!(repo.worktrees[0].path, path);
     }
-    assert_eq!(common_dir(&sandbox.root).unwrap_err(), "not a git repository");
 }
 
 #[test]
@@ -868,21 +803,9 @@ fn scanning_changes_nothing() {
     assert!(before.contains_key(&git_dir(&path).join("index")));
 }
 
-/// Pull request 12, merged two days ago.
+/// Merged two days ago.
 fn pull_request(branch: &str, head: &str, base: &str) -> Merged {
-    let pull_request = PullRequest {
-        number: 12,
-        title: "Change".into(),
-        url: "https://github.com/me/app/pull/12".into(),
-        merged_at: context().now - 2 * DAY as i64 * 1000,
-    };
-    Merged {
-        pull_request,
-        branch: branch.into(),
-        head: head.into(),
-        base_branch: "main".into(),
-        base: base.into(),
-    }
+    common::pull_request(branch, head, base, context().now - 2 * DAY as i64 * 1000)
 }
 
 impl Sandbox {

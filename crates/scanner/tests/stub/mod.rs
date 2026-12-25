@@ -32,3 +32,11 @@ pub fn path_with(bin: &Path) -> OsString {
     let folders = std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&path));
     std::env::join_paths(folders).unwrap()
 }
+
+/// An engine on this machine that is not there, unless a test makes the file.
+pub fn docker_host(home: &Path) -> String {
+    match cfg!(windows) {
+        true => "npipe:////./pipe/leftovers-no-such-engine".into(),
+        false => format!("unix://{}", home.join("docker.sock").display()),
+    }
+}

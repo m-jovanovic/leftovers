@@ -696,6 +696,8 @@ fn says_what_git_left_behind() {
     let action = Action::RemoveWorktree { project: app.clone(), worktree: fix.clone() };
     let remove = || remove_worktree(&app, &fix, &action.step().unwrap());
 
+    // The person's own preference must not hide anything from git.
+    git(&["config", "status.showUntrackedFiles", "no"]);
     fs::write(fix.path.join("new.txt"), "").unwrap();
     let error = remove().unwrap_err();
     assert!(error.starts_with("The worktree was not removed: git says"), "{error}");

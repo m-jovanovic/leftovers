@@ -40,21 +40,13 @@ impl Stubs {
         fs::write(&socket, "").unwrap();
         set("PATH", Some(stub::path_with(&bin).to_str().unwrap()));
         set("STUB_ANSWERS", stubs.answers().to_str());
-        set("DOCKER_HOST", Some(&stubs.host()));
+        set("DOCKER_HOST", Some(&stub::docker_host(stubs.dir.path())));
         for name in ["DOCKER_CONTEXT", "CONTAINER_HOST", "CONTAINER_CONNECTION"] {
             set(name, None);
         }
         set("GIT_CONFIG_GLOBAL", Some("/dev/null"));
         set("GIT_CONFIG_NOSYSTEM", Some("1"));
         stubs
-    }
-
-    /// An engine on this machine.
-    fn host(&self) -> String {
-        match cfg!(windows) {
-            true => "npipe:////./pipe/leftovers-no-such-engine".into(),
-            false => format!("unix://{}", self.dir.path().join("docker.sock").display()),
-        }
     }
 
     fn answers(&self) -> PathBuf {
@@ -191,7 +183,7 @@ fn says_why_docker_shows_nothing() {
     let stubs = Stubs::with_leftovers();
     let found = look();
     assert_eq!((found.other.containers.len(), found.other.volumes.len()), (1, 1));
-    assert_eq!((found.warnings.len(), found.host), (0, Some(stubs.host())));
+    assert_eq!((found.warnings.len(), found.host), (0, Some(stub::docker_host(stubs.dir.path()))));
 
     stubs.answer("volume-inspect", "[]");
     let warnings = look().warnings;

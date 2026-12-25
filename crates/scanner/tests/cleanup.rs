@@ -1,58 +1,25 @@
 //! Cleans up real worktrees, made for each test in a temporary folder.
 
+mod common;
+
 use std::{
     fs,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::Once,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use common::{Sandbox, commit, git, pull_request};
 use leftovers::{
     Context,
     cleanup::{Event, Plan, Target, is_changing, plan, run, run_all, start_no_more},
     github::Merged,
-    model::{Docker, Limits, Project, PullRequest, Report, SCHEMA_VERSION},
-    paths::normalize,
+    model::{Docker, Limits, Project, Report, SCHEMA_VERSION},
     processes::{self, Place, Snapshot},
     worktrees::scan_with,
 };
-use tempfile::TempDir;
-
-struct Sandbox {
-    _dir: TempDir,
-    root: PathBuf,
-    app: PathBuf,
-}
 
 impl Sandbox {
-    /// A repository "app" with one commit, which is on a remote branch.
-    fn new() -> Self {
-        static ISOLATE: Once = Once::new();
-        ISOLATE.call_once(|| {
-            // SAFETY: every test comes through here before it does anything
-            // else, and the environment is only read through std.
-            unsafe {
-                std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
-                std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
-                // On another machine, so nothing here ever asks a real Docker.
-                std::env::set_var("DOCKER_HOST", "tcp://docker.invalid:1");
-            }
-        });
-        let dir = tempfile::tempdir().unwrap();
-        let root = normalize(dir.path());
-        let app = root.join("my app");
-        fs::create_dir(&app).unwrap();
-        git(&app, &["init", "-q", "-b", "main"]);
-        fs::write(app.join("a.txt"), "one\n").unwrap();
-        fs::write(app.join(".gitignore"), "ignored\n.env\n").unwrap();
-        git(&app, &["add", "."]);
-        git(&app, &["commit", "-q", "-m", "First"]);
-        git(&app, &["remote", "add", "origin", "https://example.invalid/app.git"]);
-        git(&app, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
-        Self { _dir: dir, root, app }
-    }
-
     /// A worktree with a branch of the same name and one commit of its own.
     fn worktree(&self, name: &str) -> PathBuf {
         let path = self.root.join(name);
@@ -69,18 +36,7 @@ impl Sandbox {
         let merged: Vec<Merged> = heads
             .lines()
             .filter(|head| *head != base)
-            .map(|head| Merged {
-                pull_request: PullRequest {
-                    number: 12,
-                    title: "Change".into(),
-                    url: "https://github.com/me/app/pull/12".into(),
-                    merged_at: 0,
-                },
-                branch: "somewhere".into(),
-                head: head.into(),
-                base_branch: "main".into(),
-                base: base.clone(),
-            })
+            .map(|head| pull_request("somewhere", head, &base, 0))
             .collect();
         let limits = Limits::default();
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;
@@ -121,26 +77,6 @@ impl Sandbox {
 }
 
 #[track_caller]
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .current_dir(dir)
-        .args(["-c", "core.autocrlf=false", "-c", "commit.gpgsign=false"])
-        .args(args)
-        .envs([("GIT_AUTHOR_NAME", "Test"), ("GIT_AUTHOR_EMAIL", "test@example.invalid")])
-        .envs([("GIT_COMMITTER_NAME", "Test"), ("GIT_COMMITTER_EMAIL", "test@example.invalid")])
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).trim().to_owned();
-    assert!(output.status.success(), "git {args:?}: {text}");
-    text
-}
-
-fn commit(dir: &Path, text: &str) {
-    fs::write(dir.join("a.txt"), text).unwrap();
-    git(dir, &["commit", "-q", "-a", "-m", "Change"]);
-}
-
-#[track_caller]
 fn refuses(plan: &Plan, why: &str) {
     let mut finished = 0;
     let error = run(plan, |count| finished = count).unwrap_err();
@@ -154,8 +90,6 @@ fn removes_a_merged_worktree_and_its_branch() {
     let path = sandbox.worktree("fix $HOME 'x' žluť");
     let other = sandbox.worktree("other");
     fs::write(path.join(".env"), "SECRET=1\n").unwrap();
-    // The person's own preference must not hide anything from git.
-    git(&path, &["config", "status.showUntrackedFiles", "no"]);
 
     let plan = sandbox.plan(&path);
     assert_eq!(plan.steps.len(), 2);
@@ -275,8 +209,13 @@ fn two_at_once_do_not_get_in_each_others_way() {
         let running: Vec<_> = plans.iter().map(|plan| scope.spawn(|| run(plan, |_| ()))).collect();
         running.into_iter().map(|run| run.join().unwrap()).collect()
     });
-    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 2, "{results:?}");
-    assert!(results[1].is_ok());
+    assert!(results[1].is_ok(), "{results:?}");
+    // Whichever of the two came second finds nothing to remove any more.
+    let refused = match (&results[0], &results[2]) {
+        (Ok(()), Err(error)) | (Err(error), Ok(())) => error,
+        _ => panic!("{results:?}"),
+    };
+    assert!(refused.contains("no longer lists"), "{refused}");
     assert!(!one.exists() && !two.exists());
     assert_eq!(sandbox.branches(), "main");
 }
@@ -357,19 +296,19 @@ impl Drop for Running {
     }
 }
 
+fn sleeper(program: &Path, folder: &Path, argument: Option<&Path>) -> Running {
+    let mut command = Command::new(program);
+    command.args(SLEEPER).args(argument).env("LEFTOVERS_TEST_SLEEPER", "1");
+    command.current_dir(folder).stdin(Stdio::null()).stdout(Stdio::null());
+    Running(command.spawn().unwrap())
+}
+
 #[test]
 fn a_program_that_was_started_inside_ends_it() {
     let sandbox = Sandbox::new();
     let path = sandbox.worktree("fix");
     let plan = sandbox.plan(&path);
-    let program = Command::new(std::env::current_exe().unwrap())
-        .args(SLEEPER)
-        .env("LEFTOVERS_TEST_SLEEPER", "1")
-        .current_dir(&path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .spawn();
-    let program = Running(program.unwrap());
+    let program = sleeper(&std::env::current_exe().unwrap(), &path, None);
     refuses(&plan, "is open in it");
     drop(program);
     run(&plan, |_| ()).unwrap();
@@ -382,15 +321,8 @@ fn a_program_that_uses_a_file_inside_ends_it() {
     let path = sandbox.worktree("fix");
     let plan = sandbox.plan(&path);
     // Such as "node /code/fix/server.js", started from somewhere else.
-    let program = Command::new(std::env::current_exe().unwrap())
-        .args(SLEEPER)
-        .arg(path.join("a.txt"))
-        .env("LEFTOVERS_TEST_SLEEPER", "1")
-        .current_dir(&sandbox.root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .spawn();
-    let program = Running(program.unwrap());
+    let own = std::env::current_exe().unwrap();
+    let program = sleeper(&own, &sandbox.root, Some(&path.join("a.txt")));
     refuses(&plan, "uses a file in it");
     drop(program);
     run(&plan, |_| ()).unwrap();
@@ -407,14 +339,7 @@ fn a_program_that_comes_from_inside_ends_it() {
     // With `cp`, so that no other test can hold the file open for writing.
     let own = std::env::current_exe().unwrap();
     assert!(Command::new("cp").arg(own).arg(&copy).status().unwrap().success());
-    let program = Command::new(&copy)
-        .args(SLEEPER)
-        .env("LEFTOVERS_TEST_SLEEPER", "1")
-        .current_dir(&sandbox.root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .spawn();
-    let program = Running(program.unwrap());
+    let program = sleeper(&copy, &sandbox.root, None);
     refuses(&plan, "is running from it");
     drop(program);
 }

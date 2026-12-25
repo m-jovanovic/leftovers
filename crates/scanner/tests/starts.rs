@@ -50,8 +50,7 @@ fn a_scan_starts_git_once_for_each_worktree_and_a_cleanup_asks_everything() {
         std::env::set_var("PATH", stub::path_with(&bin));
         std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
         std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
-        // On another machine, so nothing here ever asks a real Docker.
-        std::env::set_var("DOCKER_HOST", "tcp://docker.invalid:1");
+        std::env::set_var("DOCKER_HOST", stub::docker_host(&root));
     }
     let started = || -> Vec<String> {
         let asked = fs::read_to_string(root.join("asked")).unwrap();

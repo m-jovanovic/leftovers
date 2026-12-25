@@ -19,18 +19,10 @@ fn command(home: &Path) -> Command {
         .env("HOME", home)
         .env("USERPROFILE", home)
         .env("CODEX_HOME", home.join(".codex"))
-        .env("DOCKER_HOST", docker_host(home))
+        .env("DOCKER_HOST", stub::docker_host(home))
         .env_remove("DOCKER_CONTEXT")
         .current_dir(home);
     command
-}
-
-/// An engine on this machine that is not there, unless a test makes the file.
-fn docker_host(home: &Path) -> String {
-    match cfg!(windows) {
-        true => "npipe:////./pipe/leftovers-no-such-engine".into(),
-        false => format!("unix://{}", home.join("docker.sock").display()),
-    }
 }
 
 fn run(home: &TempDir, args: &[&str]) -> Output {
@@ -194,7 +186,7 @@ fn docker_is_only_asked_and_its_secrets_are_not_shown() {
     assert!(stdout(&text).contains("app-db-1 (postgres:16)"), "{}", stdout(&text));
 
     let asked = fs::read_to_string(answers.join("asked")).unwrap();
-    let host = docker_host(home.path());
+    let host = stub::docker_host(home.path());
     for line in asked.lines() {
         let question = line.strip_prefix(&format!("--host {host} ")).unwrap_or(line);
         let reads = ["--version", "ps -aq --no-trunc", "volume ls -q"];
