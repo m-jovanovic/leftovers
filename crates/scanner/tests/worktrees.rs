@@ -1,7 +1,7 @@
 //! Scans real repositories, made for each test in a temporary folder.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs::{self, File, FileTimes},
     path::{Path, PathBuf},
     process::Command,
@@ -965,6 +965,175 @@ fn a_broken_pull_request_does_not_hide_another() {
     let merged = [pull_request("other", &broken, &start), pull_request("fix", &last, &start)];
     assert!(sandbox.only_with(&merged).merged_pr.is_some());
     assert_eq!(sandbox.only_with(&merged[..1]).merged_pr, None);
+}
+
+/// Compares with an answer that is worked out here, from the parents alone.
+#[test]
+fn merged_pull_requests_are_found_in_any_history() {
+    // Always the same numbers, so that a failure can be repeated.
+    let mut state = 7_u64;
+    let mut random = move |below: usize| {
+        state =
+            state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (state >> 33) as usize % below
+    };
+    let (mut found, mut not_found) = (0, 0);
+    for round in 0..6 {
+        let sandbox = Sandbox::new();
+        // Two long-lived branches, and pull requests to either of them.
+        let mut parents: Vec<Vec<usize>> = vec![vec![]];
+        let mut lines = [vec![0], vec![0]];
+        let mut pulls = Vec::new();
+        for _ in 0..14 {
+            let to = random(2);
+            let tip = *lines[to].last().unwrap();
+            let start = lines[to][random(lines[to].len())];
+            let mut head = start;
+            for _ in 0..random(4) {
+                // Sometimes it takes in what is new on the other branch.
+                let other = *lines[1 - to].last().unwrap();
+                let merges = random(4) == 0 && other != head;
+                parents.push(if merges { vec![head, other] } else { vec![head] });
+                head = parents.len() - 1;
+            }
+            // Merged with a merge commit, or squashed.
+            let merges = random(2) == 0 && head != tip;
+            parents.push(if merges { vec![tip, head] } else { vec![tip] });
+            // GitHub's idea of the base can lag behind.
+            pulls.push((head, if random(3) == 0 { start } else { tip }, to));
+            lines[to].push(parents.len() - 1);
+        }
+        let ids = import(&sandbox.app, &parents, round % 2 == 1, &mut random);
+        for (name, line) in ["main", "next"].iter().zip(&lines) {
+            let tip = &ids[*line.last().unwrap()];
+            git(&sandbox.app, &["update-ref", &format!("refs/remotes/origin/{name}"), tip]);
+        }
+        if round % 3 == 2 {
+            // A shallow clone: history ends at some commits.
+            let cut: Vec<usize> = (0..3).map(|_| random(ids.len())).collect();
+            let text: String = cut.iter().map(|commit| format!("{}\n", ids[*commit])).collect();
+            fs::write(sandbox.app.join(".git/shallow"), text).unwrap();
+            cut.into_iter().for_each(|commit| parents[commit].clear());
+        }
+        let history = |of: usize| {
+            let (mut seen, mut next) = (BTreeSet::new(), vec![of]);
+            while let Some(commit) = next.pop() {
+                if seen.insert(commit) {
+                    next.extend(&parents[commit]);
+                }
+            }
+            seen
+        };
+        let histories: Vec<_> = (0..ids.len()).map(history).collect();
+        let tips = lines.map(|line| {
+            let next = |commit: &usize| parents[*commit].first().copied();
+            std::iter::successors(line.last().copied(), next).collect::<BTreeSet<_>>()
+        });
+
+        let nowhere = "1234567890".repeat(4);
+        let mut merged = Vec::new();
+        for (number, (head, base, to)) in pulls.iter().enumerate() {
+            // Some are not in this repository.
+            let head = if number == 3 { &nowhere } else { &ids[*head] };
+            let base = if number == 5 { &nowhere } else { &ids[*base] };
+            let mut pr = pull_request(&format!("pr{number}"), head, base);
+            pr.pull_request.number = number as u64;
+            merged.push(Merged { base_branch: ["main", "next"][*to].into(), ..pr });
+        }
+
+        let app = Git::open(&sandbox.app).unwrap();
+        let mut wanted: Vec<&str> = ids.iter().map(String::as_str).collect();
+        wanted.push(&nowhere);
+        for _ in 0..4 {
+            let commit = random(ids.len());
+            let having = (0..ids.len()).filter(|other| histories[*other].contains(&commit));
+            let having: HashSet<String> = having.map(|other| ids[other].clone()).collect();
+            assert_eq!(app.which_have(&ids[commit], &wanted), Ok(having), "round {round}");
+        }
+
+        let mut expected = BTreeMap::new();
+        for number in 0..4 {
+            let commit = random(ids.len());
+            let path = sandbox.root.join(format!("w{number}"));
+            let place = path.to_str().unwrap();
+            // Half of them have the branch of a pull request, maybe another one.
+            let branch = (number % 2 == 0).then(|| number + random(2));
+            let name = branch.map(|branch| format!("pr{branch}"));
+            let how = name.as_ref().map_or(vec!["--detach"], |name| vec!["-b", name]);
+            let args = [&["worktree", "add", "-q"], &how[..], &[place, &ids[commit]]].concat();
+            git(&sandbox.app, &args);
+
+            let same = |pull: &usize| branch == Some(*pull);
+            let is_head = |pull: &usize| *pull != 3 && pulls[*pull].0 == commit;
+            let ordinary = |pull: &usize| tips[pulls[*pull].2].contains(&commit);
+            let holds = |pull: &usize| {
+                let (head, base, _) = pulls[*pull];
+                let known = ![3, 5].contains(pull);
+                known && histories[head].contains(&commit) && !histories[base].contains(&commit)
+            };
+            let mut all: Vec<usize> = (0..pulls.len()).collect();
+            let by_name = all.iter().copied().find(|pull| is_head(pull) && same(pull));
+            let by_head = all.iter().copied().find(|pull| is_head(pull) && !ordinary(pull));
+            all.sort_by_key(|pull| !same(pull));
+            let by_history = all.into_iter().find(|pull| holds(pull) && !ordinary(pull));
+            let pull = by_name.or(by_head).or(by_history);
+            if pull.is_some() {
+                found += 1
+            } else {
+                not_found += 1
+            }
+            expected.insert(path, pull.map(|pull| pull as u64));
+        }
+        let worktrees =
+            scan_with(&sandbox.app, &Snapshot::default(), &context(), &merged).unwrap().worktrees;
+        for worktree in worktrees {
+            let answer = worktree.merged_pr.map(|pr| pr.number);
+            // Git itself can overlook a commit when dates are wrong. That may
+            // hide a pull request, but never name one that is not proved.
+            if answer.is_some() || round % 2 == 0 {
+                assert_eq!(answer, expected[&worktree.path], "round {round}");
+            }
+        }
+    }
+    assert!(found >= 5 && not_found >= 5, "{found} found, {not_found} not");
+}
+
+/// Makes empty commits with these parents, all with one git command.
+fn import(
+    dir: &Path,
+    parents: &[Vec<usize>],
+    wrong_dates: bool,
+    random: &mut impl FnMut(usize) -> usize,
+) -> Vec<String> {
+    let mut text = String::new();
+    for (commit, parents) in parents.iter().enumerate() {
+        let late = if wrong_dates && random(4) == 0 { random(9000) } else { 0 };
+        let date = 1_700_000_000 + commit * 60 + late;
+        let parents = parents.iter().enumerate().map(|(index, parent)| {
+            format!("{} :{}\n", if index == 0 { "from" } else { "merge" }, parent + 1)
+        });
+        // The number goes into the message, so that no two are the same.
+        text += &format!(
+            "reset refs/made\ncommit refs/made\nmark :{}\ncommitter T <t@example.invalid> {date} +0000\n\
+             data {}\n{commit}\n{}\n",
+            commit + 1,
+            commit.to_string().len(),
+            parents.collect::<String>(),
+        );
+    }
+    fs::write(dir.join("import"), text).unwrap();
+    let imported = Command::new("git")
+        .current_dir(dir)
+        .args(["fast-import", "--quiet", "--export-marks=marks"])
+        .stdin(File::open(dir.join("import")).unwrap())
+        .status()
+        .unwrap();
+    assert!(imported.success());
+    let marks = fs::read_to_string(dir.join("marks")).unwrap();
+    let marks = marks.lines().map(|line| line.trim_start_matches(':').split_once(' ').unwrap());
+    let marks: BTreeMap<usize, &str> =
+        marks.map(|(mark, id)| (mark.parse().unwrap(), id)).collect();
+    marks.into_values().map(str::to_owned).collect()
 }
 
 #[test]
