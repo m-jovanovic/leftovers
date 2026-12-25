@@ -739,6 +739,67 @@ fn runs_nothing_that_the_repository_provides() {
     }
 }
 
+/// The settings are read once for all worktrees, which must not let one of them
+/// bring a filter that nobody has seen.
+#[test]
+fn a_worktree_cannot_bring_filters_of_its_own() {
+    type Set = fn(&Path, &Path, &str);
+    let ways: [(&str, Set); 5] = [
+        ("shared", |path, _, trap| {
+            git(path, &["config", "filter.one.clean", trap]);
+        }),
+        ("own", |path, _, trap| {
+            git(path, &["config", "extensions.worktreeConfig", "true"]);
+            git(path, &["config", "--worktree", "filter.one.clean", trap]);
+        }),
+        ("branch", |path, _, trap| {
+            git(path, &["checkout", "-q", "-b", "evil"]);
+            git(path, &["config", "--file", "../extra", "filter.one.clean", trap]);
+            git(path, &["config", "includeIf.onbranch:evil.path", "../../extra"]);
+        }),
+        // Git takes the settings from wherever this file leads.
+        ("elsewhere", |path, app, trap| {
+            let other = path.parent().unwrap().join("other.git");
+            git(app, &["clone", "-q", "--bare", ".", other.to_str().unwrap()]);
+            git(&other, &["config", "filter.one.clean", trap]);
+            fs::write(git_dir(path).join("commondir"), other.to_str().unwrap()).unwrap();
+        }),
+        // Without the file, from the worktree's own git directory.
+        ("alone", |path, app, trap| {
+            let git_dir = git_dir(path);
+            let info = git_dir.join("objects").join("info");
+            fs::create_dir_all(&info).unwrap();
+            fs::create_dir_all(git_dir.join("refs")).unwrap();
+            let objects = app.join(".git").join("objects");
+            fs::write(info.join("alternates"), objects.to_str().unwrap()).unwrap();
+            fs::remove_file(git_dir.join("commondir")).unwrap();
+            let config = git_dir.join("config");
+            git(app, &["config", "--file", config.to_str().unwrap(), "filter.one.clean", trap]);
+        }),
+    ];
+    for (name, set) in ways {
+        let sandbox = Sandbox::new();
+        fs::write(sandbox.app.join(".gitattributes"), "a.txt filter=one\n").unwrap();
+        git(&sandbox.app, &["add", "."]);
+        git(&sandbox.app, &["commit", "-q", "-m", "Set the trap"]);
+        push(&sandbox.app);
+        sandbox.worktree("other");
+        let path = sandbox.worktree("trap");
+        let marker = sandbox.root.join("ran");
+        let trap = format!("echo ran > '{}'; cat", marker.to_str().unwrap().replace('\\', "/"));
+        set(&path, &sandbox.app, &trap);
+
+        // New times on the files make git read them again.
+        set_time(&path.join("a.txt"), days_ago(8));
+        try_git(&path, &["update-index", "--refresh"]);
+        assert!(marker.exists(), "the {name} trap does not work");
+        fs::remove_file(&marker).unwrap();
+        set_time(&path.join("a.txt"), days_ago(9));
+        assert_eq!(sandbox.scan().worktrees.len(), 2);
+        assert!(!marker.exists(), "the {name} trap was run");
+    }
+}
+
 #[test]
 fn scanning_changes_nothing() {
     fn state(dir: &Path, found: &mut BTreeMap<PathBuf, (SystemTime, Vec<u8>)>) {

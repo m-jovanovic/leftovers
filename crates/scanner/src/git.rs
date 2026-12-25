@@ -42,14 +42,18 @@ const SETTINGS: [(&str, &str); 3] = [
 ];
 
 /// A folder in a repository, safe to run commands in that read files.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Git {
     dir: PathBuf,
+    /// Where git has to take the settings and branches from. `None` when it
+    /// finds that out by itself.
+    common_dir: Option<PathBuf>,
     /// `key=value` pairs that switch off the repository's own filters.
     overrides: Vec<String>,
     has_remote: bool,
     keeps_reflogs: bool,
     names_folder: bool,
+    may_differ: bool,
 }
 
 /// One checkout from `git worktree list`. The first one is the main checkout,
@@ -168,9 +172,28 @@ fn parse_worktree_list(output: &[u8], separator: u8) -> Result<Vec<Entry>, Strin
 impl Git {
     /// Reads the configuration that applies in `dir`, without acting on it.
     pub fn open(dir: &Path) -> Result<Self, String> {
-        let wanted = r"^(filter\.|remote\..*\.url$|core\.(logallrefupdates|worktree)$)";
-        let output =
-            run(dir, &[], &["config", "--show-scope", "-z", "--includes", "--get-regexp", wanted])?;
+        Self::read(dir, None)
+    }
+
+    /// The same for a repository whose worktrees are looked at with `also_for`.
+    pub(crate) fn open_shared(dir: &Path, common_dir: &Path) -> Result<Self, String> {
+        Self::read(dir, Some(common_dir))
+    }
+
+    /// The same settings for a worktree of the repository, which saves starting
+    /// git. Files in the worktree cannot lead git to others, because it is told
+    /// which repository to use. `None` when the settings themselves say that
+    /// some depend on the folder or the branch: a filter among those would not
+    /// be switched off.
+    pub(crate) fn also_for(&self, worktree: &Path) -> Option<Self> {
+        let may_share = self.common_dir.is_some() && !self.may_differ;
+        may_share.then(|| Self { dir: worktree.to_path_buf(), ..self.clone() })
+    }
+
+    fn read(dir: &Path, common_dir: Option<&Path>) -> Result<Self, String> {
+        let wanted = r"^(filter\.|remote\..*\.url$|core\.(logallrefupdates|worktree)$|includeif\.|extensions\.worktreeconfig$)";
+        let args = ["config", "--show-scope", "-z", "--includes", "--get-regexp", wanted];
+        let output = run_in(dir, common_dir, &[], &args)?;
         let listing = match output.status.code() {
             // Nothing matched.
             Some(1) if output.stdout.is_empty() => Vec::new(),
@@ -180,10 +203,12 @@ impl Git {
         let config = Config::parse(&listing)?;
         Ok(Self {
             dir: dir.to_path_buf(),
+            common_dir: common_dir.map(Path::to_path_buf),
             overrides: config.overrides,
             has_remote: config.has_remote,
             keeps_reflogs: config.keeps_reflogs,
             names_folder: config.names_folder,
+            may_differ: config.may_differ,
         })
     }
 
@@ -203,7 +228,11 @@ impl Git {
     }
 
     fn run(&self, args: &[&str]) -> Result<Output, String> {
-        run(&self.dir, &self.overrides, args)?.success()
+        self.output(args)?.success()
+    }
+
+    fn output(&self, args: &[&str]) -> Result<Output, String> {
+        run_in(&self.dir, self.common_dir.as_deref(), &self.overrides, args)
     }
 
     pub fn has_remote_branches(&self) -> Result<bool, String> {
@@ -278,7 +307,7 @@ impl Git {
     /// not in this repository.
     pub fn is_in(&self, commit: &str, other: &str) -> Result<bool, String> {
         let args = ["merge-base", "--is-ancestor", commit, other];
-        let output = run(&self.dir, &self.overrides, &args)?;
+        let output = self.output(&args)?;
         match output.status.code() {
             Some(1) => Ok(false),
             _ => output.success().map(|_| true),
@@ -449,6 +478,8 @@ struct Config {
     has_remote: bool,
     keeps_reflogs: bool,
     names_folder: bool,
+    /// Whether a worktree of the repository may have other settings.
+    may_differ: bool,
 }
 
 impl Config {
@@ -459,6 +490,7 @@ impl Config {
             has_remote: false,
             keeps_reflogs: true,
             names_folder: false,
+            may_differ: false,
         };
         let mut names: Vec<&str> = Vec::new();
         let mut fields = listing.split(|byte| *byte == 0);
@@ -472,6 +504,8 @@ impl Config {
                     !matches!(value.as_deref(), Some(b"false" | b"no" | b"off" | b"0" | b""));
             } else if key == b"core.worktree" {
                 config.names_folder = true;
+            } else if key.starts_with(b"includeif.") || key == b"extensions.worktreeconfig" {
+                config.may_differ = true;
             } else if key.starts_with(b"remote.") {
                 config.has_remote = true;
             } else if let Some(rest) = key.strip_prefix(b"filter.") {
@@ -529,7 +563,19 @@ fn explain(stderr: &[u8]) -> String {
 }
 
 fn run(dir: &Path, overrides: &[String], args: &[&str]) -> Result<Output, String> {
+    run_in(dir, None, overrides, args)
+}
+
+fn run_in(
+    dir: &Path,
+    common_dir: Option<&Path>,
+    overrides: &[String],
+    args: &[&str],
+) -> Result<Output, String> {
     let mut command = command(dir, overrides);
+    if let Some(common_dir) = common_dir {
+        command.env("GIT_COMMON_DIR", common_dir);
+    }
     command.args(args);
     run_command(command, TIME_LIMIT)
 }
@@ -696,6 +742,65 @@ mod tests {
         }
     }
 
+    /// A repository with commits but no files.
+    struct Commits {
+        _dir: tempfile::TempDir,
+        git: Git,
+        tree: String,
+    }
+
+    impl Commits {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            run(dir.path(), &[], &["init", "-q"]).unwrap().success().unwrap();
+            let mut git = Git::open(dir.path()).unwrap();
+            git.overrides = vec!["user.name=Me".into(), "user.email=me@example.invalid".into()];
+            let mut repo = Self { _dir: dir, git, tree: String::new() };
+            repo.tree = repo.ask(&["write-tree"]);
+            repo
+        }
+
+        fn ask(&self, args: &[&str]) -> String {
+            String::from_utf8(self.git.run(args).unwrap().stdout).unwrap().trim().to_owned()
+        }
+
+        fn commit(&self, message: &str, parents: &[&str]) -> String {
+            let parents = parents.iter().flat_map(|parent| ["-p", parent]);
+            let args = ["commit-tree", "-m", message, &self.tree];
+            self.ask(&args.into_iter().chain(parents).collect::<Vec<_>>())
+        }
+    }
+
+    /// A worktree can name another repository, whose filters nobody has seen.
+    #[test]
+    fn a_worktree_with_shared_settings_cannot_lead_git_elsewhere() {
+        let repo = Commits::new();
+        let folder = normalize(&repo.git.dir);
+        let common_dir = folder.join(".git");
+        let [worktree, other] = ["worktree", "other"].map(|name| folder.join(name));
+        repo.ask(&["update-ref", "HEAD", &repo.commit("One", &[])]);
+        repo.ask(&["worktree", "add", "-q", worktree.to_str().unwrap()]);
+        repo.ask(&["init", "-q", "--bare", other.to_str().unwrap()]);
+        repo.ask(&["config", "test.from", "here"]);
+        let config = other.join("config");
+        repo.ask(&["config", "--file", config.to_str().unwrap(), "test.from", "elsewhere"]);
+        let link = common_dir.join("worktrees").join("worktree").join("commondir");
+        std::fs::write(link, other.to_str().unwrap()).unwrap();
+
+        let from = |git: &Git| {
+            let value = git.run(&["config", "test.from"]).unwrap().stdout;
+            String::from_utf8(value).unwrap().trim().to_owned()
+        };
+        assert_eq!(from(&Git::open(&worktree).unwrap()), "elsewhere");
+        let shared = Git::open_shared(&folder, &common_dir).unwrap();
+        assert_eq!(from(&shared.also_for(&worktree).unwrap()), "here");
+        assert!(Git::open(&folder).unwrap().also_for(&worktree).is_none(), "nothing holds it");
+
+        repo.ask(&["config", "includeIf.onbranch:evil.path", "extra"]);
+        let shared = Git::open_shared(&folder, &common_dir).unwrap();
+        assert!(shared.also_for(&worktree).is_none(), "it depends on the branch");
+    }
+
     #[test]
     fn reads_worktree_lists_with_and_without_nul() {
         let id = "1234567890123456789012345678901234567890";
@@ -753,7 +858,11 @@ mod tests {
                 "filter.w.required=false",
             ]
         );
-        assert!(config.has_remote && !config.keeps_reflogs);
+        assert!(config.has_remote && !config.keeps_reflogs && !config.may_differ);
+        for setting in ["includeif.onbranch:x.path\nx", "extensions.worktreeconfig\ntrue"] {
+            let listing = format!("global\0{setting}\0");
+            assert!(Config::parse(listing.as_bytes()).unwrap().may_differ, "{setting}");
+        }
         assert!(Config::parse(b"local\0filter.a=b.clean\nx\0").is_err());
     }
 
