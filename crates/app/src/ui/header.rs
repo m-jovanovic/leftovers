@@ -9,6 +9,7 @@ use gpui::{
 use super::{
     MainView,
     controls::{CHECKING, clean_up_button},
+    empty::headline,
     shapes,
     theme::{RADIUS_CARD, Theme},
 };
@@ -28,8 +29,6 @@ impl MainView {
     ) -> impl IntoElement + use<> {
         let size = theme.size;
         let banner = match self.instead_of_headline(theme, cx) {
-            // Without a list, the screen itself says it.
-            _ if self.summary.is_none() => None,
             Some(instead) => {
                 Some(calm(theme).px(px(20.)).py(px(16.)).flex().child(instead).into_any_element())
             }
@@ -49,25 +48,13 @@ impl MainView {
         let low = f32::from(window.viewport_size().height) < LOW;
         let count = self.store.read(cx).all_done_targets().len();
         let done = count > 0;
-        let headline = format!("{} probably done", summary.lead);
+        let sentence = format!("{} probably done", summary.lead);
         let words = div()
             .flex_1()
             .min_w_0()
             .child(
-                div()
-                    .id("sentence")
-                    .role(Role::Heading)
-                    .aria_level(1)
-                    .aria_label(headline.clone())
-                    .font_weight(FontWeight::BOLD)
-                    .map(|text| {
-                        if done {
-                            text.text_size(size.headline).line_height(size.headline_line)
-                        } else {
-                            text.text_size(px(18.)).line_height(px(24.))
-                        }
-                    })
-                    .child(headline),
+                headline(sentence.into(), theme)
+                    .when(!done, |text| text.text_size(px(18.)).line_height(px(24.))),
             )
             .child(
                 div()

@@ -32,10 +32,8 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
-        if self.summary.is_none() {
-            return Some(div().flex_1().into_any_element());
-        }
-        if !first_run(store) {
+        // Without a list, the empty screen itself says it.
+        if self.summary.is_none() || !first_run(store) {
             return None;
         }
         // Something is running already, so the question stands above the list.
@@ -81,10 +79,6 @@ impl MainView {
     /// The whole space under the header, without a list.
     pub(super) fn empty_screen(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let store = self.store.read(cx);
-        let again = |id: &'static str, cx: &mut Context<Self>| {
-            main_button(id, "Try again", theme)
-                .on_click(cx.listener(|this, _, _, cx| this.scan(cx)))
-        };
         if self.searchable(cx) {
             let words: SharedString = if store.query.trim().is_empty() {
                 "Nothing here fits these filters".into()
@@ -137,7 +131,11 @@ impl MainView {
             let title = headline("The scan did not finish".into(), theme);
             let about = visible(error).into();
             return screen(fridge(Scene::Unplugged, 1., theme), title, about, theme)
-                .child(again("scan-first", cx).mt(px(16.)))
+                .child(
+                    main_button("scan-first", "Try again", theme)
+                        .mt(px(16.))
+                        .on_click(cx.listener(|this, _, _, cx| this.scan(cx))),
+                )
                 .into_any_element();
         }
         screen(
@@ -219,7 +217,7 @@ impl MainView {
     }
 }
 
-fn first_run(store: &Store) -> bool {
+pub(super) fn first_run(store: &Store) -> bool {
     store.settings.as_ref().is_some_and(|settings| settings.roots.is_empty())
 }
 
@@ -259,7 +257,7 @@ fn fridge_and_tiles(scene: Scene, theme: &Theme) -> impl IntoElement + use<> {
     ))
 }
 
-fn headline(words: SharedString, theme: &Theme) -> gpui::Stateful<Div> {
+pub(super) fn headline(words: SharedString, theme: &Theme) -> gpui::Stateful<Div> {
     div()
         .id("sentence")
         .role(Role::Heading)

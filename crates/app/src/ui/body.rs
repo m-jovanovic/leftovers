@@ -3,7 +3,7 @@
 
 use gpui::{Context, FontWeight, Role, Window, div, prelude::*, px};
 
-use super::{MainView, controls::button, text::visible, theme::Theme};
+use super::{MainView, controls::button, empty::first_run, text::visible, theme::Theme};
 
 impl MainView {
     pub(super) fn body(
@@ -46,9 +46,8 @@ impl MainView {
             );
         }
         // Without a list, the headline says it.
-        let first_run = store.settings.as_ref().is_some_and(|settings| settings.roots.is_empty());
         if let Some(error) =
-            store.scan_error.as_ref().filter(|_| store.groups.is_some() || first_run)
+            store.scan_error.as_ref().filter(|_| store.groups.is_some() || first_run(store))
         {
             let lead = store
                 .groups
