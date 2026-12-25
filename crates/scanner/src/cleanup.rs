@@ -10,7 +10,7 @@ use std::{
     collections::HashSet,
     path::{Component, Path, PathBuf},
     process::Command,
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
     thread,
     time::{Duration, Instant},
 };
@@ -30,7 +30,10 @@ use crate::{
 };
 
 mod folder;
+mod known;
 mod quote;
+
+use known::Known;
 
 #[cfg(test)]
 mod tests;
@@ -78,8 +81,9 @@ pub struct Plan {
     pub warning: Option<String>,
     /// What each step does, in the same order.
     actions: Vec<Action>,
-    /// Every checkout of the scan, to sort processes the way it did.
-    places: Vec<Place>,
+    /// Every checkout of the scan, to sort processes the way it did. The plans
+    /// of one scan share them.
+    places: Arc<[Place]>,
     limits: Limits,
 }
 
@@ -91,7 +95,8 @@ impl Plan {
         steps: Vec<Step>,
         warning: Option<String>,
     ) -> Self {
-        let (actions, places, limits) = Default::default();
+        let (actions, limits) = Default::default();
+        let places = Arc::from([]);
         Self { target, title, steps, warning, actions, places, limits }
     }
 }
@@ -170,24 +175,28 @@ impl Action {
 /// The commands for one target, or why it cannot be cleaned up from here.
 /// Pure: only looks at the report.
 pub fn plan(report: &Report, target: &Target) -> Result<Plan, String> {
+    plan_with(&Known::new(report), target)
+}
+
+/// The same for many, without going through the whole report for each.
+pub fn plans(report: &Report, targets: &[&Target]) -> Vec<Result<Plan, String>> {
+    let known = Known::new(report);
+    targets.iter().map(|target| plan_with(&known, target)).collect()
+}
+
+fn plan_with(known: &Known, target: &Target) -> Result<Plan, String> {
+    let report = known.report;
     let mut plan = Plan {
         target: target.clone(),
         title: String::new(),
         steps: Vec::new(),
         warning: None,
         actions: Vec::new(),
-        places: report
-            .projects
-            .iter()
-            .map(|project| Place {
-                project: project.path.clone(),
-                worktrees: project.worktrees.iter().map(|tree| tree.path.clone()).collect(),
-            })
-            .collect(),
+        places: known.places.clone(),
         limits: report.limits,
     };
     match target {
-        Target::Worktree(path) => plan.worktree(report, path)?,
+        Target::Worktree(path) => plan.worktree(known, path)?,
         Target::Process { pid, started_at } => {
             let row = processes_in(report)
                 .find(|row| row.pid == *pid && row.started_at == *started_at)
@@ -245,24 +254,15 @@ fn processes_in(report: &Report) -> impl Iterator<Item = &Process> {
 }
 
 impl Plan {
-    fn worktree(&mut self, report: &Report, path: &Path) -> Result<(), String> {
-        let (project, worktree) = report
-            .projects
-            .iter()
-            .find_map(|project| {
-                let found = project.worktrees.iter().find(|worktree| worktree.path == path)?;
-                Some((project, found))
-            })
-            .ok_or(NOT_FOUND)?;
+    fn worktree(&mut self, known: &Known, path: &Path) -> Result<(), String> {
+        let (project, worktree) = *known.worktrees.get(path).ok_or(NOT_FOUND)?;
         check_worktree(worktree)?;
-        check_surroundings(report, &project.path, path)?;
+        check_surroundings(known, &project.path, path)?;
 
-        for row in processes_in(report).filter(|row| row.worktree_path.as_deref() == Some(path)) {
+        for row in known.processes.get(path).into_iter().flatten() {
             self.actions.push(stop(row).map_err(|why| format!("{} runs in it. {why}", row.name))?);
         }
-        for container in
-            containers_in(report).filter(|row| row.worktree_path.as_deref() == Some(path))
-        {
+        for container in known.containers.get(path).into_iter().flatten() {
             match container.status {
                 Status::ProbablyDone if goes_when_stopped(container) => {
                     return Err(format!(
@@ -334,7 +334,7 @@ fn check_worktree(worktree: &Worktree) -> Result<(), String> {
 }
 
 /// Nothing else that is known may be inside the folder.
-fn check_surroundings(report: &Report, project: &Path, path: &Path) -> Result<(), String> {
+fn check_surroundings(known: &Known, project: &Path, path: &Path) -> Result<(), String> {
     let plain = |part: Component| !matches!(part, Component::ParentDir | Component::CurDir);
     if !path.is_absolute() || !project.is_absolute() || !path.components().all(plain) {
         return Err("Its path is not complete".into());
@@ -342,7 +342,11 @@ fn check_surroundings(report: &Report, project: &Path, path: &Path) -> Result<()
     if contains(path, project) {
         return Err("The main checkout is inside it".into());
     }
-    for other in &report.projects {
+    // Most are, and looking at every checkout for each of them takes long.
+    if known.is_alone(path) {
+        return Ok(());
+    }
+    for other in &known.report.projects {
         let worktrees = other.worktrees.iter().filter(|tree| !tree.folder_missing);
         let mut folders = worktrees.map(|tree| &tree.path).chain([&other.path]);
         if let Some(inside) = folders.find(|other| *other != path && contains(path, other)) {
