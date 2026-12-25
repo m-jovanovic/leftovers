@@ -133,7 +133,6 @@ impl MainView {
                 let open = menu.is_some();
                 let ink = if on { theme.ground } else { theme.ink_soft };
                 chip(("narrow", which as usize), words.clone(), on, theme)
-                    .debug_selector(move || format!("narrow-{}", which as usize))
                     .aria_expanded(open)
                     // A long name does not push the others away.
                     .flex_shrink(1.)

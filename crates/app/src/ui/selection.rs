@@ -10,7 +10,7 @@ use gpui::{
 use super::{
     MainView,
     assets::Icon,
-    controls::{CHECKING, icon, ring},
+    controls::{CHECKING, bare_pill, icon, ring},
     list::Line,
     menu::{Choice, Which},
     motion::{land, progress},
@@ -153,22 +153,10 @@ impl MainView {
         let (bar, on_bar) = (theme.ink, theme.shelf);
         let quiet = on_bar.opacity(0.14);
         let part = |id: &'static str, label: SharedString| {
-            div()
-                .id(id)
-                .debug_selector(move || id.into())
-                .role(Role::Button)
-                .aria_label(label)
-                .tab_index(0)
-                .relative()
-                .flex()
-                .flex_none()
-                .items_center()
+            bare_pill(id, label, theme)
                 .gap(px(7.))
-                .h(px(36.))
                 .px(px(14.))
-                .rounded(px(12.))
-                .cursor_pointer()
-                .active(|style| style.top(px(1.)))
+                .font_weight(FontWeight::SEMIBOLD)
                 .focus_visible(ring(theme, bar))
         };
         let clean_up = part(

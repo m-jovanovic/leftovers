@@ -55,8 +55,8 @@ pub fn named(id: impl Into<ElementId>) -> Stateful<Div> {
     div().id(id.clone()).debug_selector(move || id.to_string())
 }
 
-/// A button without its text, on `ground`.
-fn bare_button(
+/// What everything that can be pressed has in common, on `ground`.
+fn pressable(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     theme: &Theme,
@@ -66,9 +66,20 @@ fn bare_button(
         .role(Role::Button)
         .aria_label(label)
         .tab_index(0)
+        .flex_none()
+        .focus_visible(ring(theme, ground))
+}
+
+/// A button without its text, on `ground`.
+fn bare_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    theme: &Theme,
+    ground: Hsla,
+) -> Stateful<Div> {
+    pressable(id, label, theme, ground)
         .relative()
         .flex()
-        .flex_none()
         .items_center()
         .justify_center()
         .gap(px(6.))
@@ -78,20 +89,7 @@ fn bare_button(
         .rounded(RADIUS)
         .font_weight(gpui::FontWeight::MEDIUM)
         .whitespace_nowrap()
-        .focus_visible(ring(theme, ground))
         .active(|style| style.top(px(1.)))
-}
-
-pub fn outlined(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    theme: &Theme,
-    ground: Hsla,
-) -> Stateful<Div> {
-    let (press, ink) = (theme.press, theme.ink);
-    bare_button(id, label, theme, ground)
-        .border_color(theme.edge)
-        .hover(move |style| style.bg(press).border_color(ink))
 }
 
 pub fn button(
@@ -101,7 +99,11 @@ pub fn button(
     ground: Hsla,
 ) -> Stateful<Div> {
     let label = label.into();
-    outlined(id, label.clone(), theme, ground).child(label)
+    let (press, ink) = (theme.press, theme.ink);
+    bare_button(id, label.clone(), theme, ground)
+        .border_color(theme.edge)
+        .hover(move |style| style.bg(press).border_color(ink))
+        .child(label)
 }
 
 /// Underlined words that do something small.
@@ -113,16 +115,11 @@ pub fn link(
 ) -> Stateful<Div> {
     let label = label.into();
     let ink = theme.ink;
-    named(id)
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .tab_index(0)
-        .flex_none()
+    pressable(id, label.clone(), theme, ground)
         .text_color(theme.ink_soft)
         .border_b_1()
         .border_color(theme.edge)
         .hover(move |style| style.text_color(ink).border_color(ink))
-        .focus_visible(ring(theme, ground))
         .child(label)
 }
 
@@ -135,15 +132,10 @@ pub fn icon_button(
     ground: Hsla,
 ) -> Stateful<Div> {
     let press = theme.press;
-    named(id)
-        .role(Role::Button)
-        .aria_label(label)
-        .tab_index(0)
-        .flex_none()
+    pressable(id, label, theme, ground)
         .p(px(6.))
         .rounded(RADIUS)
         .hover(move |style| style.bg(press))
-        .focus_visible(ring(theme, ground))
         .child(icon(shape, theme.ink))
 }
 
@@ -340,11 +332,7 @@ pub fn reveal(
 /// Soft words that do something small, without a line under them.
 pub fn quiet(id: impl Into<ElementId>, words: &'static str, theme: &Theme) -> Stateful<Div> {
     let (ink, chip) = (theme.ink, theme.chip);
-    named(id)
-        .role(Role::Button)
-        .aria_label(words)
-        .tab_index(0)
-        .flex_none()
+    pressable(id, words, theme, theme.ground)
         .px(px(9.))
         .mr(px(-9.))
         .rounded_full()
@@ -352,34 +340,16 @@ pub fn quiet(id: impl Into<ElementId>, words: &'static str, theme: &Theme) -> St
         .text_color(theme.ink_soft)
         .cursor_pointer()
         .hover(move |style| style.text_color(ink).bg(chip))
-        .focus_visible(ring(theme, theme.ground))
         .child(words)
 }
 
 /// A button on the ground, still without a colour.
-fn bare_pill(
+pub fn bare_pill(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     theme: &Theme,
 ) -> Stateful<Div> {
-    named(id)
-        .role(Role::Button)
-        .aria_label(label)
-        .tab_index(0)
-        .relative()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .gap(px(6.))
-        .h(px(36.))
-        .px(px(12.))
-        .rounded(RADIUS)
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .active(|style| style.top(px(1.)))
-        .focus_visible(ring(theme, theme.ground))
+    bare_button(id, label, theme, theme.ground).h(px(36.)).px(px(12.)).border_0().cursor_pointer()
 }
 
 /// For the menus and what stands beside them. `on` when it holds something back.

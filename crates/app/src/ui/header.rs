@@ -99,7 +99,6 @@ impl MainView {
             false => format!("Clean up {count}…"),
         };
         let button = clean_up_button("review-all", label, theme)
-            .debug_selector(|| "review-all".into())
             .when(narrow, |button| button.h(px(36.)).px(px(16.)).rounded(px(12.)))
             .aria_description(format!(
                 "Shows the commands that clean up {}",

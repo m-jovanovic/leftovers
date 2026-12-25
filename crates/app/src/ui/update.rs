@@ -39,9 +39,8 @@ impl MainView {
             None
         } else if command.is_some() {
             let label = if update.error.is_some() { "Try again" } else { "Update and restart" };
-            let button = main_button("update", label, theme)
-                .debug_selector(|| "update".into())
-                .on_click(cx.listener(|this, _, _, cx| {
+            let button =
+                main_button("update", label, theme).on_click(cx.listener(|this, _, _, cx| {
                     if !this.sheet_open(cx) {
                         this.store.update(cx, |store, cx| store.install_update(cx));
                     }
