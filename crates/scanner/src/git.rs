@@ -5,7 +5,7 @@
 //! running those, from writing and from using the network.
 
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     ffi::OsStr,
     path::{Path, PathBuf},
     process::Command,
@@ -30,6 +30,9 @@ fn max_running() -> usize {
 /// the user's own configuration and git's own programs are.
 const KEPT_VARIABLES: [&str; 4] =
     ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "GIT_EXEC_PATH"];
+
+/// The most unpushed commits to go through for all worktrees at once.
+const MAX_COMMITS: usize = 10_000;
 
 /// Git for Windows understands this name too.
 const NULL_DEVICE: &str = "/dev/null";
@@ -243,6 +246,41 @@ impl Git {
     /// Commits reachable from HEAD that are on no remote branch.
     pub fn unpushed_commits(&self) -> Result<u32, String> {
         self.count_commits(&["HEAD", "--not", "--remotes"])
+    }
+
+    /// The same for every one of `heads`, starting git once. An error when one
+    /// of them is missing, or when there are too many commits to go through.
+    pub(crate) fn unpushed_from(&self, heads: &[&str]) -> Result<HashMap<String, u32>, String> {
+        let limit = format!("--max-count={MAX_COMMITS}");
+        let mut parents: HashMap<String, Vec<String>> = HashMap::new();
+        // Windows limits the length of a command.
+        for some in heads.chunks(400) {
+            let which = [&["rev-list", "--parents", &limit], some, &["--not", "--remotes", "--"]];
+            let output = self.run(&which.concat())?;
+            let commits = String::from_utf8_lossy(&output.stdout);
+            if commits.lines().count() == MAX_COMMITS {
+                return Err("too many commits are not pushed".into());
+            }
+            for line in commits.lines() {
+                let mut ids = line.split(' ').map(str::to_owned);
+                parents.insert(ids.next().unwrap_or_default(), ids.collect());
+            }
+        }
+        // Git lists every commit that is not pushed. So a HEAD that it left out
+        // is pushed, and any other has at least itself.
+        let count = |head: &str| {
+            let mut seen = HashSet::new();
+            let mut next = vec![head];
+            while let Some(id) = next.pop() {
+                if let Some(parents) = parents.get(id)
+                    && seen.insert(id)
+                {
+                    next.extend(parents.iter().map(String::as_str));
+                }
+            }
+            seen.len() as u32
+        };
+        Ok(heads.iter().map(|head| ((*head).to_owned(), count(head))).collect())
     }
 
     /// Commits that were checked out here without a branch before moving on to
@@ -799,6 +837,52 @@ mod tests {
         repo.ask(&["config", "includeIf.onbranch:evil.path", "extra"]);
         let shared = Git::open_shared(&folder, &common_dir).unwrap();
         assert!(shared.also_for(&worktree).is_none(), "it depends on the branch");
+    }
+
+    #[test]
+    fn counts_unpushed_commits_for_all_heads_as_git_does_for_each() {
+        let repo = Commits::new();
+        let old = repo.commit("old", &[]);
+        let pushed = repo.commit("pushed", &[&old]);
+        repo.ask(&["update-ref", "refs/remotes/origin/main", &pushed]);
+        let one = repo.commit("one", &[&pushed]);
+        let two = repo.commit("two", &[&one]);
+        let side = repo.commit("side", &[&old]);
+        let merge = repo.commit("merge", &[&two, &side, &pushed]);
+        let apart = repo.commit("apart", &[]);
+        let heads = [&old, &pushed, &one, &two, &side, &merge, &apart, &one];
+
+        let found = repo.git.unpushed_from(&heads.map(String::as_str)).unwrap();
+        assert_eq!(heads.map(|id| found[id]), [0, 0, 1, 2, 1, 4, 1, 1]);
+        for id in heads {
+            assert_eq!(found[id], repo.git.count_commits(&[id, "--not", "--remotes"]).unwrap());
+        }
+        // Must not pass for pushed.
+        let missing = "1234567890123456789012345678901234567890";
+        assert!(repo.git.unpushed_from(&[&one, missing]).is_err());
+    }
+
+    #[test]
+    fn too_many_unpushed_commits_are_not_gone_through() {
+        use std::{io::Write, process::Stdio};
+
+        let repo = Commits::new();
+        let mut import = command(&repo.git.dir, &[])
+            .args(["fast-import", "--quiet"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let commit = "commit refs/heads/long\ncommitter Me <me@x> 1 +0000\ndata 0\n\n";
+        let mut input = import.stdin.take().unwrap();
+        input.write_all(commit.repeat(MAX_COMMITS).as_bytes()).unwrap();
+        drop(input);
+        assert!(import.wait().unwrap().success());
+
+        let head = repo.ask(&["rev-parse", "long"]);
+        assert!(repo.git.unpushed_from(&[&head]).is_err());
+        let before = repo.ask(&["rev-parse", "long~1"]);
+        let found = repo.git.unpushed_from(&[&before]).unwrap();
+        assert_eq!(found[&before], MAX_COMMITS as u32 - 1);
     }
 
     #[test]

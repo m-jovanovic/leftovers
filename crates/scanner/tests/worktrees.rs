@@ -800,6 +800,47 @@ fn a_worktree_cannot_bring_filters_of_its_own() {
     }
 }
 
+/// One of them can have what only git should read, or a commit that is gone.
+#[test]
+fn every_worktree_gets_its_own_answers() {
+    let sandbox = Sandbox::new();
+    let names = ["ahead", "clean", "further", "hidden", "reset", "split"];
+    let [ahead, _, further, hidden, reset, split] = names.map(|name| sandbox.worktree(name));
+    commit(&ahead, "x\n");
+    git(&further, &["checkout", "-q", "-b", "further"]);
+    commit(&further, "y\n");
+    commit(&further, "z\n");
+    commit(&reset, "x\n");
+    git(&reset, &["reset", "-q", "--hard", "HEAD^"]);
+    git(&hidden, &["update-index", "--assume-unchanged", "a.txt"]);
+    git(&split, &["update-index", "--split-index"]);
+    for name in names {
+        age(&sandbox.root.join(name), 9);
+    }
+    let reasons = |found: &[Worktree]| -> Vec<String> {
+        found.iter().map(|worktree| worktree.reason.clone()).collect()
+    };
+    let expected = [
+        "1 commit not pushed, idle 9 days",
+        "Clean and pushed, idle 9 days",
+        "2 commits not pushed, idle 9 days",
+        "Git is set to ignore changes in 1 file",
+        "1 commit left on no branch, idle 9 days",
+        "Clean and pushed, idle 9 days",
+    ];
+    assert_eq!(reasons(&sandbox.scan().worktrees), expected);
+
+    let broken = sandbox.worktree("a broken one");
+    age(&broken, 9);
+    let head = git_dir(&broken).join("HEAD");
+    fs::write(&head, format!("{}\n", "12".repeat(20))).unwrap();
+    set_time(&head, days_ago(9));
+    let found = sandbox.scan().worktrees;
+    assert_eq!(found[0].status, Status::Unknown);
+    assert!(found[0].reason.starts_with("Could not read"), "{}", found[0].reason);
+    assert_eq!(reasons(&found[1..]), expected);
+}
+
 #[test]
 fn scanning_changes_nothing() {
     fn state(dir: &Path, found: &mut BTreeMap<PathBuf, (SystemTime, Vec<u8>)>) {

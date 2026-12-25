@@ -180,7 +180,7 @@ impl Listing {
                     self.path.display()
                 )),
             }
-            shared = settings.ok().map(|git| Shared { git });
+            shared = settings.ok().map(|git| Shared::new(git, &self.entries, has_remote_branches));
         }
         let inside = self.inside(snapshot);
         // Only a merged pull request makes a difference between them, and only
@@ -427,6 +427,19 @@ impl Facts {
 /// starting it takes long on Windows. Whatever is not in here is asked for each.
 struct Shared {
     git: Git,
+    /// By HEAD commit. Empty when git could not tell for all of them.
+    unpushed: HashMap<String, u32>,
+}
+
+impl Shared {
+    fn new(git: Git, entries: &[Entry], has_remote_branches: bool) -> Self {
+        let can_tell = has_remote_branches && git.has_remote();
+        // Without its folder, a worktree is asked about other things.
+        let there = entries.iter().filter(|entry| can_tell && entry.path.is_dir());
+        let heads: Vec<&str> = there.filter_map(|entry| entry.head.as_deref()).collect();
+        let unpushed = git.unpushed_from(&heads).unwrap_or_default();
+        Self { git, unpushed }
+    }
 }
 
 fn look_at(
@@ -475,7 +488,10 @@ fn look_at(
     facts.unfinished = unfinished(&git_dir);
     facts.no_remote |= !git.has_remote();
     if !facts.no_remote && !facts.no_commits {
-        facts.unpushed = facts.note("which commits are pushed", git.unpushed_commits());
+        let known = shared.zip(entry.head.as_ref());
+        let known = known.and_then(|(shared, head)| shared.unpushed.get(head).copied());
+        let unpushed = known.map_or_else(|| git.unpushed_commits(), Ok);
+        facts.unpushed = facts.note("which commits are pushed", unpushed);
     }
     facts.merged = merged(&git);
     if facts.unpushed == Some(0) || facts.merged.is_some() {
