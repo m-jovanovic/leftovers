@@ -15,6 +15,7 @@ use crate::{
     Context, agents,
     model::{Agent, Member, Port, Process, Status},
     paths::Folders,
+    time::{HOUR, duration},
 };
 use tree::{Candidate, Origin, Tree};
 
@@ -236,18 +237,6 @@ impl Group<'_> {
         }
         unknown(format!("{closed}, but it has only run for {}", duration(age)))
     }
-}
-
-const HOUR: i64 = 60 * 60 * 1000;
-
-fn duration(ms: i64) -> String {
-    let (count, unit) = match ms / (HOUR / 60) {
-        0 => return "less than a minute".to_owned(),
-        minutes @ 1..60 => (minutes, "minute"),
-        minutes if minutes < 48 * 60 => (minutes / 60, "hour"),
-        minutes => (minutes / (24 * 60), "day"),
-    };
-    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
 }
 
 /// To find which checkout a folder is in: the innermost one, since worktrees

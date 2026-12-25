@@ -708,21 +708,6 @@ fn leftovers_come_first_then_the_oldest() {
 // Words
 
 #[test]
-fn durations_read_well() {
-    const MINUTE: i64 = HOUR / 60;
-    for (ms, text) in [
-        (MINUTE - 1, "less than a minute"),
-        (MINUTE, "1 minute"),
-        (59 * MINUTE, "59 minutes"),
-        (HOUR, "1 hour"),
-        (47 * HOUR, "47 hours"),
-        (2 * DAY, "2 days"),
-    ] {
-        assert_eq!(duration(ms), text);
-    }
-}
-
-#[test]
 fn names() {
     for (args, expected) in [
         (&["node", "/a/node_modules/.bin/vite"][..], "vite"),

@@ -14,6 +14,7 @@ use crate::{
     command::{self, Failure, Output, find_program},
     git::{Git, is_commit_id},
     model::PullRequest,
+    time,
 };
 
 const TIME_LIMIT: Duration = Duration::from_secs(20);
@@ -272,7 +273,7 @@ impl Node {
                 number: self.number,
                 title: self.title,
                 url: self.url,
-                merged_at: milliseconds(&self.merged_at?)?,
+                merged_at: time::parse(&self.merged_at?)?,
             },
             branch: self.head_ref_name,
             head: self.head_ref_oid.to_ascii_lowercase(),
@@ -280,26 +281,6 @@ impl Node {
             base: self.base_ref_oid.to_ascii_lowercase(),
         })
     }
-}
-
-/// "2026-07-01T09:30:00Z", the only form GitHub uses, since the Unix epoch.
-fn milliseconds(time: &str) -> Option<i64> {
-    let (date, clock) = time.strip_suffix('Z')?.split_once('T')?;
-    let numbers = |text: &str, separator: char| -> Option<[i64; 3]> {
-        let parts: Option<Vec<i64>> =
-            text.split(separator).map(|part| part.parse::<u16>().ok().map(i64::from)).collect();
-        parts?.try_into().ok()
-    };
-    let [year, month, day] = numbers(date, '-')?;
-    let [hour, minute, second] = numbers(clock.split('.').next()?, ':')?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 {
-        return None;
-    }
-    // Years that start in March, so that a leap day comes last.
-    let (year, month) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
-    let days = 365 * year + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + day - 1;
-    const DAYS_TO_1970: i64 = 719_468;
-    Some((((days - DAYS_TO_1970) * 24 + hour) * 60 + minute) * 60_000 + second * 1000)
 }
 
 #[cfg(test)]
@@ -492,15 +473,5 @@ mod tests {
         assert_eq!((&found[0].base_branch, &found[0].base), (&"main".into(), &base));
         assert!(parse(b"{\"data\":{\"repository\":null}}").is_err());
         assert!(parse(b"not json").is_err());
-    }
-
-    #[test]
-    fn reads_times() {
-        assert_eq!(milliseconds("1970-01-01T00:00:00Z"), Some(0));
-        assert_eq!(milliseconds("2000-02-29T12:00:00Z"), Some(951_825_600_000));
-        assert_eq!(milliseconds("2024-12-31T23:59:59Z"), Some(1_735_689_599_000));
-        for bad in ["", "2026-07-01", "2026-13-01T00:00:00Z", "2026-07-01T09:30:00+02:00"] {
-            assert_eq!(milliseconds(bad), None, "{bad}");
-        }
     }
 }

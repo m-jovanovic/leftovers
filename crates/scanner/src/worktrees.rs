@@ -15,10 +15,10 @@ use crate::{
     model::{PullRequest, Status, Worktree},
     paths::{contains, normalize},
     processes::{self, Place, RawProcess, Snapshot},
+    time::{HOUR, duration},
 };
 
 const MINUTE: i64 = 60_000;
-const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 
 /// Something that changed this recently is in use, whatever the limits say.
@@ -817,13 +817,7 @@ fn count(number: i64, thing: &str) -> String {
 }
 
 fn ago(idle: i64) -> String {
-    const TWO_DAYS: i64 = 2 * DAY;
-    match idle {
-        ..MINUTE => "just now".into(),
-        MINUTE..HOUR => format!("{} ago", count(idle / MINUTE, "minute")),
-        HOUR..TWO_DAYS => format!("{} ago", count(idle / HOUR, "hour")),
-        _ => format!("{} ago", count(idle / DAY, "day")),
-    }
+    if idle < MINUTE { "just now".into() } else { format!("{} ago", duration(idle)) }
 }
 
 /// Names the process that says most about who is working there.

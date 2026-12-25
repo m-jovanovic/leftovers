@@ -308,19 +308,6 @@ fn puts_what_can_go_first() {
 }
 
 #[test]
-fn durations_read_well() {
-    for (ms, text) in [
-        (0, "less than a minute"),
-        (HOUR / 60, "1 minute"),
-        (HOUR / 2, "30 minutes"),
-        (HOUR, "1 hour"),
-        (2 * DAY, "2 days"),
-    ] {
-        assert_eq!(duration(ms), text);
-    }
-}
-
-#[test]
 fn knows_where_agents_keep_their_worktrees() {
     let below =
         |parts: &[&str]| parts.iter().fold(PathBuf::from("/home/me"), |dir, it| dir.join(it));

@@ -2,7 +2,6 @@
 
 mod cli;
 mod inspect;
-mod time;
 
 #[cfg(test)]
 mod tests;
@@ -18,6 +17,7 @@ use crate::{
     model::{Agent, Container, Status, Volume},
     paths::{Folders, contains, normalize},
     processes::{Location, Place, checkouts},
+    time::{HOUR, duration},
 };
 pub(crate) use cli::stay_with;
 pub use cli::volume_sizes;
@@ -412,16 +412,4 @@ fn volume_status(
 
 fn capital(text: &str) -> String {
     text[..1].to_uppercase() + &text[1..]
-}
-
-const HOUR: i64 = 60 * 60 * 1000;
-
-fn duration(ms: i64) -> String {
-    let (count, unit) = match ms / (HOUR / 60) {
-        0 => return "less than a minute".to_owned(),
-        minutes @ 1..60 => (minutes, "minute"),
-        minutes if minutes < 48 * 60 => (minutes / 60, "hour"),
-        minutes => (minutes / (24 * 60), "day"),
-    };
-    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
 }

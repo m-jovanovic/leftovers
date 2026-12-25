@@ -1,6 +1,20 @@
-//! Docker's times: RFC 3339 with up to nine decimals and a zone.
+//! Reads times and says how long something took.
 
-/// Milliseconds since the Unix epoch. `None` for Docker's zero time, which
+pub const HOUR: i64 = 60 * 60 * 1000;
+
+/// "59 minutes", "47 hours" and "2 days".
+pub fn duration(ms: i64) -> String {
+    let (count, unit) = match ms / (HOUR / 60) {
+        0 => return "less than a minute".to_owned(),
+        minutes @ 1..60 => (minutes, "minute"),
+        minutes if minutes < 48 * 60 => (minutes / 60, "hour"),
+        minutes => (minutes / (24 * 60), "day"),
+    };
+    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
+}
+
+/// RFC 3339 with up to nine decimals and a zone, as Docker and GitHub write it,
+/// in milliseconds since the Unix epoch. `None` for Docker's zero time, which
 /// means "never", and for anything that is not a time.
 pub fn parse(text: &str) -> Option<i64> {
     let bytes = text.as_bytes();
@@ -80,7 +94,22 @@ fn days_since_epoch(year: i64, month: i64, day: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::*;
+
+    #[test]
+    fn durations_read_well() {
+        const MINUTE: i64 = HOUR / 60;
+        for (ms, text) in [
+            (MINUTE - 1, "less than a minute"),
+            (MINUTE, "1 minute"),
+            (59 * MINUTE, "59 minutes"),
+            (HOUR, "1 hour"),
+            (47 * HOUR, "47 hours"),
+            (48 * HOUR, "2 days"),
+        ] {
+            assert_eq!(duration(ms), text);
+        }
+    }
 
     #[test]
     fn reads_nanoseconds_and_zones() {

@@ -13,6 +13,7 @@ pub mod github;
 pub mod model;
 pub mod paths;
 pub mod processes;
+mod time;
 pub mod worktrees;
 
 use std::{
