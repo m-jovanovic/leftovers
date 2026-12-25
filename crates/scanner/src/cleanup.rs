@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use serde::{Deserialize, Serialize};
 use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
 
 use crate::{
@@ -22,7 +23,7 @@ use crate::{
     command::{self, NO_LIMIT, find_program},
     docker,
     git::{self, Git},
-    model::{Container, Docker, Limits, Member, Process, Report, Status, Volume, Worktree},
+    model::{Container, Docker, Limits, Member, Process, Report, Status, Volume, Worktree, lossy},
     now_ms,
     paths::{contains, normalize},
     processes::{self, Place, Snapshot},
@@ -62,10 +63,10 @@ const KEPT_BRANCHES: [&str; 10] = [
 ];
 
 /// Something to clean up.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Target {
     /// Also covers the abandoned processes and containers inside it.
-    Worktree(PathBuf),
+    Worktree(#[serde(serialize_with = "lossy")] PathBuf),
     Process {
         pid: u32,
         started_at: Option<i64>,

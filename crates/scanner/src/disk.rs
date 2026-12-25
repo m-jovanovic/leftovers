@@ -8,10 +8,12 @@ use std::{
     thread,
 };
 
+use serde::{Deserialize, Serialize};
+
 use crate::{cleanup::Target, docker, in_parallel};
 
 /// The space that deleting something gives back.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Size {
     pub bytes: u64,
     /// It may be more: something could not be read.
