@@ -238,7 +238,7 @@ pub fn group_report(report: &Report) -> Vec<Group> {
 fn group(path: Option<PathBuf>, name: &str, mut items: Vec<Item>) -> Group {
     items.sort_by_cached_key(|item| {
         (
-            status_rank(item.status),
+            item.status.rank(),
             item.kind.sort(),
             item.at.unwrap_or(i64::MAX),
             item.name.to_lowercase(),
@@ -246,14 +246,6 @@ fn group(path: Option<PathBuf>, name: &str, mut items: Vec<Item>) -> Group {
         )
     });
     Group { path, name: name.to_owned(), items }
-}
-
-fn status_rank(status: Status) -> u8 {
-    match status {
-        Status::ProbablyDone => 0,
-        Status::Unknown => 1,
-        Status::InUse => 2,
-    }
 }
 
 fn project_items(project: &Project) -> Vec<Item> {

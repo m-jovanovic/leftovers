@@ -70,6 +70,17 @@ pub enum Status {
     Unknown,
 }
 
+impl Status {
+    /// Lists start with what can go.
+    pub fn rank(self) -> u8 {
+        match self {
+            Self::ProbablyDone => 0,
+            Self::Unknown => 1,
+            Self::InUse => 2,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Agent {

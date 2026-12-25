@@ -155,11 +155,11 @@ pub fn assign(snapshot: Snapshot, places: &[Place], ctx: &Context) -> Found {
 
     for docker in found.projects.iter_mut().chain([&mut found.other]) {
         docker.containers.sort_by(|a, b| {
-            let key = |row: &Container| (rank(row.status), row.changed_at.unwrap_or(i64::MAX));
+            let key = |row: &Container| (row.status.rank(), row.changed_at.unwrap_or(i64::MAX));
             key(a).cmp(&key(b)).then_with(|| a.name.cmp(&b.name))
         });
         docker.volumes.sort_by(|a, b| {
-            let key = |row: &Volume| (rank(row.status), row.created_at.unwrap_or(i64::MAX));
+            let key = |row: &Volume| (row.status.rank(), row.created_at.unwrap_or(i64::MAX));
             key(a).cmp(&key(b)).then_with(|| a.name.cmp(&b.name))
         });
     }
@@ -181,14 +181,6 @@ fn shared<T: PartialEq>(owners: &[&Owner], answer: impl Fn(&Owner) -> T) -> Opti
     let mut answers = owners.iter().map(|owner| answer(owner));
     let first = answers.next()?;
     answers.all(|other| other == first).then_some(first)
-}
-
-fn rank(status: Status) -> u8 {
-    match status {
-        Status::ProbablyDone => 0,
-        Status::Unknown => 1,
-        Status::InUse => 2,
-    }
 }
 
 /// The folder a container was started for.

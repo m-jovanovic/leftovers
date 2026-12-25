@@ -128,14 +128,7 @@ pub fn rows(snapshot: &Snapshot, places: &[Place], ctx: &Context) -> Vec<Vec<Pro
     }
 
     for rows in &mut rows {
-        rows.sort_by_key(|row| {
-            let rank = match row.status {
-                Status::ProbablyDone => 0,
-                Status::Unknown => 1,
-                Status::InUse => 2,
-            };
-            (rank, row.started_at.unwrap_or(i64::MAX), row.pid)
-        });
+        rows.sort_by_key(|row| (row.status.rank(), row.started_at.unwrap_or(i64::MAX), row.pid));
     }
     rows
 }
