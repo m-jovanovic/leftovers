@@ -114,19 +114,26 @@ jobs:
           . ([scriptblock]::Create($find.Extent.Text))
           Add-Type 'using System.Threading;
             public static class Short {
-              static ManualResetEvent done = new ManualResetEvent(false);
-              static Thread thread = new Thread(() => done.WaitOne());
-              public static void Start() { thread.Start(); }
+              static ManualResetEvent done;
+              static Thread thread;
+              public static void Start() {
+                done = new ManualResetEvent(false);
+                thread = new Thread(() => done.WaitOne());
+                thread.Start();
+              }
               public static void End() { done.Set(); thread.Join(); }
             }'
           $main = Get-MainThread (Get-Process -Id $PID)
-          [Short]::Start()
-          $app = Get-Process -Id $PID
-          $listed = $app.Threads.Count
-          [Short]::End()
-          Start-Sleep 1
+          # Windows can keep a thread that has ended for a while, so more than one try.
           $failed = $false
-          try { $app.Threads | Sort-Object StartTime -ErrorAction Stop | Out-Null } catch { $failed = $true; "$_" }
+          for ($try = 0; -not $failed -and $try -lt 10; $try++) {
+            [Short]::Start()
+            $app = Get-Process -Id $PID
+            $listed = $app.Threads.Count
+            [Short]::End()
+            Start-Sleep 1
+            try { $app.Threads | Sort-Object StartTime -ErrorAction Stop | Out-Null } catch { $failed = $true; "$_" }
+          }
           if (-not $failed) { throw "All $listed threads are still there, so this tests nothing." }
           $found = Get-MainThread $app
           if (-not $main -or $found -ne $main) { throw "It found $found, not $main." }
