@@ -144,7 +144,7 @@ leftovers --root ~/code --json</code></pre>
 <section class="faq">
 <h2>Good to know</h2>
 <div>
-<details open><summary>How finished is it?</summary><p>It is an early version. Its Docker and GitHub parts have automated tests. Scanning has been tried with a real Docker, on Windows. Cleaning up in Docker and asking GitHub have not been tried for real yet. Look before you remove anything.</p></details>
+<details open><summary>How finished is it?</summary><p>It is an early version. Its Docker and GitHub parts have automated tests. Scanning and removing volumes have been tried with a real Docker, on Windows. Removing containers and asking GitHub have not been tried for real yet. Look before you remove anything.</p></details>
 <details><summary>Does it see worktrees inside WSL?</summary><p>No. On Windows, worktrees and processes inside WSL are not scanned.</p></details>
 <details><summary>Why is my squash-merged branch unknown?</summary><p>Its own commits are on no remote branch, so they look unpushed. Switch on the GitHub check, and a merged pull request settles it.</p></details>
 <details><summary>Which folders does it search?</summary><p>The folders you choose, the folders where Codex and Cursor keep their worktrees, and the repositories around running processes and containers.</p></details>

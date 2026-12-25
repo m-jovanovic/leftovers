@@ -39,7 +39,7 @@
     <p>The status comes from fixed rules, not from a guess by a language model. A worktree is probably done only when it has no changed or untracked files, every commit is on a remote branch, it is not locked, and nothing happened in it for 3 days. The one shortcut is a clean worktree whose commits are all in a merged pull request, which Leftovers checks only if you let it ask GitHub.</p>
     <p>Anything the scanner cannot read or prove is unknown. "Probably done" is still a hint, so look before you remove anything.</p>
     <h2>What state it is in</h2>
-    <p>This is an early version. You can install a release or build it from source with Rust. The scanner and the app are covered by automated tests. Scanning has been tried with a real Docker, on Windows. Cleaning up in Docker and asking GitHub have not been tried for real yet. On Windows, worktrees and processes inside WSL are not scanned.</p>
+    <p>This is an early version. You can install a release or build it from source with Rust. The scanner and the app are covered by automated tests. Scanning and removing volumes have been tried with a real Docker, on Windows. Removing containers and asking GitHub have not been tried for real yet. On Windows, worktrees and processes inside WSL are not scanned.</p>
     <h2>Who makes it</h2>
     <p>Leftovers is made by Milan Jovanović, <a href="https://github.com/m-jovanovic">m-jovanovic</a> on GitHub. The app and the scanner are written in Rust, and the code is on <a href="https://github.com/m-jovanovic/leftovers">GitHub</a> under the MIT licence. It has no accounts and no telemetry.</p>
   </main>
