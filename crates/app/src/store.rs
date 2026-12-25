@@ -257,7 +257,7 @@ fn add(sum: &mut Size, size: Size) {
 }
 
 impl Frees {
-    fn add(&mut self, item: &Item, sizes: &Sizes) {
+    pub fn add(&mut self, item: &Item, sizes: &Sizes) {
         self.disk.add(item, sizes);
         match &item.kind {
             Kind::Worktree(_) => self.worktrees += 1,
@@ -660,7 +660,7 @@ impl Store {
     fn update_visible(&mut self) {
         self.visible = match self.filter {
             Filter::All => self.found.clone(),
-            filter => filter_by_status(&self.found, filter).into(),
+            Filter::Only(status) => filter_by_status(&self.found, status).into(),
         };
     }
 

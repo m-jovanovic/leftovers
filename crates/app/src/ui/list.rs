@@ -25,8 +25,8 @@ use super::{
     theme::{RADIUS_CARD, SIZE_BODY, SIZE_PROJECT, SIZE_SMALL, Theme},
 };
 use crate::{
-    format::{amount, plural, short_path},
-    items::{Filter, Group, Item, Kind},
+    format::{amount, short_path},
+    items::{Filter, Group, Item, Kind, Sort, counted},
     store::{Room, Sizes},
 };
 
@@ -784,17 +784,6 @@ fn done_in(group: &Group, sizes: &Sizes) -> Option<String> {
 
 /// "2 worktrees, 1 process", for a folded project and who cannot see the rows.
 fn contents(group: &Group) -> String {
-    let count =
-        |test: fn(&Kind) -> bool| group.items.iter().filter(|item| test(&item.kind)).count();
-    [
-        (count(|kind| matches!(kind, Kind::Worktree(_))), "worktree", "worktrees"),
-        (count(|kind| matches!(kind, Kind::Process { .. })), "process", "processes"),
-        (count(|kind| matches!(kind, Kind::Container(_))), "container", "containers"),
-        (count(|kind| matches!(kind, Kind::Volume(_))), "volume", "volumes"),
-    ]
-    .into_iter()
-    .filter(|(count, ..)| *count > 0)
-    .map(|(count, one, many)| plural(count, one, many))
-    .collect::<Vec<_>>()
-    .join(", ")
+    let count = |sort| group.items.iter().filter(|item| item.kind.sort() == sort).count();
+    counted(Sort::ALL.map(|sort| (count(sort), sort))).join(", ")
 }

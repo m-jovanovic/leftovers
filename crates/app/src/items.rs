@@ -12,6 +12,8 @@ use leftovers::{
     model::{Agent, Container, Docker, Process, Project, Report, Status, Volume, Worktree},
 };
 
+use crate::format::plural;
+
 #[derive(Debug, Clone)]
 pub struct Group {
     /// `None` for Docker items that lead to no known project.
@@ -100,6 +102,12 @@ impl Sort {
     }
 }
 
+/// "2 worktrees" and "1 process", without those there are none of.
+pub fn counted(counts: impl IntoIterator<Item = (usize, Sort)>) -> Vec<String> {
+    let some = counts.into_iter().filter(|(count, _)| *count > 0);
+    some.map(|(count, sort)| plural(count, sort.one(), sort.many())).collect()
+}
+
 /// What to show, besides the status and the search. `None` shows every one.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Narrow {
@@ -172,9 +180,6 @@ pub fn choices(all: &[Group], found: &[Group], narrow: &Narrow) -> Choices {
 }
 
 pub fn narrow_down(groups: &[Group], narrow: &Narrow) -> Vec<Group> {
-    if narrow.is_empty() {
-        return groups.to_vec();
-    }
     keep_matching(groups, |item, group| narrow.keeps(item, group))
 }
 
@@ -438,11 +443,8 @@ pub fn search(groups: &[Group], query: &str) -> Vec<Group> {
     })
 }
 
-pub fn filter_by_status(groups: &[Group], filter: Filter) -> Vec<Group> {
-    match filter {
-        Filter::All => groups.to_vec(),
-        Filter::Only(status) => keep_matching(groups, |item, _| item.status == status),
-    }
+pub fn filter_by_status(groups: &[Group], status: Status) -> Vec<Group> {
+    keep_matching(groups, |item, _| item.status == status)
 }
 
 fn keep_matching(groups: &[Group], test: impl Fn(&Item, &Group) -> bool) -> Vec<Group> {
@@ -652,11 +654,7 @@ mod tests {
             count_by_status(&groups),
             Counts { all: 8, probably_done: 4, unknown: 2, in_use: 2 }
         );
-        assert_eq!(
-            names(&filter_by_status(&groups, Filter::Only(InUse))),
-            [["busy", "live"], ["quiet", "a"]]
-        );
-        assert_eq!(names(&filter_by_status(&groups, Filter::All)), names(&groups));
+        assert_eq!(names(&filter_by_status(&groups, InUse)), [["busy", "live"], ["quiet", "a"]]);
     }
 
     /// What `choices` has to give, with a pass over the list for every choice.

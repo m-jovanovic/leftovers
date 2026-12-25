@@ -8,7 +8,10 @@ use std::{
 
 use leftovers::model::{PullRequest, Report, Status, Worktree};
 
-use crate::format::{join_words, plural};
+use crate::{
+    format::join_words,
+    items::{Sort, counted},
+};
 
 /// Clocks here and at GitHub may differ a little.
 const SLACK_MS: i64 = 3_600_000;
@@ -86,16 +89,11 @@ fn describe(report: &Report, worktrees: &[&Path]) -> String {
     let processes = processes.filter(|p| inside(&p.worktree_path, p.status)).count();
     let containers = report.projects.iter().flat_map(|project| &project.docker.containers);
     let containers = containers.filter(|c| inside(&c.worktree_path, c.status)).count();
-    let words: Vec<String> = [
-        (worktrees.len(), "worktree", "worktrees"),
-        (processes, "process", "processes"),
-        (containers, "container", "containers"),
-    ]
-    .into_iter()
-    .filter(|(count, ..)| *count > 0)
-    .map(|(count, one, many)| plural(count, one, many))
-    .collect();
-    join_words(&words)
+    join_words(&counted([
+        (worktrees.len(), Sort::Worktree),
+        (processes, Sort::Process),
+        (containers, Sort::Container),
+    ]))
 }
 
 #[cfg(test)]
