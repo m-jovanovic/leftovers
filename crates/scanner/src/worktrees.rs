@@ -101,7 +101,9 @@ pub(crate) fn look_again(
     let has_remote_branches = Git::open(project)?.has_remote_branches()?;
     let inside = listing.inside(snapshot).swap_remove(index);
     let abandoned = listing.abandoned(snapshot, ctx);
-    let facts = listing.facts(entry, &inside, &abandoned, has_remote_branches, |_| merged.cloned());
+    // Without anything shared: right before a removal, git is asked everything.
+    let facts =
+        listing.facts(entry, &inside, &abandoned, has_remote_branches, None, |_| merged.cloned());
     let (status, reason) = decide(&facts, ctx);
     Ok(Again {
         status,
@@ -166,14 +168,20 @@ impl Listing {
 
     fn describe(&self, dir: &Path, snapshot: &Snapshot, ctx: &Context, merged: &[Merged]) -> Repo {
         let mut warnings = Vec::new();
-        let has_remote_branches = !self.entries.is_empty()
-            && Git::open(dir).and_then(|git| git.has_remote_branches()).unwrap_or_else(|error| {
-                warnings.push(format!(
+        let mut has_remote_branches = false;
+        let mut shared = None;
+        if !self.entries.is_empty() {
+            let settings = Git::open_shared(dir, &self.common_dir);
+            let found = settings.as_ref().map_err(String::clone);
+            match found.and_then(|git| git.has_remote_branches()) {
+                Ok(found) => has_remote_branches = found,
+                Err(error) => warnings.push(format!(
                     "Could not read the remote branches of {}: {error}",
                     self.path.display()
-                ));
-                false
-            });
+                )),
+            }
+            shared = settings.ok().map(|git| Shared { git });
+        }
         let inside = self.inside(snapshot);
         // Only a merged pull request makes a difference between them, and only
         // for processes inside a worktree.
@@ -184,10 +192,10 @@ impl Listing {
         };
         let work: Vec<_> = self.entries.iter().zip(&inside).collect();
         let worktrees = in_parallel(&work, |(entry, inside)| {
-            let facts = self.facts(entry, inside, &abandoned, has_remote_branches, |git| {
-                // Without an answer, the other rules still hold.
-                merged_into(git, entry, merged).ok().flatten()
-            });
+            // Without an answer, the other rules still hold.
+            let merged = |git: &Git| merged_into(git, entry, merged).ok().flatten();
+            let shared = shared.as_ref();
+            let facts = self.facts(entry, inside, &abandoned, has_remote_branches, shared, merged);
             describe(entry, &self.path, facts, ctx)
         });
         Repo { common_dir: self.common_dir.clone(), path: self.path.clone(), worktrees, warnings }
@@ -199,9 +207,10 @@ impl Listing {
         inside: &[&RawProcess],
         abandoned: &HashSet<u32>,
         has_remote_branches: bool,
+        shared: Option<&Shared>,
         merged: impl Fn(&Git) -> Option<PullRequest>,
     ) -> Facts {
-        let mut facts = look_at(entry, &self.common_dir, has_remote_branches, merged);
+        let mut facts = look_at(entry, &self.common_dir, has_remote_branches, shared, merged);
         facts.open_in = most_telling(inside);
         let held: Vec<&RawProcess> =
             inside.iter().copied().filter(|process| !abandoned.contains(&process.pid)).collect();
@@ -414,10 +423,17 @@ impl Facts {
     }
 }
 
+/// What a scan asks git once for all worktrees of a repository, because
+/// starting it takes long on Windows. Whatever is not in here is asked for each.
+struct Shared {
+    git: Git,
+}
+
 fn look_at(
     entry: &Entry,
     common_dir: &Path,
     has_remote_branches: bool,
+    shared: Option<&Shared>,
     merged: impl Fn(&Git) -> Option<PullRequest>,
 ) -> Facts {
     let mut facts = Facts {
@@ -442,7 +458,10 @@ fn look_at(
     let Some(git_dir) = facts.note("it", own_git_dir(&entry.path, common_dir)) else {
         return facts;
     };
-    let Some(git) = facts.note("its git settings", Git::open(&entry.path)) else { return facts };
+    let settings = shared
+        .and_then(|shared| shared.git.also_for(&entry.path))
+        .map_or_else(|| Git::open(&entry.path), Ok);
+    let Some(git) = facts.note("its git settings", settings) else { return facts };
     if git.names_folder()
         && let Some(top) = facts.note("it", git::top_level(&entry.path))
         && top != entry.path
