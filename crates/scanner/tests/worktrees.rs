@@ -11,12 +11,12 @@ use std::{
 
 use leftovers::{
     Context,
-    git::Git,
+    git::{Git, common_dir},
     github::{Connection, Merged},
     model::{Limits, PullRequest, Status, Worktree},
     paths::normalize,
     processes::{RawProcess, Snapshot},
-    worktrees::{Repo, common_dir, scan_repo, scan_with},
+    worktrees::{Repo, scan_repo, scan_with},
 };
 use tempfile::TempDir;
 
