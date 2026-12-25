@@ -150,7 +150,7 @@ struct Sheet {
 
 impl MainView {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| TextInput::new("Search", "Search", cx));
+        let search = cx.new(|cx| TextInput::new("Search", cx));
         cx.subscribe(&search, |this, search, _: &input::Changed, cx| {
             let query = search.read(cx).text().to_owned();
             this.store.update(cx, |store, cx| store.set_query(query, cx));

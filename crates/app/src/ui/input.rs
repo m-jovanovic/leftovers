@@ -12,7 +12,7 @@ use gpui::{
     GlobalElementId, InspectorElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Role, ShapedLine, SharedString, Style,
     TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::*, px,
-    relative, size,
+    relative,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -110,8 +110,8 @@ struct Snapshot {
 
 pub struct TextInput {
     focus: FocusHandle,
+    /// Its name, and what stands in it while it is empty.
     label: SharedString,
-    placeholder: SharedString,
     content: String,
     /// Bytes, always on the edge of a character.
     selected: Range<usize>,
@@ -139,11 +139,10 @@ impl Focusable for TextInput {
 }
 
 impl TextInput {
-    pub fn new(label: &'static str, placeholder: &'static str, cx: &mut Context<Self>) -> Self {
+    pub fn new(label: &'static str, cx: &mut Context<Self>) -> Self {
         Self {
             focus: cx.focus_handle().tab_stop(true),
             label: label.into(),
-            placeholder: placeholder.into(),
             content: String::new(),
             selected: 0..0,
             reversed: false,
@@ -272,10 +271,6 @@ impl TextInput {
         now
     }
 
-    fn splice(&mut self, range: Range<usize>, text: &str) {
-        self.content.replace_range(range, text);
-    }
-
     fn delete_to(&mut self, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected.is_empty() {
             if offset == self.caret() {
@@ -380,7 +375,6 @@ impl TextInput {
     }
 }
 
-/// Everything goes on one line.
 fn one_line(text: &str) -> String {
     text.lines().collect::<Vec<_>>().join(" ")
 }
@@ -407,22 +401,6 @@ impl EntityInputHandler for TextInput {
         Some(UTF16Selection { range: self.range_to_utf16(&self.selected), reversed: self.reversed })
     }
 
-    fn set_selected_text_range(
-        &mut self,
-        range: Range<usize>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.selected = self.range_in_bytes(&range);
-        self.reversed = false;
-        window.notify_text_selection_changed(&self.focus);
-        cx.notify();
-    }
-
-    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
-        Some(self.content.encode_utf16().count())
-    }
-
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
         self.marked.as_ref().map(|range| self.range_to_utf16(range))
     }
@@ -446,7 +424,7 @@ impl EntityInputHandler for TextInput {
             let one_more = range.is_empty() && text.graphemes(true).count() == 1 && text != " ";
             self.remember(one_more);
         }
-        self.splice(range.clone(), &text);
+        self.content.replace_range(range.clone(), &text);
         let caret = range.start + text.len();
         self.selected = caret..caret;
         self.reversed = false;
@@ -469,7 +447,7 @@ impl EntityInputHandler for TextInput {
         if self.marked.is_none() {
             self.remember(false);
         }
-        self.splice(range.clone(), &text);
+        self.content.replace_range(range.clone(), &text);
         let end = range.start + text.len();
         self.marked = (!text.is_empty()).then_some(range.start..end);
         // The selection is counted from where the new text starts.
@@ -503,16 +481,6 @@ impl EntityInputHandler for TextInput {
         ))
     }
 
-    fn selection_bounds_for_range(
-        &mut self,
-        range: Range<usize>,
-        bounds: Bounds<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<Bounds<Pixels>> {
-        self.bounds_for_range(range, bounds, window, cx).into_iter().collect()
-    }
-
     fn character_index_for_point(
         &mut self,
         at: Point<Pixels>,
@@ -533,7 +501,7 @@ impl Render for TextInput {
             .track_focus(&self.focus)
             .role(Role::SearchInput)
             .aria_label(self.label.clone())
-            .aria_placeholder(self.placeholder.clone())
+            .aria_placeholder(self.label.clone())
             .aria_value(self.content.clone())
             .aria_keyshortcuts("/")
             .on_a11y_action(AccessibleAction::SetValue, move |data, window, cx| {
@@ -702,7 +670,7 @@ impl Element for TextLine {
         let style = window.text_style();
         let empty = input.content.is_empty();
         let text: SharedString =
-            if empty { input.placeholder.clone() } else { input.content.clone().into() };
+            if empty { input.label.clone() } else { input.content.clone().into() };
         let run = TextRun {
             len: text.len(),
             font: style.font(),
@@ -750,12 +718,8 @@ impl Element for TextLine {
         };
         let selection = (!input.selected.is_empty())
             .then(|| quad(x(input.selected.start), x(input.selected.end), theme.selection));
-        let caret = (input.selected.is_empty() && input.focus.is_focused(window)).then(|| {
-            fill(
-                Bounds::new(point(left + caret, bounds.top()), size(px(1.5), bounds.size.height)),
-                theme.ink,
-            )
-        });
+        let caret = (input.selected.is_empty() && input.focus.is_focused(window))
+            .then(|| quad(caret, caret + px(1.5), theme.ink));
         Prepared { line, scroll, caret, selection }
     }
 
@@ -801,7 +765,7 @@ mod tests {
 
     fn input(cx: &mut TestAppContext) -> (Entity<TextInput>, &mut VisualTestContext) {
         cx.update(bind_keys);
-        let (input, cx) = cx.add_window_view(|_, cx| TextInput::new("Search", "Search", cx));
+        let (input, cx) = cx.add_window_view(|_, cx| TextInput::new("Search", cx));
         cx.update(|window, cx| window.focus(&input.read(cx).focus.clone(), cx));
         cx.run_until_parked();
         (input, cx)
@@ -865,8 +829,9 @@ mod tests {
                 assert_eq!(input.content, "A字Z");
                 assert_eq!(input.marked, None);
                 // Out of range is held to the text.
-                input.set_selected_text_range(2..99, window, cx);
-                assert_eq!(input.selected, 4..5);
+                let mut actual = None;
+                input.text_for_range(2..99, &mut actual, window, cx);
+                assert_eq!(actual, Some(2..3));
             });
         });
     }
@@ -934,7 +899,7 @@ mod tests {
         let copied = cx.read_from_clipboard().and_then(|item| item.text());
         assert_eq!(copied.as_deref(), Some("fix login"));
         assert_eq!(text(&input, cx), "fix login");
-        // Nothing left to take back or to do again.
+        // Nothing to do again.
         cx.simulate_keystrokes(secondary!("shift-z"));
         assert_eq!(text(&input, cx), "fix login");
     }
@@ -1008,14 +973,13 @@ mod tests {
             input.replace_and_mark_text_in_range(None, "に", Some(1..1), window, cx);
         });
         assert_eq!(text(&input, cx), "👩 に");
-        let (marked, length, selected) = ask(&input, cx, |input, window, cx| {
+        let (marked, selected) = ask(&input, cx, |input, window, cx| {
             (
                 input.marked_text_range(window, cx),
-                input.text_length_utf16(window, cx),
                 input.selected_text_range(false, window, cx).unwrap(),
             )
         });
-        assert_eq!((marked, length), (Some(3..4), Some(4)));
+        assert_eq!(marked, Some(3..4));
         assert_eq!((selected.range, selected.reversed), (4..4, false));
         // The next one takes the place of what is underlined.
         ask(&input, cx, |input, window, cx| {
@@ -1031,7 +995,7 @@ mod tests {
                 Some("日本")
             );
             assert_eq!(actual, Some(3..5));
-            input.set_selected_text_range(0..2, window, cx);
+            input.selected = 0.."👩".len();
             input.replace_text_in_range(None, "", window, cx);
         });
         assert_eq!(text(&input, cx), " 日本");
@@ -1046,10 +1010,9 @@ mod tests {
         cx.run_until_parked();
         ask(&input, cx, |input, window, cx| {
             let bounds = input.bounds.unwrap();
-            let word = input.selection_bounds_for_range(4..9, bounds, window, cx);
-            assert_eq!(word.len(), 1);
-            assert!(word[0].left() > bounds.left() && word[0].size.width > px(0.));
-            let start = point(word[0].left() + px(0.5), word[0].center().y);
+            let word = input.bounds_for_range(4..9, bounds, window, cx).unwrap();
+            assert!(word.left() > bounds.left() && word.size.width > px(0.));
+            let start = point(word.left() + px(0.5), word.center().y);
             assert_eq!(input.character_index_for_point(start, window, cx), Some(4));
             let outside = point(bounds.right() + px(50.), bounds.bottom() + px(50.));
             assert_eq!(input.character_index_for_point(outside, window, cx), None);
