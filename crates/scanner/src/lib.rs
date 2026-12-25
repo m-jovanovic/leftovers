@@ -127,14 +127,14 @@ pub fn scan(options: &Options) -> Report {
     }
 }
 
-pub(crate) fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as i64)
 }
 
 /// One for each core, and some more on a small machine: much of a scan is
 /// waiting for programs to start and for the disk.
 fn threads() -> usize {
-    std::thread::available_parallelism().map_or(4, |cores| cores.get()).clamp(8, 24)
+    std::thread::available_parallelism().map_or(8, |cores| cores.get()).clamp(8, 24)
 }
 
 /// Runs `work` on every item using a few threads and keeps the order.

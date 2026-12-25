@@ -379,11 +379,7 @@ fn stop(row: &Process) -> Result<Action, String> {
     }
     let own = Member { pid: row.pid, started_at: row.started_at };
     let mut members = vec![own];
-    for child in &row.children {
-        if members.iter().all(|member| member.pid != child.pid) {
-            members.push(*child);
-        }
-    }
+    members.extend(&row.children);
     for member in &members {
         // 0 and numbers that turn negative stand for whole groups, 1 for the
         // system itself.

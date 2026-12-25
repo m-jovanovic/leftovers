@@ -37,8 +37,6 @@ const MAX_TIMES: usize = 5_000;
 
 #[derive(Debug)]
 pub struct Repo {
-    /// Normalized; identifies the repository.
-    pub common_dir: PathBuf,
     /// Normalized path of the main checkout, or of the repository if bare.
     pub path: PathBuf,
     pub worktrees: Vec<Worktree>,
@@ -199,7 +197,7 @@ impl Listing {
             let facts = self.facts(entry, inside, &abandoned, has_remote_branches, shared, merged);
             describe(entry, &self.path, facts, ctx)
         });
-        Repo { common_dir: self.common_dir.clone(), path: self.path.clone(), worktrees, warnings }
+        Repo { path: self.path.clone(), worktrees, warnings }
     }
 
     fn facts(
@@ -633,7 +631,10 @@ fn last_activity(
     if !has_history && !git.config.keeps_reflogs {
         return Err("git keeps no history of it".into());
     }
-    for file in files.iter().take(MAX_TIMES) {
+    if files.len() > MAX_TIMES {
+        return Err("too many changed files".into());
+    }
+    for file in files {
         let file = path.join(file);
         let mut found = time(fs::symlink_metadata(&file));
         if let (Err(error), Some(parent)) = (&found, file.parent())
@@ -648,9 +649,6 @@ fn last_activity(
             Err(error) if is_gone(&error) => {}
             Err(error) => return Err(explain(error)),
         }
-    }
-    if files.len() > MAX_TIMES {
-        return Err("too many changed files".into());
     }
     Ok(newest)
 }

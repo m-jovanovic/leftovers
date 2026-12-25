@@ -173,7 +173,6 @@ fn clean_pushed_and_idle_is_probably_done() {
     age(&path, 9);
     let repo = sandbox.scan();
     assert_eq!(repo.path, sandbox.app);
-    assert_eq!(repo.common_dir, sandbox.app.join(".git"));
     assert!(repo.warnings.is_empty());
 
     let found = sandbox.only();
@@ -637,7 +636,8 @@ fn bare_repositories_have_no_main_checkout() {
         starts.push(path.clone());
         for start in starts {
             let repo = scan(&start, &Snapshot::default());
-            assert_eq!((&repo.path, &repo.common_dir), (&project, &bare));
+            assert_eq!(repo.path, project);
+            assert_eq!(common_dir(&start).unwrap(), bare);
             assert_eq!(repo.worktrees.len(), 1);
             assert_eq!(repo.worktrees[0].path, path);
             assert_eq!(repo.worktrees[0].branch.as_deref(), Some("feature"));
