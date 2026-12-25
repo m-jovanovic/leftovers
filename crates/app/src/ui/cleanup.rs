@@ -5,8 +5,8 @@ use std::{ops::Range, time::Duration};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, BoxShadow, ClickEvent, Context, Div, FontWeight, Hsla,
-    Pixels, Role, SharedString, Toggled, Window, deferred, div, ease_out_quint, list, prelude::*,
-    px, relative,
+    Pixels, Role, SharedString, Window, deferred, div, ease_out_quint, list, prelude::*, px,
+    relative,
 };
 use leftovers::cleanup::Target;
 
@@ -82,7 +82,6 @@ impl Part {
         let plans = 0..cleanup.plans.len();
         let mut parts = Vec::new();
         if stage == Stage::Finished {
-            // What did not work comes first, then what did.
             let (went_well, failed): (Vec<_>, Vec<_>) =
                 plans.partition(|at| matches!(cleanup.plans[*at].result, Some(Ok(()))));
             parts.extend(failed.iter().copied().map(Self::Plan));
@@ -301,9 +300,7 @@ impl MainView {
             let Some(cleanup) = &mut store.cleanup else { return };
             let mut at = 0..;
             cleanup.plans.retain(|_| at.next().is_some_and(|at| !left_out.contains(&at)));
-            if !cleanup.plans.is_empty() {
-                store.run_cleanup(cx);
-            }
+            store.run_cleanup(cx);
         });
     }
 
@@ -472,7 +469,6 @@ impl MainView {
                     }
                     let label = format!("Run {}", plural(commands, "command", "commands"));
                     main_button("run-cleanup", label, theme)
-                        .debug_selector(|| "run-cleanup".into())
                         .track_focus(&run)
                         .on_click(cx.listener(|this, click, _, cx| this.run_commands(click, cx)))
                 }))
@@ -595,7 +591,7 @@ impl MainView {
                 .id(("plan-choice", at))
                 .role(Role::CheckBox)
                 .aria_label(title.clone())
-                .aria_toggled(if left_out { Toggled::False } else { Toggled::True })
+                .aria_toggled((!left_out).into())
                 .aria_position_in_set(at + 1)
                 .aria_size_of_set(plans)
                 .track_focus(&focus)
@@ -701,12 +697,7 @@ impl MainView {
     fn reason_for(&self, target: &Target, cx: &Context<Self>) -> Option<String> {
         let store = self.store.read(cx);
         let mut items = store.groups.as_deref()?.iter().flat_map(|group| &group.items);
-        // Good enough for a sentence; what runs goes by more than the number.
-        let same = |other: &Target| match (other, target) {
-            (Target::Process { pid, .. }, Target::Process { pid: wanted, .. }) => pid == wanted,
-            _ => other == target,
-        };
-        let item = items.find(|item| same(&item.target))?;
+        let item = items.find(|item| item.target == *target)?;
         let room = store.sizes.get(&item.target).filter(|room| room.bytes >= 1 << 20);
         // A large one may be worth a second look.
         let room = room.map(|room| format!(", {}", amount(*room))).unwrap_or_default();
@@ -845,11 +836,10 @@ fn steps(
     cx: &Context<MainView>,
 ) -> impl IntoElement + use<> {
     let failed = matches!(entry.run.result, Some(Err(_)));
-    let ran = entry.run.result.is_some() || entry.current;
     div().relative().mt(px(10.)).py(px(3.)).rounded(INNER_ROUND).bg(theme.ground).children(
         commands.iter().enumerate().map(|(ix, command)| {
             let number = entry.numbers.start + ix + 1;
-            let done = ran && ix < entry.run.done || matches!(entry.run.result, Some(Ok(())));
+            let done = ix < entry.run.done;
             let (mark, state) = if done {
                 (icon(Icon::Check, theme.ink_soft).into_any_element(), ", done")
             } else if failed && ix == entry.run.done {
