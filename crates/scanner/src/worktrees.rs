@@ -161,9 +161,11 @@ impl Listing {
                 false
             });
         let inside = self.inside(snapshot);
-        // Only a merged pull request makes a difference between them.
+        // Only a merged pull request makes a difference between them, and only
+        // for processes inside a worktree.
         let abandoned = match merged {
             [] => HashSet::new(),
+            _ if inside.iter().all(Vec::is_empty) => HashSet::new(),
             _ => self.abandoned(snapshot, ctx),
         };
         let work: Vec<_> = self.entries.iter().zip(&inside).collect();
