@@ -56,8 +56,6 @@ pub fn snapshot() -> Snapshot {
             let folder = process.cwd().filter(|cwd| !cwd.as_os_str().is_empty()).map(|cwd| {
                 folders.entry(cwd.to_owned()).or_insert_with(|| resolve_cwd(cwd)).clone()
             });
-            let mut ports = sockets.ports.remove(&pid).unwrap_or_default();
-            ports.sort_by_key(|port| port.port);
             let (args, moved) = match process.cmd() {
                 cmd if cfg!(target_os = "macos") => cmd.split_at(args_before_environment(cmd)),
                 cmd => (cmd, &[][..]),
@@ -77,7 +75,7 @@ pub fn snapshot() -> Snapshot {
                 cwd: folder.map(|(path, _)| path),
                 started_at: start_time(process.start_time()),
                 memory_bytes: process.memory(),
-                ports,
+                ports: sockets.ports.remove(&pid).unwrap_or_default(),
             }
         })
         .collect();

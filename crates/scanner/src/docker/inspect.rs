@@ -9,7 +9,6 @@ use serde_json::Value;
 
 use super::time;
 
-/// What Docker says about one container.
 #[derive(Debug, Clone, Default)]
 pub struct RawContainer {
     pub id: String,

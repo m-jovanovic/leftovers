@@ -327,8 +327,7 @@ fn with_subcommand(tool: &str, rest: &[&str]) -> String {
             && !word.chars().all(|c| c.is_ascii_digit())
     };
     let Some(first) = words.first().filter(plain) else { return name };
-    if tool == "vite" && matches!(*first, "dev" | "serve") || tool == "vite" && first.contains('/')
-    {
+    if tool == "vite" && (matches!(*first, "dev" | "serve") || first.contains('/')) {
         return name;
     }
     name.push(' ');
@@ -532,10 +531,7 @@ impl PasswordOptions {
         if std::mem::take(&mut self.value_is_next) {
             return Some(0);
         }
-        if let Some(&(option, _, follows)) =
-            self.options.iter().find(|(option, ..)| word.starts_with(option))
-            && word.len() == option.len()
-        {
+        if let Some(&(_, _, follows)) = self.options.iter().find(|(option, ..)| *option == word) {
             self.value_is_next = follows;
             return None;
         }

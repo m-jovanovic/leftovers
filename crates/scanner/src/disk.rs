@@ -28,8 +28,6 @@ pub fn measure(
     stop: &AtomicBool,
     found: &(dyn Fn(Vec<(Target, Size)>) + Sync),
 ) {
-    let volumes: Vec<&Target> =
-        targets.iter().filter(|target| matches!(target, Target::Volume(_))).collect();
     let folders: Vec<&Path> = targets
         .iter()
         .filter_map(|target| match target {
@@ -38,15 +36,13 @@ pub fn measure(
         })
         .collect();
     thread::scope(|scope| {
-        if !volumes.is_empty() {
+        if targets.iter().any(|target| matches!(target, Target::Volume(_))) {
             scope.spawn(|| {
                 let sizes = docker::volume_sizes();
-                let size = |target: &Target| match target {
-                    Target::Volume(name) => sizes.get(name).copied(),
-                    _ => None,
-                };
-                let known = volumes.iter().filter_map(|target| {
-                    Some(((*target).clone(), Size { bytes: size(target)?, at_least: false }))
+                let known = targets.iter().filter_map(|target| {
+                    let Target::Volume(name) = target else { return None };
+                    let bytes = *sizes.get(name)?;
+                    Some((target.clone(), Size { bytes, at_least: false }))
                 });
                 found(known.collect());
             });
@@ -65,8 +61,7 @@ fn of_folder(folder: &Path, stop: &AtomicBool) -> Option<Size> {
     let mut size = Size::default();
     let mut shared: HashMap<system::Id, (u64, u64)> = HashMap::new();
     let mut folders = vec![folder.to_owned()];
-    let mut entries = fs::read_dir(folder).ok();
-    entries.as_ref()?;
+    let mut entries = Some(fs::read_dir(folder).ok()?);
     while let Some(folder) = folders.pop() {
         // An open folder can keep Windows from deleting it.
         if stop.load(Ordering::Relaxed) {

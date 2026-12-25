@@ -340,7 +340,6 @@ const TERMINALS: &[(&str, &str)] = &[
     ("conemuc", "ConEmu"),
     ("conemuc64", "ConEmu"),
     ("tmux", "tmux"),
-    ("tmux: server", "tmux"),
     ("screen", "screen"),
     ("zellij", "Zellij"),
     ("dtach", "dtach"),

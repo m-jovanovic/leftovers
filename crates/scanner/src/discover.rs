@@ -44,7 +44,7 @@ const SYSTEM: &[&str] =
 
 /// Directories that belong to some git repository: main checkouts, or linked
 /// worktrees that lead to one. May name the same repository more than once.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Discovery {
     pub repos: Vec<PathBuf>,
     pub warnings: Vec<String>,
@@ -58,16 +58,13 @@ pub fn find_repos(roots: &[PathBuf], process_dirs: &[PathBuf]) -> Discovery {
 
 /// A path for people to read, with the home folder written as `~`.
 pub fn display_path(path: &Path) -> String {
-    match home() {
-        Some(home) => shorten(path, &home),
-        None => path.display().to_string(),
-    }
+    shorten(path, home().as_deref())
 }
 
-fn shorten(path: &Path, home: &Path) -> String {
-    if home.parent().is_none() || !contains(home, path) {
+fn shorten(path: &Path, home: Option<&Path>) -> String {
+    let Some(home) = home.filter(|home| home.parent().is_some() && contains(home, path)) else {
         return path.display().to_string();
-    }
+    };
     let below = path.components().skip(home.components().count());
     Path::new("~")
         .join(below.collect::<PathBuf>())
@@ -84,10 +81,7 @@ fn find(
     home: Option<&Path>,
     max_folders: usize,
 ) -> Discovery {
-    let show = |path: &Path| match home {
-        Some(home) => shorten(path, home),
-        None => path.display().to_string(),
-    };
+    let show = |path: &Path| shorten(path, home);
     let mut warnings = Vec::new();
     let mut found = Vec::new();
     let mut upwards = Upwards { home, known: HashMap::new() };
@@ -164,7 +158,6 @@ fn find(
         .map(|checkout| checkout.dir)
         .collect();
     repos.sort();
-    repos.dedup();
     Discovery { repos, warnings }
 }
 
@@ -657,7 +650,7 @@ mod tests {
 
     #[test]
     fn shortens_the_home_folder() {
-        let home = Path::new("/home/me");
+        let home = Some(Path::new("/home/me"));
         assert_eq!(shorten(Path::new("/home/me"), home), "~");
         assert_eq!(shorten(Path::new("/home/meg/x"), home), "/home/meg/x");
         let code = Path::new("~").join("code").display().to_string();
