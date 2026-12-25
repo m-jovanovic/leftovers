@@ -33,19 +33,13 @@
         (Get-ItemProperty $key -ErrorAction SilentlyContinue).InstallLocation
     }
 
-    # The command-line tool. Until 0.1.1 it was next to the app.
-    function Get-Tool($folder) {
-        $tool = Join-Path $folder 'bin\leftovers.exe'
-        if (Test-Path $tool) { $tool } else { Join-Path $folder 'leftovers.exe' }
-    }
-
     function Test-Latest {
         $folder = Get-Folder
         if (-not $folder -or -not (Test-Path (Join-Path $folder 'leftovers-app.exe'))) {
             return $false
         }
         try {
-            (& (Get-Tool $folder) --version) -eq "leftovers $version"
+            (& (Join-Path $folder 'bin\leftovers.exe') --version) -eq "leftovers $version"
         } catch {
             $false # Damaged, so install it again.
         }
@@ -170,13 +164,11 @@
         Remove-Item (Join-Path $folder 'leftovers-app.old.exe') -Force -ErrorAction SilentlyContinue
         Write-Host 'Its icon is in the taskbar corner.'
         $bin = Join-Path $folder 'bin'
-        if (Test-Path $bin) {
-            # Other terminals get it from the installer.
-            if (($env:Path -split ';') -notcontains $bin) {
-                $env:Path += ";$bin"
-            }
-            Write-Host 'In a terminal, type: leftovers --help'
+        # Other terminals get it from the installer.
+        if (($env:Path -split ';') -notcontains $bin) {
+            $env:Path += ";$bin"
         }
+        Write-Host 'In a terminal, type: leftovers --help'
     } catch {
         $message = if ($installed) {
             "Leftovers $version is installed, but the old one is still open. Quit it from its icon in the taskbar corner, and open Leftovers again."
