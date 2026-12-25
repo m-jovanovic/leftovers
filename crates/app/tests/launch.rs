@@ -65,8 +65,6 @@ impl App {
     }
 
     fn click(&self) {
-        // Two clicks in a row would count as one.
-        thread::sleep(Duration::from_millis(600));
         let answer =
             self.call("/StatusNotifierItem", "org.kde.StatusNotifierItem.Activate", &["0", "0"]);
         assert!(answer.status.success(), "{}", String::from_utf8_lossy(&answer.stderr));
