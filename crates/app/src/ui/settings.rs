@@ -1,6 +1,9 @@
 //! Where to look, when something is probably done, and whether to ask GitHub.
 
-use gpui::{Context, Div, FontWeight, Role, SharedString, Stateful, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, Div, FocusHandle, FontWeight, Role, SharedString, Stateful, Window, div,
+    prelude::*, px,
+};
 
 use super::{
     MainView, art,
@@ -45,6 +48,11 @@ impl MainView {
         cx.notify();
     }
 
+    /// Keeps a control of the open sheet in view when it gets the focus.
+    pub(super) fn reveal_in_sheet(&self, focus: &FocusHandle) -> AnyElement {
+        reveal(focus, Scroll::Area(self.sheet.scroll.clone()), self.revealed.clone())
+    }
+
     fn save(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         self.store.update(cx, |store, cx| {
             if let Some(mut settings) = store.settings.clone() {
@@ -54,11 +62,7 @@ impl MainView {
         });
     }
 
-    pub(super) fn settings_sheet(
-        &mut self,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+    pub(super) fn settings_sheet(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let store = self.store.read(cx);
         let settings = store.settings.clone();
         let error = store.settings_error.clone();
@@ -208,11 +212,7 @@ impl MainView {
                             window.focus(&add, cx);
                             this.save(|settings| settings.roots.retain(|root| *root != path), cx);
                         }))
-                        .child(reveal(
-                            &focus,
-                            Scroll::Area(self.sheet.scroll.clone()),
-                            self.revealed.clone(),
-                        )),
+                        .child(self.reveal_in_sheet(&focus)),
                     )
             })
             .collect();
@@ -245,11 +245,7 @@ impl MainView {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.store.update(cx, |store, cx| store.add_folder(cx));
                             }))
-                            .child(reveal(
-                                &add,
-                                Scroll::Area(self.sheet.scroll.clone()),
-                                self.revealed.clone(),
-                            )),
+                            .child(self.reveal_in_sheet(&add)),
                     ),
                 ),
         )
@@ -300,11 +296,10 @@ impl MainView {
         let choose = {
             let (all, handles) = (all.clone(), handles.clone());
             move |this: &mut Self, to: usize, window: &mut Window, cx: &mut Context<Self>| {
-                if let (Some(hours), Some(handle)) = (all.get(to), handles.get(to)) {
-                    window.focus(handle, cx);
-                    if *hours != chosen {
-                        this.save(|settings| set(settings, *hours), cx);
-                    }
+                let hours = all[to];
+                window.focus(&handles[to], cx);
+                if hours != chosen {
+                    this.save(|settings| set(settings, hours), cx);
                 }
             }
         };
@@ -343,11 +338,7 @@ impl MainView {
                     .focus_visible(ring(theme, theme.card))
                     .on_click(cx.listener(move |this, _, window, cx| choose(this, ix, window, cx)))
                     .child(hours(*hours_))
-                    .child(reveal(
-                        handle,
-                        Scroll::Area(self.sheet.scroll.clone()),
-                        self.revealed.clone(),
-                    ))
+                    .child(self.reveal_in_sheet(handle))
             })
             .collect();
         let step = |to: usize| {
@@ -452,11 +443,7 @@ impl MainView {
                                 theme.edge
                             })),
                     )
-                    .child(reveal(
-                        &focus,
-                        Scroll::Area(self.sheet.scroll.clone()),
-                        self.revealed.clone(),
-                    )),
+                    .child(self.reveal_in_sheet(&focus)),
             )
             .child(div().mt(px(8.)).pr(px(54.)).text_color(theme.ink_soft).child(about))
     }
