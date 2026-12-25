@@ -3054,6 +3054,8 @@ dependencies = [
  "listeners",
  "serde",
  "serde_json",
+ "sha1_smol",
+ "sha2",
  "sysinfo 0.40.5",
  "tempfile",
  "windows-sys 0.61.2",
