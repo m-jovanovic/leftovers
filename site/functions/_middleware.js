@@ -25,17 +25,16 @@ const SECURITY_HEADERS = {
 
 export async function onRequest({ request, env, next }) {
   // Previews keep their own address, below this one.
-  const moved = new URL(request.url);
-  if (moved.hostname === "leftovers-app.pages.dev") {
-    moved.hostname = "getleftovers.dev";
-    return finish(new Response(null, { status: 301, headers: { Location: moved.href } }));
+  const url = new URL(request.url);
+  if (url.hostname === "leftovers-app.pages.dev") {
+    url.hostname = "getleftovers.dev";
+    return finish(new Response(null, { status: 301, headers: { Location: url.href } }));
   }
 
   if (request.method !== "GET" && request.method !== "HEAD") {
     return finish(await next());
   }
 
-  const url = new URL(request.url);
   if (Object.hasOwn(SCRIPTS, url.pathname)) {
     return finish(new Response(null, { status: 302, headers: { Location: SCRIPTS[url.pathname] } }));
   }
@@ -103,13 +102,8 @@ function finish(response, { status = response.status, markdown = false, negotiat
   const headers = new Headers(response.headers);
   for (const [name, value] of Object.entries(SECURITY_HEADERS)) headers.set(name, value);
   if (markdown) headers.set("Content-Type", "text/markdown; charset=utf-8");
-  if (negotiated) addVary(headers, "Accept");
+  if (negotiated) headers.append("Vary", "Accept");
   return new Response(response.body, { status, headers });
-}
-
-function addVary(headers, name) {
-  const present = (headers.get("Vary") ?? "").split(",").map((value) => value.trim().toLowerCase());
-  if (!present.includes("*") && !present.includes(name.toLowerCase())) headers.append("Vary", name);
 }
 
 // Markdown has to be asked for by name: browsers and `*/*` get HTML. When both

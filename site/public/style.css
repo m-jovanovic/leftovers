@@ -8,7 +8,6 @@
   --ink: light-dark(#14232b, #edf4f7);
   --soft: light-dark(#4f626d, #a5b7c0);
   --line: light-dark(#dbe3e8, #2c3c46);
-  --yellow: #ffcb1f;
   --on-yellow: #2b2000;
   --dark: light-dark(#14232b, #0a1115);
   --done: light-dark(#ffefb0, #54430c); --done-ink: light-dark(#5c4300, #ffdf78);
@@ -36,7 +35,7 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 1
 .skip { position: absolute; left: 20px; top: -80px; z-index: 9; background: var(--dark); color: #fff; padding: 12px 18px; border-radius: 12px; }
 .skip:focus { top: 12px; }
 .defs { position: absolute; }
-.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.vh, .tabs legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Header, on the yellow field of the first screen */
@@ -44,10 +43,9 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 1
 .top a { text-decoration: none; }
 .brand { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 700; font-size: 20px; letter-spacing: -.02em; }
 .top nav { display: flex; gap: 6px; }
-.top nav a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 14px; font-weight: 600; }
+.top nav a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 14px; font-weight: 600; white-space: nowrap; }
 .stat { flex: none; display: inline-flex; align-items: center; gap: 5px; margin-left: 2px; padding: 3px 11px 3px 9px; border-radius: 99px; background: #2b2000; color: #ffd93f; font-size: 15px; line-height: 1.4; font-variant-numeric: tabular-nums; }
 .top svg, .top img { flex: none; }
-.top nav a { white-space: nowrap; }
 .stat[hidden] { display: none; }
 .top nav a:hover { background: #2b200018; }
 
@@ -72,7 +70,6 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 1
 .install .tabs label:has(:focus-visible), .install button:focus-visible, .install pre:focus-visible { outline: 3px solid #a9d5ff; outline-offset: 1px; }
 .install button { min-width: 88px; min-height: 44px; padding: 0 20px; border: 0; border-radius: 14px; background: #ffcb1f; color: #2b2000; font: 600 15px Onest, system-ui, sans-serif; cursor: pointer; }
 .install button:hover { background: #ffd93f; }
-.install button[hidden] { display: none; }
 .install pre { grid-column: 1 / -1; margin: 4px 0 0; padding: 14px 16px 16px; background: none; }
 .install code { font-size: 15px; }
 .install:has(#on-unix:checked) .windows, .install:has(#on-windows:checked) .unix { display: none; }
@@ -83,7 +80,6 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 1
 .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 24px; }
 .bar h2 { font-size: 24px; }
 .tabs { display: flex; flex-wrap: wrap; border: 0; padding: 4px; border-radius: 16px; background: var(--card); }
-.tabs legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .tabs label { position: relative; display: flex; align-items: center; min-height: 44px; padding: 0 15px; border-radius: 12px; font-size: 15px; font-weight: 500; color: var(--soft); cursor: pointer; }
 .tabs input, .row input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .tabs label:has(:checked) { background: var(--ink); color: var(--card); }
@@ -134,10 +130,9 @@ section:not(.hero, .demo) { padding: clamp(64px, 9vw, 116px) var(--gutter) 0; }
 figure { margin: 0; }
 img { max-width: 100%; }
 picture img { display: block; width: 100%; height: auto; border-radius: 18px; box-shadow: 0 0 0 1px var(--line), 0 24px 60px -24px #14232b59; }
-figcaption { margin-top: 14px; font-size: 15px; color: var(--soft); }
+figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 20px; margin-top: 14px; font-size: 15px; color: var(--soft); }
 .still, figure:has(#stop:checked) .moving { display: none; }
 figure:has(#stop:checked) .still { display: block; }
-figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 20px; }
 figcaption label { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; }
 figcaption input { width: 18px; height: 18px; margin: 0; accent-color: var(--ink); }
 @media (prefers-reduced-motion: reduce) { figcaption label { display: none; } }
@@ -199,8 +194,8 @@ details p { padding: 0 32px 22px 0; color: var(--soft); }
 .page { max-width: 720px; margin: 0 auto; padding: clamp(48px, 7vw, 88px) 20px 0; }
 .page h1 { font-size: clamp(38px, 6vw, 60px); letter-spacing: -.04em; margin-bottom: 28px; }
 .page h2 { font-size: 26px; margin: 44px 0 12px; }
-.page p + p, .page ul, .page ol { margin-top: 14px; }
-.page ul, .page ol { padding-left: 22px; }
+.page p + p, .page ul { margin-top: 14px; }
+.page ul { padding-left: 22px; }
 .page li + li { margin-top: 8px; }
 .page code { overflow-wrap: anywhere; }
 
