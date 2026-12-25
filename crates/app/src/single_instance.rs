@@ -41,18 +41,8 @@ pub fn claim(
 
 /// Private to the user and the same for every launch.
 pub fn folder() -> io::Result<PathBuf> {
-    let absolute = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
-    let home = |rest: &str| std::env::home_dir().map(|home| home.join(rest));
-    let parent = if cfg!(windows) {
-        absolute("APPDATA").or_else(|| home("AppData/Roaming"))
-    } else if cfg!(target_os = "macos") {
-        // The temporary folder would do, but macOS tidies that up.
-        home("Library/Application Support")
-    } else {
-        absolute("XDG_RUNTIME_DIR")
-            .or_else(|| absolute("XDG_CONFIG_HOME"))
-            .or_else(|| home(".config"))
-    };
+    // On macOS the temporary folder would do, but that gets tidied up.
+    let parent = dirs::runtime_dir().or_else(dirs::config_dir);
     let parent = parent.ok_or_else(|| io::Error::other("there is no home folder"))?;
     Ok(parent.join(APP_ID))
 }

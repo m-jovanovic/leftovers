@@ -3,10 +3,10 @@
 
 use gpui::{
     Context, Decorations, Entity, IntoElement, MouseButton, Render, ResizeEdge, Window,
-    WindowAppearance, WindowControlArea, div, prelude::*, px, rgb,
+    WindowControlArea, div, prelude::*, px, rgb,
 };
 
-use crate::ui::MainView;
+use crate::ui::{MainView, theme::Theme};
 
 pub struct Frame {
     main: Entity<MainView>,
@@ -33,8 +33,7 @@ impl Render for Frame {
 }
 
 fn bar(window: &Window) -> impl IntoElement {
-    let dark =
-        matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
+    let dark = Theme::of(window).is_dark();
     let (ground, ink, pressed) =
         if dark { (0x2a3a44, 0xe9f0f3, 0x35474f) } else { (0xdbe4e9, 0x14242d, 0xc9d5db) };
     let controls = window.window_controls();

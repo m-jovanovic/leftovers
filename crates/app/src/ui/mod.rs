@@ -24,7 +24,7 @@ mod selection;
 mod settings;
 mod shapes;
 mod text;
-mod theme;
+pub mod theme;
 mod toolbar;
 mod update;
 

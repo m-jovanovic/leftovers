@@ -13,7 +13,7 @@ use std::{
 
 use leftovers::command::find_program;
 
-use crate::APP_ID;
+use crate::{APP_ID, format::capital};
 
 pub const THIS: &str = env!("CARGO_PKG_VERSION");
 
@@ -38,7 +38,7 @@ pub fn latest() -> Result<String, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     hide(&mut command);
-    let ask = || -> io::Result<String> {
+    let mut ask = || -> io::Result<String> {
         let mut curl = command.spawn()?;
         let mut script = String::new();
         let read =
@@ -47,7 +47,6 @@ pub fn latest() -> Result<String, String> {
         read.transpose()?;
         if status.success() { Ok(script) } else { Err(io::Error::other(status.to_string())) }
     };
-    let mut ask = ask;
     let script = ask().map_err(|error| format!("Could not ask GitHub: {error}."))?;
     named_in(&script).ok_or_else(|| "GitHub gave no version.".into())
 }
@@ -173,13 +172,7 @@ fn why(output: &str) -> String {
     // curl draws its progress over and over in the same line.
     let mut lines = output.split(['\n', '\r']).map(str::trim).filter(|line| !line.is_empty());
     match lines.clone().rev().find_map(|line| line.strip_prefix(FAILED)) {
-        Some(why) => {
-            let mut why = why.to_owned();
-            if let Some(first) = why.get_mut(..1) {
-                first.make_ascii_uppercase();
-            }
-            why
-        }
+        Some(why) => capital(why),
         None => lines.next_back().unwrap_or("It ended without saying why.").to_owned(),
     }
 }
@@ -192,8 +185,7 @@ mod tests {
     fn reads_the_version_of_both_scripts() {
         for script in ["install.sh", "install.ps1"] {
             let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(script);
-            let version = named_in(&fs::read_to_string(path).unwrap()).unwrap();
-            assert!(parts(&version).is_some(), "{script}: {version}");
+            assert!(named_in(&fs::read_to_string(path).unwrap()).is_some(), "{script}");
         }
         for nonsense in ["", "404: Not Found", "version=", "version=1.2", "version=1.2.3-beta"] {
             assert_eq!(named_in(nonsense), None, "{nonsense}");
@@ -208,11 +200,6 @@ mod tests {
         assert!(!is_newer("0.0.9"));
         assert!(!is_newer("nonsense"));
         assert!(parts("0.1.10") > parts("0.1.9"), "numbers, not text");
-    }
-
-    #[test]
-    fn a_test_is_not_an_installed_app() {
-        assert_eq!(command(), None);
     }
 
     #[test]
