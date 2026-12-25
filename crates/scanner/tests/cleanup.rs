@@ -10,7 +10,7 @@ use std::{
 
 use leftovers::{
     Context,
-    cleanup::{Plan, Target, plan, run},
+    cleanup::{Plan, Target, is_changing, plan, run, start_no_more},
     github::Merged,
     model::{Docker, Limits, Project, PullRequest, Report, SCHEMA_VERSION},
     paths::normalize,
@@ -279,6 +279,33 @@ fn two_at_once_do_not_get_in_each_others_way() {
     assert!(results[1].is_ok());
     assert!(!one.exists() && !two.exists());
     assert_eq!(sandbox.branches(), "main");
+}
+
+#[test]
+fn nothing_starts_once_the_app_is_closing() {
+    // In a process of its own, because it is for good.
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "helper_closes_in_between"])
+        .env("LEFTOVERS_TEST_CLOSES", "1")
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+#[ignore = "a helper for the test above, in a process of its own"]
+fn helper_closes_in_between() {
+    if std::env::var_os("LEFTOVERS_TEST_CLOSES").is_none() {
+        return;
+    }
+    let sandbox = Sandbox::new();
+    let (one, two) = (sandbox.worktree("one"), sandbox.worktree("two"));
+    let plans = [sandbox.plan(&one), sandbox.plan(&two)];
+    let error = run(&plans[0], |_| start_no_more()).unwrap_err();
+    assert_eq!(error, "The worktree is removed, but branch one was kept: Leftovers was closed");
+    refuses(&plans[1], "Leftovers was closed");
+    assert!(!is_changing() && !one.exists() && two.exists());
+    assert_eq!(sandbox.branches(), "main one two");
 }
 
 /// Not a test of its own: others run it in a second process, and stop it. It
