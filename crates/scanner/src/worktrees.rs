@@ -443,7 +443,7 @@ struct Shared {
 
 impl Shared {
     fn new(git: Git, entries: &[Entry], has_remote_branches: bool, ctx: &Context) -> Self {
-        let can_tell = has_remote_branches && git.has_remote();
+        let can_tell = has_remote_branches && git.config.has_remote;
         // Without its folder, a worktree is asked about other things.
         let there = entries.iter().filter(|entry| can_tell && entry.path.is_dir());
         let heads: Vec<&str> = there.filter_map(|entry| entry.head.as_deref()).collect();
@@ -485,7 +485,7 @@ fn look_at(
         .and_then(|shared| shared.git.also_for(&entry.path))
         .map_or_else(|| Git::open(&entry.path), Ok);
     let Some(git) = facts.note("its git settings", settings) else { return facts };
-    if git.names_folder()
+    if git.config.names_folder
         && let Some(top) = facts.note("it", git::top_level(&entry.path))
         && top != entry.path
     {
@@ -496,7 +496,7 @@ fn look_at(
     // Git before 2.31 does not list locks.
     facts.locked |= git_dir.join("locked").exists();
     facts.unfinished = unfinished(&git_dir);
-    facts.no_remote |= !git.has_remote();
+    facts.no_remote |= !git.config.has_remote;
     if !facts.no_remote && !facts.no_commits {
         let known = shared.zip(entry.head.as_ref());
         let known = known.and_then(|(shared, head)| shared.unpushed.get(head).copied());
@@ -630,7 +630,7 @@ fn last_activity(
     }
     // With reflogs on, none means that nothing was committed or checked out
     // here yet.
-    if !has_history && !git.keeps_reflogs() {
+    if !has_history && !git.config.keeps_reflogs {
         return Err("git keeps no history of it".into());
     }
     for file in files.iter().take(MAX_TIMES) {

@@ -51,12 +51,7 @@ pub struct Git {
     /// Where git has to take the settings and branches from. `None` when it
     /// finds that out by itself.
     common_dir: Option<PathBuf>,
-    /// `key=value` pairs that switch off the repository's own filters.
-    overrides: Vec<String>,
-    has_remote: bool,
-    keeps_reflogs: bool,
-    names_folder: bool,
-    may_differ: bool,
+    pub(crate) config: Config,
 }
 
 /// One checkout from `git worktree list`. The first one is the main checkout,
@@ -189,7 +184,7 @@ impl Git {
     /// some depend on the folder or the branch: a filter among those would not
     /// be switched off.
     pub(crate) fn also_for(&self, worktree: &Path) -> Option<Self> {
-        let may_share = self.common_dir.is_some() && !self.may_differ;
+        let may_share = self.common_dir.is_some() && !self.config.may_differ;
         may_share.then(|| Self { dir: worktree.to_path_buf(), ..self.clone() })
     }
 
@@ -203,31 +198,11 @@ impl Git {
             Some(129) => return Err("git 2.26 or newer is needed".into()),
             _ => output.success()?.stdout,
         };
-        let config = Config::parse(&listing)?;
         Ok(Self {
             dir: dir.to_path_buf(),
             common_dir: common_dir.map(Path::to_path_buf),
-            overrides: config.overrides,
-            has_remote: config.has_remote,
-            keeps_reflogs: config.keeps_reflogs,
-            names_folder: config.names_folder,
-            may_differ: config.may_differ,
+            config: Config::parse(&listing)?,
         })
-    }
-
-    pub fn has_remote(&self) -> bool {
-        self.has_remote
-    }
-
-    /// Whether git writes down when HEAD moves.
-    pub fn keeps_reflogs(&self) -> bool {
-        self.keeps_reflogs
-    }
-
-    /// Whether the configuration says where the files are, which can be
-    /// somewhere else than around `.git`.
-    pub fn names_folder(&self) -> bool {
-        self.names_folder
     }
 
     fn run(&self, args: &[&str]) -> Result<Output, String> {
@@ -235,7 +210,7 @@ impl Git {
     }
 
     fn output(&self, args: &[&str]) -> Result<Output, String> {
-        run_in(&self.dir, self.common_dir.as_deref(), &self.overrides, args)
+        run_in(&self.dir, self.common_dir.as_deref(), &self.config.overrides, args)
     }
 
     pub fn has_remote_branches(&self) -> Result<bool, String> {
@@ -332,13 +307,8 @@ impl Git {
     /// Whether at least one of `commits` has `commit` in its history. Commits
     /// that are not in this repository do not count.
     pub fn is_in_any(&self, commit: &str, commits: &[&str]) -> Result<bool, String> {
-        for some in commits.chunks(400) {
-            let which = [&["--max-count=1", "--ignore-missing", commit, "--not"], some].concat();
-            if self.count_commits(&which)? == 0 {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        let which = [&["--max-count=1", "--ignore-missing", commit, "--not"], commits].concat();
+        Ok(self.count_commits(&which)? == 0)
     }
 
     /// Whether `commit` is `other` or in its history. An error when either is
@@ -416,7 +386,7 @@ impl Git {
             // Dependencies are often nested too deep to be deleted otherwise.
             settings.push(("core.longpaths", "true"));
         }
-        settings.extend(self.overrides.iter().filter_map(|pair| pair.split_once('=')));
+        settings.extend(self.config.overrides.iter().filter_map(|pair| pair.split_once('=')));
 
         let mut command = isolated();
         command.env("GIT_CONFIG_COUNT", settings.len().to_string());
@@ -510,12 +480,17 @@ fn parse_index(output: &[u8]) -> Result<Blind, String> {
     Ok(blind)
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct Config {
+/// What the repository's settings say, as far as it matters here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Config {
+    /// `key=value` pairs that switch off the repository's own filters.
     overrides: Vec<String>,
-    has_remote: bool,
-    keeps_reflogs: bool,
-    names_folder: bool,
+    pub(crate) has_remote: bool,
+    /// Whether git writes down when HEAD moves.
+    pub(crate) keeps_reflogs: bool,
+    /// Whether the configuration says where the files are, which can be
+    /// somewhere else than around `.git`.
+    pub(crate) names_folder: bool,
     /// Whether a worktree of the repository may have other settings.
     may_differ: bool,
 }
@@ -804,7 +779,8 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             run(dir.path(), &[], &["init", "-q"]).unwrap().success().unwrap();
             let mut git = Git::open(dir.path()).unwrap();
-            git.overrides = vec!["user.name=Me".into(), "user.email=me@example.invalid".into()];
+            git.config.overrides =
+                vec!["user.name=Me".into(), "user.email=me@example.invalid".into()];
             let mut repo = Self { _dir: dir, git, tree: String::new() };
             repo.tree = repo.ask(&["write-tree"]);
             repo
