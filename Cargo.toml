@@ -10,6 +10,14 @@ edition = "2024"
 license = "MIT"
 repository = "https://github.com/m-jovanovic/leftovers"
 
+# Enough for file and line in a panic or backtrace. The rest of the debug
+# information is most of a build's size, and hardly anyone steps through it.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = true
 codegen-units = 1
