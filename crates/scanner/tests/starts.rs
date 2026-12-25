@@ -36,12 +36,29 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
+/// Makes a repository with a remote, and `WORKTREES` worktrees beside it that
+/// are at its only commit, which it returns.
+fn with_worktrees(app: &Path) -> String {
+    fs::create_dir(app).unwrap();
+    git(app, &["init", "-q", "-b", "main"]);
+    fs::write(app.join("a.txt"), "one\n").unwrap();
+    git(app, &["add", "."]);
+    git(app, &["commit", "-q", "-m", "First"]);
+    git(app, &["remote", "add", "origin", "https://example.invalid/app.git"]);
+    git(app, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    for index in 0..WORKTREES {
+        let path = app.with_file_name(format!("{}-fix{index}", app.file_name().unwrap().display()));
+        let branch = format!("fix{index}");
+        git(app, &["worktree", "add", "-q", "-b", &branch, path.to_str().unwrap()]);
+    }
+    git(app, &["rev-parse", "HEAD"])
+}
+
 #[test]
 fn a_scan_starts_git_rarely_and_a_cleanup_asks_everything() {
     let dir = tempfile::tempdir().unwrap();
     let root = normalize(dir.path());
     let app = root.join("app");
-    fs::create_dir(&app).unwrap();
     let bin = stub::programs(&root, &["git"]);
     // SAFETY: this is the only test in this process.
     unsafe {
@@ -61,17 +78,7 @@ fn a_scan_starts_git_rarely_and_a_cleanup_asks_everything() {
         started.iter().filter(|line| line.contains(&format!(" {command} "))).count()
     };
 
-    git(&app, &["init", "-q", "-b", "main"]);
-    fs::write(app.join("a.txt"), "one\n").unwrap();
-    git(&app, &["add", "."]);
-    git(&app, &["commit", "-q", "-m", "First"]);
-    git(&app, &["remote", "add", "origin", "https://example.invalid/app.git"]);
-    git(&app, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    let head = git(&app, &["rev-parse", "HEAD"]);
-    for index in 0..WORKTREES {
-        let path = root.join(format!("fix{index}"));
-        git(&app, &["worktree", "add", "-q", path.to_str().unwrap()]);
-    }
+    let head = with_worktrees(&app);
     started();
 
     let limits = Limits::default();
@@ -84,6 +91,21 @@ fn a_scan_starts_git_rarely_and_a_cleanup_asks_everything() {
     // All of them are too new for their list of files to matter. What is left
     // are the worktrees, the settings, the remote branches and the commits.
     assert_eq!(scan.len(), WORKTREES + 4, "{scan:#?}");
+
+    // All of them were at a commit without a branch before. Each is asked for its
+    // history, and git once for what became of those commits.
+    let moved = root.join("moved");
+    with_worktrees(&moved);
+    for index in 0..WORKTREES {
+        let path = root.join(format!("moved-fix{index}"));
+        git(&path, &["checkout", "-q", "--detach"]);
+        git(&path, &["checkout", "-q", &format!("fix{index}")]);
+    }
+    started();
+    scan_with(&moved, &Snapshot::default(), &ctx, &[]).unwrap();
+    let scan = started();
+    assert_eq!(count(&scan, "log"), WORKTREES);
+    assert_eq!(count(&scan, "rev-list"), 2, "{scan:#?}");
 
     // Merged, so that it may go although it is new.
     let merged = Merged {

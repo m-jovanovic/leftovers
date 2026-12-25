@@ -61,6 +61,33 @@ pub struct Git {
     pub(crate) config: Config,
 }
 
+/// Commits by their id, with the ids of their parents.
+struct Commits(HashMap<String, Vec<String>>);
+
+impl Commits {
+    /// How many of these commits `from` leads to. Whatever has a parent among
+    /// them is among them too, so one that is not leads to none.
+    fn count_from(&self, from: &[&str]) -> u32 {
+        let mut seen = HashSet::new();
+        let mut next = from.to_vec();
+        while let Some(id) = next.pop() {
+            if let Some(parents) = self.0.get(id)
+                && seen.insert(id)
+            {
+                next.extend(parents.iter().map(String::as_str));
+            }
+        }
+        seen.len() as u32
+    }
+}
+
+/// What `Git::on_no_branch` found.
+pub(crate) struct Lost {
+    /// The commits it started from.
+    asked: HashSet<String>,
+    commits: Commits,
+}
+
 /// One checkout from `git worktree list`. The first one is the main checkout,
 /// or the repository itself if it is bare.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -234,52 +261,54 @@ impl Git {
 
     /// The same for every one of `heads`, starting git once. An error when one
     /// of them is missing, or when there are too many commits to go through.
-    pub(crate) fn unpushed_from(&self, heads: &[String]) -> Result<HashMap<String, u32>, String> {
+    pub(crate) fn unpushed_from(&self, heads: &[&str]) -> Result<HashMap<String, u32>, String> {
         self.commits_outside(heads, &["--remotes"])
     }
 
     /// What `stranded_commits` says of worktrees that never left a commit, for
     /// every one of `heads`, starting git once. Fails like `unpushed_from`.
-    pub(crate) fn stranded_from(&self, heads: &[String]) -> Result<HashMap<String, u32>, String> {
+    pub(crate) fn stranded_from(&self, heads: &[&str]) -> Result<HashMap<String, u32>, String> {
         self.commits_outside(heads, KEPT)
     }
 
     fn commits_outside(
         &self,
-        heads: &[String],
+        heads: &[&str],
         kept: &[&str],
     ) -> Result<HashMap<String, u32>, String> {
+        let commits = self.walk(&[], heads, &[&["--not"], kept].concat())?;
+        Ok(heads.iter().map(|head| ((*head).to_owned(), commits.count_from(&[head]))).collect())
+    }
+
+    /// Goes through what `left` leads to and no branch or tag has, for every
+    /// worktree at once. With many branches, telling git about all of them is
+    /// most of the work, however few commits there are.
+    pub(crate) fn on_no_branch(&self, left: HashSet<String>) -> Result<Lost, String> {
+        let ids: Vec<&str> = left.iter().map(String::as_str).collect();
+        let others = ["--not", "--branches", "--tags", "--remotes"];
+        let commits = self.walk(&["--ignore-missing"], &ids, &others)?;
+        Ok(Lost { asked: left, commits })
+    }
+
+    /// Lists the commits that `from` leads to, with their parents. An error
+    /// when there are too many to go through.
+    fn walk(&self, how: &[&str], from: &[&str], not: &[&str]) -> Result<Commits, String> {
         let limit = format!("--max-count={MAX_COMMITS}");
-        let mut parents: HashMap<String, Vec<String>> = HashMap::new();
+        let mut parents = HashMap::new();
         // Windows limits the length of a command.
-        for some in heads.chunks(400) {
-            let some: Vec<&str> = some.iter().map(String::as_str).collect();
-            let which = [&["rev-list", "--parents", &limit], &some[..], &["--not"], kept, &["--"]];
+        for some in from.chunks(400) {
+            let which = [&["rev-list", "--parents", &limit], how, some, not, &["--"]];
             let output = self.run(&which.concat())?;
             let commits = String::from_utf8_lossy(&output.stdout);
             if commits.lines().count() == MAX_COMMITS {
-                return Err("too many commits are not pushed".into());
+                return Err("too many commits to go through".into());
             }
             for line in commits.lines() {
                 let mut ids = line.split(' ').map(str::to_owned);
                 parents.insert(ids.next().unwrap_or_default(), ids.collect());
             }
         }
-        // Git lists every commit that is not kept. So a HEAD that it left out
-        // is kept, and any other has at least itself.
-        let count = |head: &str| {
-            let mut seen = HashSet::new();
-            let mut next = vec![head];
-            while let Some(id) = next.pop() {
-                if let Some(parents) = parents.get(id)
-                    && seen.insert(id)
-                {
-                    next.extend(parents.iter().map(String::as_str));
-                }
-            }
-            seen.len() as u32
-        };
-        Ok(heads.iter().map(|head| (head.clone(), count(head))).collect())
+        Ok(Commits(parents))
     }
 
     /// Commits that were checked out here without a branch before moving on to
@@ -287,16 +316,28 @@ impl Git {
     /// the history of this worktree still leads to them. While `detached`, so
     /// do commits that were reset away: no branch has a history of its own.
     pub fn left_commits(&self, detached: bool) -> Result<u32, String> {
-        self.commits_only_in("HEAD", detached, &[])
+        self.commits_only_in("HEAD", detached, &[], None)
+    }
+
+    /// The same when HEAD is on a remote branch, with what `on_no_branch` found
+    /// for all worktrees.
+    pub(crate) fn left_commits_among(&self, detached: bool, lost: &Lost) -> Result<u32, String> {
+        self.commits_only_in("HEAD", detached, &[], Some(lost))
     }
 
     /// The same for a worktree whose folder is gone, asked from the repository.
     /// `id` is the name of its folder in there, `head` the commit it was at.
     pub fn stranded_commits(&self, id: &str, detached: bool, head: &str) -> Result<u32, String> {
-        self.commits_only_in(&format!("worktrees/{id}/HEAD"), detached, &[head])
+        self.commits_only_in(&format!("worktrees/{id}/HEAD"), detached, &[head], None)
     }
 
-    fn commits_only_in(&self, history: &str, detached: bool, more: &[&str]) -> Result<u32, String> {
+    fn commits_only_in(
+        &self,
+        history: &str,
+        detached: bool,
+        more: &[&str],
+        lost: Option<&Lost>,
+    ) -> Result<u32, String> {
         // Checking signatures would run a program that the repository can name.
         let show =
             ["log", "--walk-reflogs", "--no-show-signature", "--format=%H %gs", history, "--"];
@@ -316,6 +357,12 @@ impl Git {
         let mut commits = 0;
         // Windows limits the length of a command.
         for some in left.chunks(400) {
+            if let Some(lost) = lost
+                && some.iter().all(|id| lost.asked.contains(*id))
+            {
+                commits += lost.commits.count_from(some);
+                continue;
+            }
             let which = [&["--ignore-missing"], some, &["--not"], KEPT].concat();
             commits += self.count_commits(&which)?;
         }
@@ -832,6 +879,23 @@ pub(crate) fn never_left_a_commit(git_dir: &Path, detached: bool) -> bool {
         && !(detached && history.contains("reset: "))
 }
 
+/// The commits that the history of HEAD in `git_dir` says were left, as
+/// `Git::left_commits` looks for them. Only to ask about them together: what
+/// is missed here, that asks for itself.
+pub(crate) fn seems_left(git_dir: &Path, detached: bool) -> Vec<String> {
+    let history = std::fs::read(git_dir.join("logs").join("HEAD")).unwrap_or_default();
+    let history = String::from_utf8_lossy(&history);
+    let mut left = Vec::new();
+    let mut before = None;
+    // "<old> <new> <who> <when>\t<what>", oldest first.
+    for (ids, what) in history.lines().filter_map(|line| line.split_once('\t')) {
+        left.extend(left_commit(what));
+        left.extend(before.filter(|_| detached && what.starts_with("reset: ")));
+        before = ids.split(' ').nth(1).filter(|id| is_commit_id(id));
+    }
+    left.into_iter().map(str::to_owned).collect()
+}
+
 /// Reads one of git's files that hold nothing but a path.
 pub(crate) fn path_in(file: &Path) -> Result<PathBuf, String> {
     let text = std::fs::read(file).map_err(|error| error.to_string())?;
@@ -977,14 +1041,14 @@ mod tests {
         let apart = repo.commit("apart", &[]);
         let heads = [&old, &pushed, &one, &two, &side, &merge, &apart, &one];
 
-        let found = repo.git.unpushed_from(&heads.map(String::clone)).unwrap();
+        let found = repo.git.unpushed_from(&heads.map(String::as_str)).unwrap();
         assert_eq!(heads.map(|id| found[id]), [0, 0, 1, 2, 1, 4, 1, 1]);
         for id in heads {
             assert_eq!(found[id], repo.git.count_commits(&[id, "--not", "--remotes"]).unwrap());
         }
         // Must not pass for pushed.
         let missing = "1234567890123456789012345678901234567890";
-        assert!(repo.git.unpushed_from(&[one, missing.into()]).is_err());
+        assert!(repo.git.unpushed_from(&[&one, missing]).is_err());
     }
 
     #[test]
@@ -1004,9 +1068,9 @@ mod tests {
         assert!(import.wait().unwrap().success());
 
         let head = repo.ask(&["rev-parse", "long"]);
-        assert!(repo.git.unpushed_from(&[head]).is_err());
+        assert!(repo.git.unpushed_from(&[&head]).is_err());
         let before = repo.ask(&["rev-parse", "long~1"]);
-        let found = repo.git.unpushed_from(std::slice::from_ref(&before)).unwrap();
+        let found = repo.git.unpushed_from(&[&before]).unwrap();
         assert_eq!(found[&before], MAX_COMMITS as u32 - 1);
     }
 

@@ -10,7 +10,7 @@ use std::{
 
 use crate::{
     Context, agents,
-    git::{self, Entry, Git},
+    git::{self, Entry, Git, Lost},
     github::{self, Connection, Merged},
     in_parallel,
     model::{PullRequest, Status, Worktree},
@@ -179,9 +179,7 @@ impl Listing {
                     self.path.display()
                 )),
             }
-            shared = settings.ok().map(|git| {
-                Shared::new(git, &self.entries, &self.common_dir, has_remote_branches, ctx)
-            });
+            shared = settings.ok().map(|git| Shared::new(self, git, has_remote_branches, ctx));
         }
         let inside = self.inside(snapshot);
         // Only a merged pull request makes a difference between them, and only
@@ -467,6 +465,9 @@ struct Shared {
     git: Git,
     /// By HEAD commit. Empty when git could not tell for all of them.
     unpushed: HashMap<String, u32>,
+    /// What worktrees left behind whose HEAD is pushed. `None` when only one of
+    /// them has to ask, or when git could not tell for all of them.
+    lost: Option<Lost>,
     /// Only read when the folder of a worktree is gone.
     records: OnceLock<Result<Records, String>>,
     /// By HEAD commit of the worktrees whose folder is gone. Empty when git could
@@ -475,30 +476,44 @@ struct Shared {
 }
 
 impl Shared {
-    fn new(
-        git: Git,
-        entries: &[Entry],
-        common_dir: &Path,
-        has_remote_branches: bool,
-        ctx: &Context,
-    ) -> Self {
+    fn new(listing: &Listing, git: Git, has_remote_branches: bool, ctx: &Context) -> Self {
         let can_tell = has_remote_branches && git.config.has_remote;
+        let with_head = listing.entries.iter();
+        let with_head = with_head.filter_map(|entry| Some((entry, entry.head.as_deref()?)));
         // Without its folder, a worktree is asked about other things.
-        let (there, gone): (Vec<&Entry>, Vec<&Entry>) =
-            entries.iter().partition(|entry| entry.path.is_dir());
-        let heads = |entries: Vec<&'_ Entry>| -> Vec<String> {
-            entries.into_iter().filter_map(|entry| entry.head.clone()).collect()
-        };
-        let unpushed = match can_tell {
-            true => git.unpushed_from(&heads(there)).unwrap_or_default(),
-            false => HashMap::new(),
+        let (mut there, gone): (Vec<_>, Vec<_>) =
+            with_head.partition(|(entry, _)| entry.path.is_dir());
+        if !can_tell {
+            there.clear();
+        }
+        let heads: Vec<&str> = there.iter().map(|(_, head)| *head).collect();
+        let unpushed = git.unpushed_from(&heads).unwrap_or_default();
+
+        let pushed = there.iter().filter(|(_, head)| unpushed.get(*head) == Some(&0));
+        let left = pushed.filter_map(|(entry, _)| {
+            let git_dir = own_git_dir(&entry.path, &listing.common_dir).ok()?;
+            let left = git::seems_left(&git_dir, entry.branch.is_none());
+            (!left.is_empty()).then_some(left)
+        });
+        let left: Vec<Vec<String>> = left.collect();
+        let lost = match left.len() {
+            0 | 1 => None,
+            _ => git.on_no_branch(left.into_iter().flatten().collect()).ok(),
         };
         // Asked from the repository, whose HEAD is not that of a worktree.
+        let heads: Vec<&str> = gone.iter().map(|(_, head)| *head).collect();
         let stranded = git
-            .also_for(common_dir)
-            .and_then(|git| git.stranded_from(&heads(gone)).ok())
+            .also_for(&listing.common_dir)
+            .and_then(|git| git.stranded_from(&heads).ok())
             .unwrap_or_default();
-        Self { ctx: *ctx, git, unpushed, records: OnceLock::new(), stranded }
+        Self { ctx: *ctx, git, unpushed, lost, records: OnceLock::new(), stranded }
+    }
+
+    /// `None` when the HEAD of `entry` is not on a remote branch: that has to
+    /// be known to use it.
+    fn lost(&self, entry: &Entry) -> Option<&Lost> {
+        let head = entry.head.as_ref()?;
+        self.lost.as_ref().filter(|_| self.unpushed.get(head) == Some(&0))
     }
 }
 
@@ -559,7 +574,11 @@ fn look_at(
         facts.left = if shared.is_some() && git::never_left_a_commit(&git_dir, detached) {
             Some(0)
         } else {
-            facts.note("which commits it had before", git.left_commits(detached))
+            let left = match shared.and_then(|shared| shared.lost(entry)) {
+                Some(lost) => git.left_commits_among(detached, lost),
+                None => git.left_commits(detached),
+            };
+            facts.note("which commits it had before", left)
         };
     }
 

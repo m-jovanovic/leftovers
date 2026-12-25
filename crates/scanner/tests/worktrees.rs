@@ -521,6 +521,72 @@ fn commits_left_behind_without_a_branch_are_unknown() {
     assert_is(&sandbox.only(), Status::ProbablyDone, "Clean and pushed, idle 9 days");
 }
 
+/// Git is asked about all of them at once, which must not mix them up.
+#[test]
+fn every_worktree_is_told_only_what_it_left_itself() {
+    let sandbox = Sandbox::new();
+    let start = git(&sandbox.app, &["rev-parse", "HEAD"]);
+    let go = |path: &Path, to: &str| git(path, &["checkout", "-q", "--detach", to]);
+    let head = |path: &Path| git(path, &["rev-parse", "HEAD"]);
+
+    let one = sandbox.worktree("one");
+    commit(&one, "x\n");
+    let shared = head(&one);
+    commit(&one, "y\n");
+    go(&one, &start);
+    // Starts from a commit that another one left.
+    let two = sandbox.worktree("two");
+    go(&two, &shared);
+    commit(&two, "z\n");
+    commit(&two, "zz\n");
+    go(&two, &start);
+    // Was only at commits that a branch or a tag has.
+    let kept = sandbox.worktree("kept");
+    commit(&kept, "k\n");
+    git(&kept, &["tag", "kept"]);
+    go(&kept, &start);
+    // Reset away: gone without a branch, but a branch has its own history.
+    let reset = sandbox.worktree("reset");
+    commit(&reset, "r\n");
+    git(&reset, &["reset", "-q", "--hard", &start]);
+    let branch = sandbox.worktree("branch");
+    git(&branch, &["checkout", "-q", "-b", "fix"]);
+    commit(&branch, "b\n");
+    git(&branch, &["reset", "-q", "--hard", &start]);
+    // A commit that is not pushed, on top of one that was left.
+    let ahead = sandbox.worktree("ahead");
+    go(&ahead, &shared);
+    commit(&ahead, "a\n");
+    // Its history names a commit that is not here any more.
+    let lost = sandbox.worktree("lost");
+    let history = git(&lost, &["rev-parse", "--git-path", "logs/HEAD"]);
+    let nowhere = "1234567890".repeat(4);
+    let line = format!(
+        "{nowhere} {start} T <t@x> 1700000000 +0000\tcheckout: moving from {nowhere} to {start}\n"
+    );
+    fs::write(lost.join(history), line).unwrap();
+
+    let expected = [
+        (&one, 2, "2 commits left on no branch, idle 9 days"),
+        (&two, 3, "3 commits left on no branch, idle 9 days"),
+        (&kept, 0, "Clean and pushed, idle 9 days"),
+        (&reset, 1, "1 commit left on no branch, idle 9 days"),
+        (&branch, 0, "Clean and pushed, idle 9 days"),
+        (&ahead, 0, "2 commits not pushed, idle 9 days"),
+        (&lost, 0, "Clean and pushed, idle 9 days"),
+    ];
+    expected.iter().for_each(|(path, ..)| age(path, 9));
+    let found = scan(&sandbox.app, &Snapshot::default()).worktrees;
+    assert_eq!(found.len(), expected.len());
+    for (path, left, reason) in expected {
+        let worktree = found.iter().find(|worktree| worktree.path == *path).unwrap();
+        assert_eq!(worktree.reason, reason);
+        // The answer for this one alone.
+        let git = Git::open(path).unwrap();
+        assert_eq!(git.left_commits(worktree.branch.is_none()), Ok(left), "{}", path.display());
+    }
+}
+
 #[test]
 fn commits_that_were_reset_away_without_a_branch_are_unknown() {
     let sandbox = Sandbox::new();
