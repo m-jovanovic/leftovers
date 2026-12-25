@@ -1,7 +1,7 @@
 //! Reads a repository's linked worktrees and decides their status.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
     sync::OnceLock,
@@ -191,10 +191,16 @@ impl Listing {
             _ if inside.iter().all(Vec::is_empty) => HashSet::new(),
             _ => self.abandoned(snapshot, ctx),
         };
+        // Asked by the first worktree that needs it. `None` when git cannot tell.
+        let work_of_merged = OnceLock::new();
+        let work_of_merged = || {
+            let ask = || only_in_merged(&shared.as_ref()?.git, merged).ok();
+            work_of_merged.get_or_init(ask).as_ref()
+        };
         let work: Vec<_> = self.entries.iter().zip(&inside).collect();
         let worktrees = in_parallel(&work, |(entry, inside)| {
             // Without an answer, the other rules still hold.
-            let merged = |git: &Git| merged_into(git, entry, merged).ok().flatten();
+            let merged = |git: &Git| merged_into(git, entry, merged, work_of_merged).ok().flatten();
             let shared = shared.as_ref();
             let facts = self.facts(entry, inside, &abandoned, has_remote_branches, shared, merged);
             describe(entry, &self.path, facts, ctx)
@@ -267,9 +273,22 @@ impl Listing {
     }
 }
 
+/// The commits that can be the work of a merged pull request.
+fn only_in_merged(git: &Git, merged: &[Merged]) -> Result<HashSet<String>, String> {
+    let distinct = |id: fn(&Merged) -> &str| -> Vec<&str> {
+        merged.iter().map(id).collect::<BTreeSet<_>>().into_iter().collect()
+    };
+    git.only_in_some(&distinct(|pr| &pr.head), &distinct(|pr| &pr.base))
+}
+
 /// The merged pull request that holds HEAD. An old commit of the branch it was
 /// merged into is in it as well, but a worktree there has no work of its own.
-fn merged_into(git: &Git, entry: &Entry, merged: &[Merged]) -> Result<Option<PullRequest>, String> {
+fn merged_into<'a>(
+    git: &Git,
+    entry: &Entry,
+    merged: &[Merged],
+    work_of_merged: impl Fn() -> Option<&'a HashSet<String>>,
+) -> Result<Option<PullRequest>, String> {
     let Some(head) = entry.head.as_deref() else { return Ok(None) };
     let same_branch = |pr: &Merged| Some(&pr.branch) == entry.branch.as_ref();
     let found = |pr: &Merged| Ok(Some(pr.pull_request.clone()));
@@ -300,8 +319,17 @@ fn merged_into(git: &Git, entry: &Entry, merged: &[Merged]) -> Result<Option<Pul
         }
     }
 
-    let heads: Vec<&str> = merged.iter().map(|pr| pr.head.as_str()).collect();
-    if heads.is_empty() || !git.is_in_any(head, &heads)? {
+    if merged.is_empty() {
+        return Ok(None);
+    }
+    let may_be_in_one = match work_of_merged() {
+        Some(work) => work.contains(head),
+        None => {
+            let heads: Vec<&str> = merged.iter().map(|pr| pr.head.as_str()).collect();
+            git.is_in_any(head, &heads)?
+        }
+    };
+    if !may_be_in_one {
         return Ok(None);
     }
     let mut candidates: Vec<&Merged> = merged.iter().collect();

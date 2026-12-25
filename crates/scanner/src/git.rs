@@ -346,6 +346,33 @@ impl Git {
         }
     }
 
+    /// Commits that one of `heads` has in its history and that not all of `bases`
+    /// have. A commit that is left out is no work of any pull request: every
+    /// base that is in this repository had it already, or no head has it. One
+    /// walk for all worktrees, which ends where the bases meet and not at the
+    /// HEAD of a worktree, which can be years back.
+    pub(crate) fn only_in_some(
+        &self,
+        heads: &[&str],
+        bases: &[&str],
+    ) -> Result<HashSet<String>, String> {
+        let ids = |output: Output| -> Vec<String> {
+            String::from_utf8_lossy(&output.stdout).lines().map(str::to_owned).collect()
+        };
+        // Git finds no common history when one of them is missing.
+        let known = [&["rev-list", "--no-walk", "--ignore-missing"], bases, &["--"]].concat();
+        let known = ids(self.run(&known)?);
+        let known: Vec<&str> = known.iter().map(String::as_str).collect();
+        if known.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let shared = self.run(&[&["merge-base", "--octopus"], &known[..]].concat())?;
+        let shared: Vec<String> = ids(shared).iter().map(|id| format!("^{id}")).collect();
+        let shared: Vec<&str> = shared.iter().map(String::as_str).collect();
+        let which = [&["rev-list", "--ignore-missing"], heads, &shared, &["--"]].concat();
+        Ok(ids(self.run(&which)?).into_iter().collect())
+    }
+
     /// Those of `commits` that `is_in` finds `commit` in, all in one walk. Ones
     /// that are not in this repository are left out. An error when any history
     /// cannot be read, also when the others could be.

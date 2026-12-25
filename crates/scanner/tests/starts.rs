@@ -96,8 +96,17 @@ fn a_scan_starts_git_rarely_and_a_cleanup_asks_everything() {
         branch: "fix0".into(),
         head: head.clone(),
         base_branch: "main".into(),
-        base: head,
+        base: head.clone(),
     };
+    // Work that no worktree has: one answer is enough for all of them.
+    let next = git(&app, &["commit-tree", "-p", &head, "-m", "Next", "HEAD^{tree}"]);
+    let other = Merged { branch: "next".into(), head: next, ..merged.clone() };
+    started();
+    let repo = scan_with(&app, &Snapshot::default(), &ctx, &[other]).unwrap();
+    assert!(repo.worktrees.iter().all(|worktree| worktree.merged_pr.is_none()));
+    let scan = started();
+    assert_eq!(scan.len(), WORKTREES + 4 + 3, "{scan:#?}");
+
     let repo = scan_with(&app, &Snapshot::default(), &ctx, &[merged]).unwrap();
     assert_eq!(repo.worktrees[0].status, Status::ProbablyDone);
     assert_eq!(count(&started(), "ls-files"), 1, "only one could be done");
