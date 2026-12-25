@@ -5,6 +5,7 @@ use std::{
     any::Any,
     collections::{BTreeSet, HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
+    path::Path,
     rc::Rc,
     sync::{
         Arc,
@@ -47,6 +48,10 @@ pub trait Machine: Send + Sync + 'static {
     /// Blocks. Called on a background thread, as is `run`.
     fn scan(&self, options: &Options) -> Result<Report, String>;
     fn plan(&self, report: &Report, target: &Target) -> Result<Plan, String>;
+    /// The same for many at once, in their order.
+    fn plans(&self, report: &Report, targets: &[&Target]) -> Vec<Result<Plan, String>> {
+        targets.iter().map(|target| self.plan(report, target)).collect()
+    }
     fn run(&self, plan: &Plan, done: &mut dyn FnMut(usize)) -> Result<(), String>;
     /// Blocks, for minutes if need be. Ends early once `stop` is set.
     fn measure(
@@ -94,6 +99,10 @@ impl Machine for ThisMachine {
 
     fn plan(&self, report: &Report, target: &Target) -> Result<Plan, String> {
         cleanup::plan(report, target)
+    }
+
+    fn plans(&self, report: &Report, targets: &[&Target]) -> Vec<Result<Plan, String>> {
+        cleanup::plans(report, targets)
     }
 
     fn run(&self, plan: &Plan, done: &mut dyn FnMut(usize)) -> Result<(), String> {
@@ -300,9 +309,13 @@ struct Scanned {
 impl Scanned {
     fn new(report: Report, machine: &dyn Machine) -> Self {
         let groups = group_report(&report);
-        let cleanable = items(&groups)
-            .filter(|item| machine.plan(&report, &item.target).is_ok())
-            .map(|item| item.target.clone())
+        let targets: Vec<&Target> = items(&groups).map(|item| &item.target).collect();
+        let plans = machine.plans(&report, &targets);
+        let cleanable = targets
+            .into_iter()
+            .zip(plans)
+            .filter(|(_, plan)| plan.is_ok())
+            .map(|(target, _)| target.clone())
             .collect();
         Self { report, groups, cleanable }
     }
@@ -1036,12 +1049,22 @@ impl Store {
     /// `None` when there is nothing to show.
     pub(crate) fn prepare(&self, targets: &[Target]) -> Option<Cleanup> {
         let (machine, report) = (self.machine.as_ref()?, self.report.as_ref()?);
+        let groups = self.groups.as_deref()?;
+        let mut known: HashMap<&Target, &Item> = HashMap::new();
+        let mut inside: HashMap<&Path, Vec<&Item>> = HashMap::new();
+        for item in items(groups) {
+            known.entry(&item.target).or_insert(item);
+            if let Some(worktree) = worktree_of(item) {
+                inside.entry(worktree).or_default().push(item);
+            }
+        }
         let mut seen = HashSet::new();
+        let targets: Vec<&Target> = targets.iter().filter(|target| seen.insert(*target)).collect();
         let mut plans = Vec::new();
         let mut skipped = Vec::new();
-        for target in targets.iter().filter(|target| seen.insert(*target)) {
-            let item = items(self.groups.as_deref()?).find(|item| item.target == *target);
-            match machine.plan(report, target) {
+        for (target, plan) in targets.iter().zip(machine.plans(report, &targets)) {
+            let item = known.get(target).copied();
+            match plan {
                 Ok(plan) => plans.push((plan, item)),
                 Err(why) => {
                     let name = item.map_or("Something that is gone", |item| &item.name);
@@ -1049,10 +1072,20 @@ impl Store {
                 }
             }
         }
+        let of_worktree: HashMap<&Path, &Plan> = plans
+            .iter()
+            .filter_map(|(plan, _)| match &plan.target {
+                Target::Worktree(path) => Some((path.as_path(), plan)),
+                _ => None,
+            })
+            .collect();
         let extra: Vec<bool> = plans
             .iter()
             .map(|(_, item)| {
-                item.is_some_and(|item| plans.iter().any(|(plan, _)| covers(plan, item)))
+                item.is_some_and(|item| {
+                    let plan = worktree_of(item).and_then(|path| of_worktree.get(path));
+                    plan.is_some_and(|plan| covers(plan, item))
+                })
             })
             .collect();
         let mut extra = extra.into_iter();
@@ -1069,8 +1102,12 @@ impl Store {
             .into_iter()
             .map(|(plan, item)| {
                 let mut frees = Frees::default();
-                let inside = items(self.groups.as_deref().unwrap_or_default())
-                    .filter(|item| covers(&plan, item));
+                let inside = match &plan.target {
+                    Target::Worktree(path) => inside.get(path.as_path()),
+                    _ => None,
+                };
+                let inside = inside.into_iter().flatten().copied();
+                let inside = inside.filter(|item| covers(&plan, item));
                 item.into_iter().chain(inside).for_each(|item| frees.add(item, &self.sizes));
                 PlannedRun { plan, done: 0, result: None, frees }
             })
@@ -1176,14 +1213,24 @@ impl Store {
     }
 }
 
+/// The worktree that a process or container runs in.
+fn worktree_of(item: &Item) -> Option<&Path> {
+    match &item.kind {
+        Kind::Process { process, .. } => process.worktree_path.as_deref(),
+        Kind::Container(container) => container.worktree_path.as_deref(),
+        _ => None,
+    }
+}
+
 /// Whether a worktree's plan already takes care of this process or container.
 fn covers(plan: &Plan, item: &Item) -> bool {
     let Target::Worktree(worktree) = &plan.target else { return false };
-    let (inside, names) = match &item.kind {
-        Kind::Process { process, .. } => (&process.worktree_path, vec![process.pid.to_string()]),
-        Kind::Container(container) => {
-            (&container.worktree_path, vec![container.id.clone(), container.name.clone()])
-        }
+    if worktree_of(item) != Some(worktree) {
+        return false;
+    }
+    let names = match &item.kind {
+        Kind::Process { process, .. } => vec![process.pid.to_string()],
+        Kind::Container(container) => vec![container.id.clone(), container.name.clone()],
         _ => return false,
     };
     let named = || {
@@ -1193,7 +1240,7 @@ fn covers(plan: &Plan, item: &Item) -> bool {
             .any(|arg| names.iter().any(|name| name == arg))
     };
     // A plan leaves out what is not abandoned, and then it needs its own.
-    inside.as_ref() == Some(worktree) && (item.status == Status::ProbablyDone || named())
+    item.status == Status::ProbablyDone || named()
 }
 
 fn items(groups: &[Group]) -> impl Iterator<Item = &Item> {
