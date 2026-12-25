@@ -1,6 +1,12 @@
-//! Stands in for `docker`, `gh` and `systemctl`. See `mod.rs`.
+//! Stands in for `docker`, `gh` and `systemctl`, and hands on what `git` is
+//! asked. See `mod.rs`.
 
-use std::{env, fs, io::Write, path::PathBuf, process::exit};
+use std::{
+    env, fs,
+    io::Write,
+    path::PathBuf,
+    process::{Command, exit},
+};
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -8,6 +14,9 @@ fn main() {
     let mut asked =
         fs::OpenOptions::new().create(true).append(true).open(answers.join("asked")).unwrap();
     asked.write_all((args.join(" ") + "\n").as_bytes()).unwrap();
+    if let Some(git) = env::var_os("STUB_GIT") {
+        exit(Command::new(git).args(&args).status().unwrap().code().unwrap());
+    }
 
     let args = match args[0].as_str() {
         "--host" => &args[2..],

@@ -180,7 +180,8 @@ impl Listing {
                     self.path.display()
                 )),
             }
-            shared = settings.ok().map(|git| Shared::new(git, &self.entries, has_remote_branches));
+            shared =
+                settings.ok().map(|git| Shared::new(git, &self.entries, has_remote_branches, ctx));
         }
         let inside = self.inside(snapshot);
         // Only a merged pull request makes a difference between them, and only
@@ -414,6 +415,15 @@ impl Facts {
                 || self.folder_missing)
     }
 
+    /// Whether the worktree is described the same, whatever git's list of files
+    /// says. That depends on the rules alone: they are tried with a list that
+    /// has nothing to tell and with one that has everything.
+    fn is_clear_without_list(&self, ctx: &Context) -> bool {
+        let problem = self.problem.clone().or(Some(String::new()));
+        let worst = Self { unwatched: 1, submodules: true, problem, ..self.clone() };
+        decide(self, ctx) == decide(&worst, ctx)
+    }
+
     fn note<T>(&mut self, what: &str, result: Result<T, String>) -> Option<T> {
         result
             .map_err(|error| {
@@ -426,19 +436,20 @@ impl Facts {
 /// What a scan asks git once for all worktrees of a repository, because
 /// starting it takes long on Windows. Whatever is not in here is asked for each.
 struct Shared {
+    ctx: Context,
     git: Git,
     /// By HEAD commit. Empty when git could not tell for all of them.
     unpushed: HashMap<String, u32>,
 }
 
 impl Shared {
-    fn new(git: Git, entries: &[Entry], has_remote_branches: bool) -> Self {
+    fn new(git: Git, entries: &[Entry], has_remote_branches: bool, ctx: &Context) -> Self {
         let can_tell = has_remote_branches && git.has_remote();
         // Without its folder, a worktree is asked about other things.
         let there = entries.iter().filter(|entry| can_tell && entry.path.is_dir());
         let heads: Vec<&str> = there.filter_map(|entry| entry.head.as_deref()).collect();
         let unpushed = git.unpushed_from(&heads).unwrap_or_default();
-        Self { git, unpushed }
+        Self { ctx: *ctx, git, unpushed }
     }
 }
 
@@ -508,7 +519,13 @@ fn look_at(
     facts.untracked = changes.as_ref().map(|found| found.untracked.len() as u32);
     let changes = changes.unwrap_or_default();
 
-    if let Some(blind) = facts.note("its list of files", git.blind_spots()) {
+    let files: Vec<&PathBuf> = changes.changed.iter().chain(&changes.untracked).collect();
+    let activity = last_activity(&folder, &entry.path, &git_dir, &git, &files);
+    facts.last_activity = activity.as_ref().ok().copied();
+
+    if !shared.is_some_and(|shared| facts.is_clear_without_list(&shared.ctx))
+        && let Some(blind) = facts.note("its list of files", git.blind_spots())
+    {
         // A skipped file that is not there has nothing to lose.
         let on_disk = |path: &&PathBuf| {
             !fs::symlink_metadata(entry.path.join(path)).is_err_and(|error| is_gone(&error))
@@ -519,9 +536,7 @@ fn look_at(
         facts.submodules = blind.submodules || git_dir.join("modules").exists();
     }
 
-    let files: Vec<&PathBuf> = changes.changed.iter().chain(&changes.untracked).collect();
-    let activity = last_activity(&folder, &entry.path, &git_dir, &git, &files);
-    facts.last_activity = facts.note("when it last changed", activity);
+    facts.note("when it last changed", activity);
     facts
 }
 
@@ -893,6 +908,66 @@ mod tests {
     #[track_caller]
     fn is_unknown(facts: Facts, reason: &str) {
         assert_eq!(judge(facts), (Status::Unknown, reason.into()));
+    }
+
+    /// Every mix of facts, and whatever the list of files could add to them.
+    #[test]
+    fn the_list_of_files_is_only_left_out_when_it_changes_nothing() {
+        let ctx = Context { now: NOW, limits: Limits::default(), github: false };
+        let known = [None, Some(0), Some(1)];
+        let idle = [None, Some(HOUR), Some(2 * DAY), Some(9 * DAY), Some(-DAY)];
+        let (mut left_out, mut asked) = (0, 0);
+        for mix in 0..3 * 3 * 3 * 5 * 128 {
+            let mut rest = mix;
+            let mut pick = |choices: usize| {
+                let choice = rest % choices;
+                rest /= choices;
+                choice
+            };
+            let facts = Facts {
+                changed: known[pick(3)],
+                unpushed: known[pick(3)],
+                left: known[pick(3)],
+                last_activity: idle[pick(5)].map(|idle| NOW - idle),
+                merged: merged(0).merged.filter(|_| pick(2) == 1),
+                locked: pick(2) == 1,
+                no_commits: pick(2) == 1,
+                no_remote: pick(2) == 1,
+                unfinished: (pick(2) == 1).then_some("merge"),
+                problem: (pick(2) == 1).then(|| "Broken".into()),
+                untracked: Some(pick(2) as u32),
+                ..Facts::default()
+            };
+            if !facts.is_clear_without_list(&ctx) {
+                asked += 1;
+                continue;
+            }
+            left_out += 1;
+            // What else is only known later.
+            for later in 0..5 {
+                let expected = Facts {
+                    open_in: [1, 2].contains(&later).then(|| "vim".into()),
+                    held_by: (later == 2).then(|| "vim".into()),
+                    holds_worktree: later == 3,
+                    holds_repository: later == 4,
+                    ..facts.clone()
+                };
+                for list in 1..8 {
+                    let list = Facts {
+                        unwatched: list & 1,
+                        submodules: list & 2 != 0,
+                        problem: facts.problem.clone().or((list & 4 != 0).then(|| "No".into())),
+                        ..expected.clone()
+                    };
+                    assert_eq!(decide(&list, &ctx), decide(&expected, &ctx), "{list:?}");
+                }
+            }
+        }
+        assert!(left_out > 0 && asked > 0);
+        for idle in [2 * DAY, 9 * DAY] {
+            assert!(!clean(idle).is_clear_without_list(&ctx), "it could be done");
+        }
+        assert!(clean(HOUR).is_clear_without_list(&ctx));
     }
 
     #[test]
