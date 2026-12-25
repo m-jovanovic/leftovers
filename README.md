@@ -95,7 +95,7 @@ This installs or updates Leftovers for your user only, without administrator rig
 Or download it from the [latest release](https://github.com/m-jovanovic/leftovers/releases/latest). The installers are not signed, so Windows and macOS warn you about a file that came through the browser.
 
 > [!NOTE]
-> This is an early version. The tests run on all three systems, but they use stand-ins for Docker and GitHub. Scanning has been tried with a real Docker, on Windows. Cleaning up in Docker and asking GitHub have not been tried for real yet.
+> This is an early version. The tests run on all three systems, but they use stand-ins for Docker and GitHub. Scanning and removing volumes have been tried with a real Docker, on Windows. Removing containers and asking GitHub have not been tried for real yet.
 
 ### Remove it
 

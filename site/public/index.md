@@ -138,7 +138,7 @@ Every worktree, process, container and volume has a `status`, which is `in_use`,
 
 ## Known limits
 
-- Scanning has been tried with a real Docker, on Windows. Cleaning up in Docker and asking GitHub have not been tried for real yet.
+- Scanning and removing volumes have been tried with a real Docker, on Windows. Removing containers and asking GitHub have not been tried for real yet.
 - With GitHub switched off, a branch that was squash-merged and then deleted on the remote looks unpushed, because its own commits are on no remote branch.
 - What the scanner knows about remote branches is as old as your last `git fetch`.
 - When the program that started a process exits, the link between them is often lost. The process may then be listed without an agent.

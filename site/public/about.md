@@ -14,7 +14,7 @@ Anything the scanner cannot read or prove is unknown. "Probably done" is still a
 
 ## What state it is in
 
-This is an early version. You can install a release or build it from source with Rust. The scanner and the app are covered by automated tests. Scanning has been tried with a real Docker, on Windows. Cleaning up in Docker and asking GitHub have not been tried for real yet. On Windows, worktrees and processes inside WSL are not scanned.
+This is an early version. You can install a release or build it from source with Rust. The scanner and the app are covered by automated tests. Scanning and removing volumes have been tried with a real Docker, on Windows. Removing containers and asking GitHub have not been tried for real yet. On Windows, worktrees and processes inside WSL are not scanned.
 
 ## Who makes it
 
