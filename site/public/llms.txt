@@ -2,7 +2,7 @@
 
 > Leftovers is a free, open source tray app and a read-only command-line tool that show what coding agents (Claude Code, Codex, Cursor) leave behind on a machine: git worktrees, dev servers, open ports, and Docker containers and volumes. Each item is marked in use, probably done or unknown, with the reason. It runs on Windows, macOS and Linux.
 
-This is an early version. Releases with installers are on GitHub, and the install commands are on the [complete description](https://getleftovers.dev/index.md). It can also be built from source with Rust. It has no telemetry and no accounts. The Docker and GitHub parts have not been tried against real Docker or real GitHub data yet.
+This is an early version. Releases with installers are on GitHub, and the install commands are on the [complete description](https://getleftovers.dev/index.md). It can also be built from source with Rust. It has no telemetry and no accounts. Scanning has been tried with a real Docker, on Windows. Cleaning up in Docker and asking GitHub have not been tried for real yet.
 
 ## When to use Leftovers
 
