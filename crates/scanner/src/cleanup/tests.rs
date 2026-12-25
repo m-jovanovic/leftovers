@@ -8,7 +8,7 @@ fn at(path: &str) -> PathBuf {
     PathBuf::from(if cfg!(windows) { format!("C:{path}") } else { path.into() })
 }
 
-fn worktree(name: &str) -> Worktree {
+pub(super) fn worktree(name: &str) -> Worktree {
     Worktree {
         path: at("/code").join(name),
         name: name.into(),
@@ -567,6 +567,50 @@ fn a_container_started_since_keeps_the_worktree() {
     assert_eq!((told.len(), result), (0, Err("Container app-a is running from it".into())));
 }
 
+/// Stopping what runs in a worktree takes a while, and another container can
+/// start in it meanwhile. Its processes are often hidden.
+#[test]
+fn a_container_started_while_others_stop_keeps_the_worktree() {
+    let tree = worktree("fix");
+    let running = |letter| Container { running: true, ..container(letter, Some(&tree)) };
+    let docker = containers(vec![running('a')]);
+    let report = report(vec![tree.clone()], Vec::new(), docker);
+    let plan = super::plan(&report, &Target::Worktree(tree.path.clone())).unwrap();
+    assert_eq!(plan.steps.len(), 3, "stop, rm and the worktree");
+    let found = || docker::Found { other: containers(vec![running('b')]), ..Default::default() };
+    let engine = Engine { look: &|_, _| found(), run: &|_| panic!("nothing may run") };
+    let after = plan.check_worktree_after_stopping(&at("/code/app"), &tree, &engine);
+    assert_eq!(after, Err("Container app-b is running from it".into()));
+}
+
+/// Whoever waits for a plan that panics still gets its turn.
+#[test]
+fn a_plan_that_panics_holds_up_nobody() {
+    let docker = containers(vec![container('f', None)]);
+    let plan = plan_docker(&docker, Target::Container("f".repeat(64))).unwrap();
+    let plans = [(); 4].map(|()| plan.clone());
+    let looks = Mutex::new(0);
+    let run = |index: usize, done: &mut dyn FnMut(usize)| {
+        let look = |_: &[Place], _: &Context| {
+            let number = {
+                let mut looks = looks.lock().unwrap();
+                *looks += 1;
+                *looks
+            };
+            assert!(number % 2 == 0, "oh no");
+            docker::Found { other: docker.clone(), ..docker::Found::default() }
+        };
+        run_with(&plans[index], done, &Engine { look: &look, run: &|_| Ok(()) })
+    };
+    let mut ended = Vec::new();
+    run_all(&plans, run, |_, event| {
+        if let Event::Ended(result) = event {
+            ended.push(result.is_ok());
+        }
+    });
+    assert_eq!(ended, [false, true, false, true]);
+}
+
 #[test]
 fn only_the_planned_commands_run() {
     let docker = containers(vec![container('a', None)]);
@@ -618,6 +662,37 @@ fn stops_real_processes_and_waits_for_them() {
     assert_eq!(action(vec![first, second]), Ok(()));
     assert_eq!(presence(&[first, second]), Ok(Presence::Gone));
     assert!(!one.wait().unwrap().success() && !two.wait().unwrap().success());
+}
+
+/// Each has a plan of its own, and both run at the same time.
+#[cfg(unix)]
+#[test]
+fn a_program_and_the_one_that_started_it_can_stop_together() {
+    use std::io::{BufRead, BufReader};
+
+    let mut parent = Command::new("sh")
+        .args(["-c", "sleep 60 & echo $!; wait"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(parent.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let snapshot = processes::snapshot();
+    let members = [parent.id(), line.trim().parse().unwrap()].map(|pid| {
+        let found = snapshot.processes.iter().find(|process| process.pid == pid).unwrap();
+        Member { pid, started_at: found.started_at }
+    });
+    thread::scope(|scope| {
+        for member in &members {
+            scope.spawn(move || {
+                let step = Step::new("kill", vec![member.pid.to_string()]).unwrap();
+                assert_eq!(stop_processes("it", &[*member], &step, PATIENCE), Ok(()));
+            });
+        }
+    });
+    assert_eq!(presence(&members), Ok(Presence::Gone));
+    parent.wait().unwrap();
 }
 
 #[test]

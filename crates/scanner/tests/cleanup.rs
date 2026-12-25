@@ -276,6 +276,78 @@ fn helper_closes_in_between() {
     assert_eq!(sandbox.branches(), "main one two");
 }
 
+/// Whenever the app closes, each worktree is whole or gone, and a branch only
+/// goes after its worktree.
+#[test]
+fn closing_at_any_moment_leaves_nothing_half_done() {
+    let delays = [0, 40, 80, 120, 160, 250, 400];
+    let helpers = delays.map(|delay| {
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "helper_closes_at_some_moment"])
+            .env("LEFTOVERS_TEST_CLOSES_AFTER", delay.to_string())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap()
+    });
+    for (mut helper, delay) in helpers.into_iter().zip(delays) {
+        assert!(helper.wait().unwrap().success(), "after {delay} ms");
+    }
+}
+
+#[test]
+#[ignore = "a helper for the test above, in a process of its own"]
+fn helper_closes_at_some_moment() {
+    let Ok(delay) = std::env::var("LEFTOVERS_TEST_CLOSES_AFTER") else { return };
+    let sandboxes = [(); 3].map(|()| Sandbox::new());
+    let names = ["one", "two"];
+    let mut plans = Vec::new();
+    for sandbox in &sandboxes {
+        let paths = names.map(|name| sandbox.worktree(name));
+        plans.extend(paths.iter().map(|path| sandbox.plan(path)));
+    }
+    let state = || {
+        sandboxes.each_ref().map(|sandbox| {
+            let there = names.map(|name| sandbox.root.join(name).exists());
+            (there, sandbox.listed(), sandbox.branches())
+        })
+    };
+    let mut results = vec![None; plans.len()];
+    let closed = std::thread::scope(|scope| {
+        let closing = scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(delay.parse().unwrap()));
+            start_no_more();
+            while is_changing() {
+                std::thread::yield_now();
+            }
+            // The app may end here.
+            state()
+        });
+        run_all(
+            &plans,
+            |index, done| run(&plans[index], done),
+            |index, event| {
+                if let Event::Ended(result) = event {
+                    results[index] = Some(result);
+                }
+            },
+        );
+        closing.join().unwrap()
+    });
+    assert_eq!(closed, state(), "nothing changes after that");
+    for (index, (there, listed, branches)) in closed.iter().enumerate() {
+        assert_eq!(*listed, 1 + there.iter().filter(|there| **there).count());
+        for (at, name) in names.iter().enumerate() {
+            let has_branch = branches.split(' ').any(|branch| branch == *name);
+            assert!(has_branch || !there[at], "{branches}");
+            if there[at] {
+                assert_eq!(git(&sandboxes[index].root.join(name), &["status", "--short"]), "");
+            }
+            let worked = results[index * names.len() + at].as_ref().unwrap().is_ok();
+            assert_eq!(worked, !there[at] && !has_branch);
+        }
+    }
+}
+
 /// Not a test of its own: others run it in a second process, and stop it. It
 /// ends by itself if they do not.
 #[test]

@@ -255,7 +255,7 @@ impl<Q, T> Shared<Q, T> {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::*;
+    use super::{super::tests::worktree, *};
 
     fn plan(target: Target) -> Plan {
         Plan::example(target, String::new(), Vec::new(), None)
@@ -338,6 +338,59 @@ mod tests {
             *lock(&running) -= 1;
         });
         assert!((2..=MOST).contains(&*lock(&most)));
+    }
+
+    /// Many mixtures of kinds and repositories, some with plans that panic.
+    #[test]
+    fn no_mixture_lets_two_clash() {
+        let mut seed = 1_u32;
+        let mut random = |below: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) % below
+        };
+        for _ in 0..60 {
+            let mut plans: Vec<Plan> = (0..random(40))
+                .map(|index| match random(4) {
+                    0 => plan(Target::Process { pid: random(9), started_at: None }),
+                    1 => container(random(9) as usize),
+                    2 => plan(Target::Volume(random(9).to_string())),
+                    _ => {
+                        let mut plan = plan(Target::Worktree(format!("/{index}").into()));
+                        let project = format!("/project-{}", random(4)).into();
+                        let worktree = worktree("fix");
+                        plan.actions = vec![Action::RemoveWorktree { project, worktree }];
+                        plan
+                    }
+                })
+                .collect();
+            if random(4) > 0 {
+                plans.sort_by_key(|plan| format!("{:?}", plan.target));
+            }
+            let reach: Vec<Reach> = plans.iter().map(Reach::of).collect();
+            let running: Mutex<Vec<usize>> = Mutex::default();
+            let run = |index: usize, _: &mut dyn FnMut(usize)| {
+                {
+                    let mut running = lock(&running);
+                    for other in running.iter() {
+                        assert!(!reach[index].clashes(&reach[*other]), "{index} and {other}");
+                    }
+                    running.push(index);
+                    assert!(running.len() <= MOST);
+                }
+                thread::sleep(Duration::from_micros(100 * (index as u64 % 5)));
+                lock(&running).retain(|other| *other != index);
+                assert!(index % 7 != 3, "oh no");
+                Ok(())
+            };
+            let mut ended = vec![0; plans.len()];
+            run_all(&plans, run, |index, event| {
+                if let Event::Ended(result) = event {
+                    ended[index] += 1;
+                    assert_eq!(result.is_ok(), index % 7 != 3, "{index}");
+                }
+            });
+            assert!(ended.iter().all(|times| *times == 1), "{ended:?}");
+        }
     }
 
     #[test]

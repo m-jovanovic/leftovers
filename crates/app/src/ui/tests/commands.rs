@@ -218,3 +218,166 @@ fn the_end_begins_with_what_failed(cx: &mut TestAppContext) {
     press("enter", cx);
     assert!(!is_open(&store, cx));
 }
+
+/// The labels a screen reader finds for this role, in its order, and what it
+/// says about their places.
+fn spoken(role: &str, cx: &mut VisualTestContext) -> Vec<(String, Option<u64>)> {
+    cx.run_until_parked();
+    let tree = cx.update(|window, _| window.debug_a11y_tree_json()).expect("it is asked for");
+    let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+    fn add(
+        name: &str,
+        role: &str,
+        nodes: &serde_json::Value,
+        found: &mut Vec<(String, Option<u64>)>,
+    ) {
+        let aria = &nodes[name]["aria"];
+        if aria["role"] == role {
+            let label = aria["label"].as_str().unwrap_or_default().to_owned();
+            found.push((label, aria["position_in_set"].as_u64()));
+        }
+        for child in nodes[name]["children"].as_array().into_iter().flatten() {
+            add(child.as_str().unwrap(), role, nodes, found);
+        }
+    }
+    let mut found = Vec::new();
+    add(tree["root"].as_str().unwrap(), role, &tree["nodes"], &mut found);
+    found
+}
+
+#[gpui::test]
+fn a_screen_reader_finds_every_command(cx: &mut TestAppContext) {
+    let (_, store, cx) = open("huge", cx);
+    cx.simulate_accessibility_activation();
+    many(&store, cx);
+    // Few enough to draw all of them.
+    change(&store, cx, |store, _| store.cleanup.as_mut().unwrap().plans.truncate(20));
+    let (steps, warnings) = read(&store, cx, |store| {
+        let plans = &store.cleanup.as_ref().unwrap().plans;
+        let steps = plans.iter().flat_map(|run| &run.plan.steps).map(|step| step.shown());
+        let warnings = plans.iter().filter(|run| run.plan.warning.is_some());
+        (steps.collect::<Vec<_>>(), warnings.count())
+    });
+    let code = spoken("Code", cx);
+    assert_eq!(code.len(), steps.len());
+    for (at, ((spoken, _), step)) in code.iter().zip(&steps).enumerate() {
+        assert_eq!(*spoken, format!("Command {}: {step}", at + 1));
+    }
+    assert!(warnings > 1);
+    assert_eq!(spoken("Note", cx).len(), warnings);
+
+    // At the end, what failed comes first, and the places say so.
+    change(&store, cx, |store, _| {
+        for (at, run) in store.cleanup.as_mut().unwrap().plans.iter_mut().enumerate() {
+            run.result = Some(if at % 5 == 3 { Err(format!("No {at}")) } else { Ok(()) });
+        }
+    });
+    let alerts: Vec<String> = spoken("Alert", cx).into_iter().map(|(label, _)| label).collect();
+    assert_eq!(alerts, ["No 3", "No 8", "No 13", "No 18"]);
+    let ended = spoken("ListItem", cx);
+    let ended = ended
+        .iter()
+        .filter(|(label, _)| label.ends_with(", done") || label.ends_with(", did not finish"));
+    let places: Vec<_> = ended.map(|(_, place)| place.unwrap()).collect();
+    assert_eq!(places, (1..=20).collect::<Vec<_>>());
+}
+
+/// One that ends early must not pop again when enough others have ended.
+#[gpui::test]
+fn each_plan_ends_at_its_own_time(cx: &mut TestAppContext) {
+    let (view, store, cx) = open("huge", cx);
+    let plans = many(&store, cx);
+    let ended = |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).sheet.ended.clone());
+    change(&store, cx, |store, _| store.cleanup.as_mut().unwrap().running = true);
+    assert_eq!(ended(cx), vec![None; plans]);
+    let mut times = Vec::new();
+    for at in [7, 2, 40] {
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        times.push((at, cx.executor().now()));
+        change(&store, cx, |store, _| {
+            store.cleanup.as_mut().unwrap().plans[at].result = Some(Ok(()));
+        });
+        let ended = ended(cx);
+        assert!(times.iter().all(|(at, time)| ended[*at] == Some(*time)));
+        assert_eq!(ended.iter().flatten().count(), times.len());
+    }
+}
+
+/// What is left out far down the list, and nothing else, does not run.
+#[gpui::test]
+fn what_was_left_out_after_scrolling_does_not_run(cx: &mut TestAppContext) {
+    let (_, store, cx) = open("huge", cx);
+    let plans = many(&store, cx);
+    let targets = |store: &Store| -> Vec<_> {
+        let cleanup = store.cleanup.as_ref().unwrap();
+        cleanup.plans.iter().map(|run| run.plan.target.clone()).collect()
+    };
+    let mut wanted = read(&store, cx, targets);
+    let mut left_out = Vec::new();
+    for _ in 0..4 {
+        scroll(-900., cx);
+        // Wholly in view, so that the click does not land on the bar below.
+        let in_view = |at| {
+            let copy = cx.debug_bounds(format!("copy-plan-{at}").leak())?;
+            (copy.top() > px(110.) && copy.bottom() < px(540.)).then_some((at, copy))
+        };
+        let (at, copy) = (0..plans).find_map(in_view).unwrap();
+        // The title is on the same line.
+        cx.simulate_click(copy.center() - point(px(200.), px(0.)), Modifiers::none());
+        cx.run_until_parked();
+        left_out.push(at);
+    }
+    // Back in view, it is still the same one.
+    scroll(1_000_000., cx);
+    cx.simulate_resize(size(px(420.), px(500.)));
+    left_out.dedup();
+    assert_eq!(left_out.len(), 4);
+    for at in left_out.iter().rev() {
+        wanted.remove(*at);
+    }
+    click_on("run-cleanup", cx);
+    assert_eq!(read(&store, cx, targets), wanted);
+}
+
+#[gpui::test]
+fn resizing_while_it_runs_keeps_the_right_plans(cx: &mut TestAppContext) {
+    let (view, store, cx) = open("huge", cx);
+    let plans = many(&store, cx);
+    change(&store, cx, |store, _| store.cleanup.as_mut().unwrap().running = true);
+    for (step, width) in [420., 1400., 360., 880.].into_iter().enumerate() {
+        let current = (step + 1) * plans / 5;
+        change(&store, cx, |store, _| {
+            for (at, run) in store.cleanup.as_mut().unwrap().plans[..current].iter_mut().enumerate()
+            {
+                run.result = Some(if at % 3 == 0 { Err("It is needed".into()) } else { Ok(()) });
+            }
+        });
+        cx.simulate_resize(size(px(width), px(500.)));
+        change(&store, cx, |_, _| {});
+        cx.update(|_, cx| {
+            let list = &view.read(cx).sheet.list.state;
+            let (card, view) = (list.bounds_for_item(current), list.viewport_bounds());
+            let card = card.expect("it is drawn");
+            assert!(card.top() >= view.top() && card.top() < view.bottom(), "{width}: {card:?}");
+        });
+    }
+    // Everything ends, with failures in the middle, while the window is small.
+    change(&store, cx, |store, _| {
+        let cleanup = store.cleanup.as_mut().unwrap();
+        cleanup.running = false;
+        let left = cleanup.plans.iter_mut().filter(|run| run.result.is_none());
+        left.for_each(|run| run.result = Some(Ok(())));
+    });
+    let parts = cx.update(|_, cx| view.read(cx).sheet.parts.clone());
+    let shown = |part: &Part| match part {
+        Part::Plan(at) => Some(*at),
+        _ => None,
+    };
+    let shown: Vec<usize> = parts.iter().filter_map(shown).collect();
+    let results = read(&store, cx, |store| {
+        let plans = &store.cleanup.as_ref().unwrap().plans;
+        plans.iter().map(|run| run.result == Some(Ok(()))).collect::<Vec<_>>()
+    });
+    assert!(shown.is_sorted_by_key(|at| (results[*at], *at)), "{shown:?}");
+    assert_eq!(shown.len(), plans);
+}

@@ -597,6 +597,32 @@ fn starts_from_anywhere_in_the_repository() {
     }
 }
 
+/// Two names for one would let two clean-ups run in it at the same time.
+#[cfg(unix)]
+#[test]
+fn a_repository_has_one_name_however_it_is_reached() {
+    let sandbox = Sandbox::new();
+    let library = sandbox.root.join("library");
+    git(&sandbox.root, &["clone", "-q", "my app", "library"]);
+    git(&sandbox.app, &["submodule", "add", "-q", library.to_str().unwrap(), "part"]);
+    let part = sandbox.app.join("part");
+    for (repository, name) in [(&sandbox.app, "one"), (&part, "two")] {
+        let path = sandbox.root.join(name);
+        git(repository, &["worktree", "add", "-q", "-b", name, path.to_str().unwrap()]);
+        // A link to the checkout, one to the worktree, and one around both.
+        let links = ["checkout", "worktree", "around"]
+            .map(|link| sandbox.root.join(name).with_extension(link));
+        for (link, to) in links.iter().zip([repository, &path, &sandbox.root]) {
+            std::os::unix::fs::symlink(to, link).unwrap();
+        }
+        let around = links[2].join(path.file_name().unwrap());
+        for start in [&path, &links[0], &links[1], &around] {
+            let repo = scan(start, &Snapshot::default());
+            assert_eq!((&repo.path, &repo.worktrees[0].path), (repository, &path), "{start:?}");
+        }
+    }
+}
+
 #[test]
 fn odd_names_survive() {
     let sandbox = Sandbox::new();
