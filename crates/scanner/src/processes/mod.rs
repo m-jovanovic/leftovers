@@ -16,7 +16,6 @@ use crate::{
     model::{Agent, Member, Port, Process, Status},
     paths::Folders,
 };
-use kind::agent_name;
 use tree::{Candidate, Origin, Tree};
 
 pub use snapshot::snapshot;
@@ -209,11 +208,11 @@ impl Group<'_> {
         let marked = root.agent_mark.map(|agent| (agent, self.tree.candidate(agent, self.root)));
         let closed = match marked {
             Some((agent, Candidate::Nearby)) => {
-                let agent = agent_name(agent);
+                let agent = agent.name();
                 return unknown(format!("Started by {agent}, which may still be using it"));
             }
             Some((agent, Candidate::None)) => {
-                format!("{} that started it has closed", agent_name(agent))
+                format!("{} that started it has closed", agent.name())
             }
             // Only the shell is known to have closed.
             Some((_, Candidate::Elsewhere)) | None => "What started it has closed".to_owned(),

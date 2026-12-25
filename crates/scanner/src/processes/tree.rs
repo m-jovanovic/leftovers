@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use super::{
     Location, Place, RawProcess, Snapshot, checkouts,
-    kind::{Kind, agent_name, classify, detaches_itself, works_for},
+    kind::{Kind, classify, detaches_itself, works_for},
     name,
 };
 use crate::{model::Agent, paths};
@@ -213,7 +213,7 @@ impl<'a> Tree<'a> {
 
         for (ancestor, kind) in self.ancestors(index) {
             match kind {
-                Kind::Agent(agent) => offer(0, agent_name(agent).to_owned()),
+                Kind::Agent(agent) => offer(0, agent.name().to_owned()),
                 Kind::Editor(name) => offer(1, name),
                 Kind::Terminal(name) => offer(2, name),
                 Kind::Shell(name) => {

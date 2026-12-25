@@ -49,15 +49,6 @@ impl Kind {
     }
 }
 
-pub fn agent_name(agent: Agent) -> &'static str {
-    match agent {
-        Agent::ClaudeCode => "Claude Code",
-        Agent::Codex => "Codex",
-        Agent::Cursor => "Cursor",
-        Agent::Unknown => "An agent",
-    }
-}
-
 pub fn classify(process: &RawProcess) -> Kind {
     let words = name::words(process);
     let slashed = |text: &str| text.replace('\\', "/").to_ascii_lowercase();
