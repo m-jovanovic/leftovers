@@ -12,7 +12,7 @@ use std::{
 use leftovers::{
     Context,
     git::Git,
-    github::Merged,
+    github::{Connection, Merged},
     model::{Limits, PullRequest, Status, Worktree},
     paths::normalize,
     processes::{RawProcess, Snapshot},
@@ -74,7 +74,7 @@ impl Sandbox {
 }
 
 fn scan(dir: &Path, snapshot: &Snapshot) -> Repo {
-    scan_repo(dir, snapshot, &context()).unwrap()
+    scan_repo(dir, snapshot, &context(), &Connection::default()).unwrap()
 }
 
 fn context() -> Context {

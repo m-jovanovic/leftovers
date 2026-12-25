@@ -74,10 +74,11 @@ pub fn scan(options: &Options) -> Report {
         }
     }
 
+    let connection = github::Connection::default();
     let mut repos: Vec<Repo> = Vec::new();
-    for (dir, repo) in
-        in_parallel(&repo_dirs, |dir| (dir.clone(), worktrees::scan_repo(dir, &snapshot, &ctx)))
-    {
+    for (dir, repo) in in_parallel(&repo_dirs, |dir| {
+        (dir.clone(), worktrees::scan_repo(dir, &snapshot, &ctx, &connection))
+    }) {
         match repo {
             Ok(repo) => {
                 warnings.extend(repo.warnings.iter().cloned());
