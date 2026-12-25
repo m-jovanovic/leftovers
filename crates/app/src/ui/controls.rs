@@ -311,8 +311,13 @@ pub fn reveal(
             if last.replace(Some(focus.clone())).as_ref() == Some(&focus) {
                 return;
             }
-            let view = scroll.view();
             let margin = px(12.);
+            if let Scroll::List(_) = scroll {
+                // It cannot be asked while it draws its lines, but does this itself.
+                window.request_autoscroll(bounds.dilate(margin));
+                return;
+            }
+            let view = scroll.view();
             let (above, below) =
                 (view.top() + margin - bounds.top(), bounds.bottom() + margin - view.bottom());
             let (at, most) = scroll.position();

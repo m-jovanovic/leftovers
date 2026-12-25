@@ -5,18 +5,19 @@ use std::{ops::Range, time::Duration};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, BoxShadow, ClickEvent, Context, Div, FontWeight, Hsla,
-    Pixels, Role, SharedString, Toggled, Window, deferred, div, ease_out_quint, prelude::*, px,
-    relative,
+    Pixels, Role, SharedString, Toggled, Window, deferred, div, ease_out_quint, list, prelude::*,
+    px, relative,
 };
 use leftovers::cleanup::Target;
 
 use super::{
-    MainView, art,
+    MainView, Sheet, art,
     assets::Icon,
     controls::{
         Scroll, busy_icon, code_words, icon, main_button, named, reveal, ring, scrollbar,
         soft_button,
     },
+    motion::progress,
     result,
     text::visible,
     theme::{CODE, LINE, SIZE_LABEL, SIZE_PROJECT, SIZE_SMALL, Theme},
@@ -34,6 +35,10 @@ const SIZE_NAME: Pixels = px(14.);
 /// Of what lies in a card.
 const INNER_ROUND: Pixels = px(12.);
 const SHEET_ROUND: Pixels = px(22.);
+
+/// A tile pops when its plan is done.
+const POP: Duration = Duration::from_millis(320);
+const CONFETTI: Duration = Duration::from_millis(1600);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
@@ -55,6 +60,106 @@ impl Stage {
     }
 }
 
+/// Up to this many lines, all of them are drawn. That is quick enough, and the
+/// keyboard and screen readers then find everything without help.
+const ALL_DRAWN: usize = 50;
+
+/// One line of the sheet; plans and skipped things by their place in `Cleanup`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Plan(usize),
+    /// What the person got back, below what did not work.
+    GotBack {
+        below: bool,
+    },
+    WhatRan,
+    Skipped(usize),
+    Room,
+}
+
+impl Part {
+    fn all(cleanup: &Cleanup, stage: Stage) -> Vec<Self> {
+        let plans = 0..cleanup.plans.len();
+        let mut parts = Vec::new();
+        if stage == Stage::Finished {
+            // What did not work comes first, then what did.
+            let (went_well, failed): (Vec<_>, Vec<_>) =
+                plans.partition(|at| matches!(cleanup.plans[*at].result, Some(Ok(()))));
+            parts.extend(failed.iter().copied().map(Self::Plan));
+            if !result::wins(&cleanup.freed()).is_empty() {
+                parts.push(Self::GotBack { below: !failed.is_empty() });
+            }
+            if !went_well.is_empty() {
+                parts.push(Self::WhatRan);
+                parts.extend(went_well.into_iter().map(Self::Plan));
+            }
+        } else {
+            parts.extend(plans.map(Self::Plan));
+        }
+        parts.extend((0..cleanup.skipped.len()).map(Self::Skipped));
+        parts.push(Self::Room);
+        parts
+    }
+
+    /// Before it is drawn, most likely. `room` is the width of the sheet.
+    fn height(self, cleanup: &Cleanup, room: Pixels, theme: &Theme) -> Pixels {
+        let run = match self {
+            Self::Plan(at) => &cleanup.plans[at],
+            Self::GotBack { .. } => return px(230.),
+            Self::WhatRan => return px(40.),
+            Self::Skipped(at) => return px(if at == 0 { 98. } else { 52. }),
+            Self::Room => return px(10.),
+        };
+        let inner = f32::from(room - theme.size.gutter * 2.) - 28.;
+        let steps = run.plan.steps.iter().map(|step| {
+            // The width of a letter in Spline Sans Mono.
+            10. + lines(&step.shown(), f32::from(SIZE_SMALL) * 0.6, inner - 46.)
+        });
+        let steps: f32 = steps.sum();
+        let words = match (&run.result, &run.plan.warning) {
+            (Some(Err(why)), _) => 26. + lines(why, 6.8, inner - 24.),
+            (None, Some(warning)) => 24. + lines(warning, 6.8, inner - 48.),
+            _ => 0.,
+        };
+        px(92. + steps + words)
+    }
+}
+
+impl Sheet {
+    /// Whether only the lines in view are drawn.
+    fn is_long(&self) -> bool {
+        self.parts.len() > ALL_DRAWN
+    }
+
+    /// What scrolls the commands.
+    fn scrolls(&self) -> Scroll {
+        match self.is_long() {
+            true => Scroll::List(self.list.clone()),
+            false => Scroll::Area(self.scroll.clone()),
+        }
+    }
+}
+
+/// How high words are that wrap, with letters of about this width.
+fn lines(text: &str, letter: f32, room: f32) -> f32 {
+    let room = (room / letter).max(1.);
+    let (mut lines, mut at) = (1., 0.);
+    for word in text.split(' ') {
+        let word = word.chars().count() as f32;
+        if at > 0. && at + 1. + word > room {
+            lines += 1.;
+            at = 0.;
+        }
+        at += if at > 0. { 1. + word } else { word };
+        // Longer than a line.
+        while at > room {
+            lines += 1.;
+            at -= room;
+        }
+    }
+    lines * f32::from(LINE)
+}
+
 /// One thing in the list of commands, with what is drawn for it worked out.
 struct Entry<'a> {
     at: usize,
@@ -72,11 +177,54 @@ impl MainView {
         let (before, now) = (self.sheet.stage, Stage::of(cleanup));
         let current =
             cleanup.and_then(|cleanup| cleanup.plans.iter().position(|run| run.result.is_none()));
+        let ended = cleanup
+            .map_or(0, |cleanup| cleanup.plans.iter().filter(|run| run.result.is_some()).count());
+        let parts = cleanup.map(|cleanup| Part::all(cleanup, now)).unwrap_or_default();
+        // Each stage begins at the top. Later changes stay where the person is.
+        let fresh = before != now || parts != self.sheet.parts;
+        let heights = cleanup.filter(|_| fresh).map(|cleanup| {
+            let theme = Theme::of(window);
+            let room = window.viewport_size().width.min(px(WIDTH)) - px(2. * MARGIN);
+            parts.iter().map(|part| part.height(cleanup, room, &theme)).collect()
+        });
+        let plans = cleanup.map_or(0, |cleanup| cleanup.plans.len());
+
         self.sheet.stage = now;
+        self.sheet.parts = parts;
+        let time = cx.background_executor().now();
+        self.sheet.ended.resize(ended, time);
+        let long = self.sheet.is_long();
+        if fresh {
+            let choices = if long && now == Stage::Review { plans } else { 0 };
+            self.sheet.cards = (0..choices).map(|_| cx.focus_handle()).collect();
+        }
+        if let Some(heights) = heights {
+            self.sheet.list.reset(heights);
+            // A plan stays drawn while the keyboard is in it.
+            let cards = &self.sheet.cards;
+            let state = &self.sheet.list.state;
+            state.splice_focusable(0..cards.len(), cards.iter().cloned().map(Some));
+        } else {
+            // Any plan may have changed its height.
+            self.sheet.list.state.remeasure();
+        }
         if now == Stage::Running
             && let Some(current) = current
         {
-            self.sheet.scroll.scroll_to_item(current);
+            if long {
+                if before != Stage::Closed {
+                    self.sheet.list.show(current, px(0.), px(0.));
+                }
+                // Again when it was drawn, which tells its real height.
+                cx.on_next_frame(window, move |this, _, cx| {
+                    if this.sheet.stage == Stage::Running {
+                        this.sheet.list.show(current, px(0.), px(0.));
+                        cx.notify();
+                    }
+                });
+            } else {
+                self.sheet.scroll.scroll_to_item(current);
+            }
         }
         if before == now {
             return;
@@ -92,6 +240,7 @@ impl MainView {
             Stage::Running => window.focus(&self.sheet.focus, cx),
             Stage::Finished => {
                 window.focus(&self.handle("cleanup-done", cx), cx);
+                self.sheet.finished = Some(time);
                 // What did not work comes first, then what the person got back.
                 self.sheet.scroll = gpui::ScrollHandle::new();
             }
@@ -106,6 +255,39 @@ impl MainView {
         if self.sheet.stage != Stage::Running {
             self.store.update(cx, |store, cx| store.close_cleanup(cx));
         }
+    }
+
+    /// Which control of a plan has the keyboard. Each plan has two: whether to
+    /// run it, and to copy its commands. `None` when all plans are drawn: the
+    /// window finds its way through those by itself.
+    pub(super) fn focused_plan(&self, window: &Window, cx: &Context<Self>) -> Option<usize> {
+        let at = self.sheet.cards.iter().position(|card| card.contains_focused(window, cx))?;
+        let choice = self.handles.get(format!("plan-{at}").as_str());
+        Some(2 * at + usize::from(choice.is_none_or(|choice| !choice.is_focused(window))))
+    }
+
+    /// Moves the keyboard there, also to a plan that is not drawn. `false` if
+    /// there is none.
+    pub(super) fn focus_plan(
+        &mut self,
+        control: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let at = control / 2;
+        if at >= self.sheet.cards.len() {
+            return false;
+        }
+        let name = if control.is_multiple_of(2) { "plan" } else { "copy-plan" };
+        window.focus(&self.handle(format!("{name}-{at}"), cx), cx);
+        // Once it is drawn, the control moves into view by itself.
+        let list = &self.sheet.list.state;
+        let bottom = list.viewport_bounds().bottom();
+        if list.bounds_for_item(at).is_none_or(|bounds| bounds.top() >= bottom) {
+            self.sheet.list.show(at, px(0.), px(0.));
+        }
+        cx.notify();
+        true
     }
 
     /// The only way to run anything: a click on the button that says so.
@@ -128,9 +310,11 @@ impl MainView {
     pub(super) fn cleanup_sheet(
         &mut self,
         theme: &Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let cleanup = self.store.read(cx).cleanup.clone()?;
+        // By reference: with many plans, a copy for every frame is a lot.
+        let cleanup = self.store.read(cx).cleanup.as_ref()?;
         let stage = self.sheet.stage;
         let mut entries = Vec::new();
         let mut next = 0;
@@ -144,6 +328,8 @@ impl MainView {
         }
         let commands = next;
         let (title, about) = words(stage, &entries, commands);
+        let nothing = cleanup.plans.is_empty();
+        let done = finished_steps(&cleanup.plans);
 
         let gutter = theme.size.gutter;
         let head = div()
@@ -173,63 +359,84 @@ impl MainView {
                     .child(about),
             );
 
-        let wins = match stage {
-            Stage::Finished => result::wins(&cleanup.freed()),
-            _ => Vec::new(),
-        };
-        let mut parts: Vec<AnyElement> = Vec::new();
-        if stage == Stage::Finished {
-            // What did not work comes first, then what did.
-            let (failed, went_well): (Vec<&Entry>, Vec<&Entry>) =
-                entries.iter().partition(|entry| !matches!(entry.run.result, Some(Ok(()))));
-            parts.extend(failed.iter().map(|entry| self.plan(entry, theme, cx)));
-            if !wins.is_empty() {
-                if !failed.is_empty() {
-                    parts.push(part("What you got back", theme).into_any_element());
-                }
-                let cards = result::cards(&wins, theme);
-                parts.push(
-                    div()
-                        .relative()
-                        .px(gutter)
-                        .pb(px(10.))
-                        .child(cards)
-                        // In front of what comes after it too.
-                        .child(deferred(art::confetti(theme)))
-                        .into_any_element(),
-                );
-            }
-            if !went_well.is_empty() {
-                parts.push(part("What ran", theme).into_any_element());
-                parts.extend(went_well.iter().map(|entry| self.plan(entry, theme, cx)));
-            }
+        let content = div().id("cleanup-scroll").size_full();
+        let content = if self.sheet.is_long() {
+            content.child(list(self.sheet.list.state.clone(), cx.processor(Self::part)).size_full())
         } else {
-            parts.extend(entries.iter().map(|entry| self.plan(entry, theme, cx)));
-        }
-        let skipped = (!cleanup.skipped.is_empty()).then(|| skipped(&cleanup.skipped, theme));
-        let content = div()
-            .id("cleanup-scroll")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.sheet.scroll)
-            .children(parts)
-            .children(skipped)
-            .child(div().h(px(10.)));
+            let lines = 0..self.sheet.parts.len();
+            let lines: Vec<_> = lines.map(|line| self.part(line, window, cx)).collect();
+            content.overflow_y_scroll().track_scroll(&self.sheet.scroll).children(lines)
+        };
         let grab = self.grab("cleanup");
         let panel = div()
             .child(head)
             .child(div().relative().flex_1().min_h_0().child(content).child(scrollbar(
-                Scroll::Area(self.sheet.scroll.clone()),
+                self.sheet.scrolls(),
                 grab,
                 theme,
             )))
-            .child(self.cleanup_buttons(&cleanup, commands, theme, cx));
+            .child(self.cleanup_buttons(nothing, done, commands, theme, cx));
         Some(self.sheet_over(title, WIDTH, panel, stage == Stage::Review, theme, cx))
+    }
+
+    /// Draws one line of the sheet.
+    fn part(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = &Theme::of(window);
+        let (Some(part), Some(cleanup)) =
+            (self.sheet.parts.get(line).copied(), &self.store.read(cx).cleanup)
+        else {
+            return div().into_any_element();
+        };
+        match part {
+            Part::Plan(at) => {
+                let Some(run) = cleanup.plans.get(at).cloned() else {
+                    return div().into_any_element();
+                };
+                let stage = self.sheet.stage;
+                let left_out =
+                    |at: &usize| stage == Stage::Review && self.sheet.left_out.contains(at);
+                let above = cleanup.plans[..at].iter().enumerate();
+                let above = above.filter(|(at, _)| !left_out(at));
+                let start: usize = above.map(|(_, run)| run.plan.steps.len()).sum();
+                let left_out = left_out(&at);
+                let end = start + if left_out { 0 } else { run.plan.steps.len() };
+                let current = stage == Stage::Running
+                    && cleanup.plans.iter().position(|run| run.result.is_none()) == Some(at);
+                let entry = Entry { at, run: &run, numbers: start..end, left_out, current };
+                self.plan(&entry, theme, window, cx)
+            }
+            Part::GotBack { below } => {
+                let wins = result::wins(&cleanup.freed());
+                let along = progress(self.sheet.finished, CONFETTI, window, cx);
+                div()
+                    .children(below.then(|| heading("What you got back", theme)))
+                    .child(
+                        div()
+                            .relative()
+                            .px(theme.size.gutter)
+                            .pb(px(10.))
+                            .child(result::cards(&wins, theme))
+                            // In front of what comes after it too.
+                            .child(deferred(art::confetti(along, theme))),
+                    )
+                    .into_any_element()
+            }
+            Part::WhatRan => heading("What ran", theme).into_any_element(),
+            Part::Skipped(at) => {
+                let last = at + 1 == cleanup.skipped.len();
+                cleanup.skipped.get(at).map_or_else(
+                    || div().into_any_element(),
+                    |skip| skipped(at, last, skip, theme).into_any_element(),
+                )
+            }
+            Part::Room => div().h(px(10.)).into_any_element(),
+        }
     }
 
     fn cleanup_buttons(
         &mut self,
-        cleanup: &Cleanup,
+        nothing: bool,
+        done: usize,
         commands: usize,
         theme: &Theme,
         cx: &mut Context<Self>,
@@ -251,7 +458,6 @@ impl MainView {
             Stage::Closed | Stage::Review => {
                 let cancel = self.handle("cancel-cleanup", cx);
                 let run = self.handle("run-cleanup", cx);
-                let nothing = cleanup.plans.is_empty();
                 bar.child(
                     soft_button("cancel-cleanup", if nothing { "Close" } else { "Cancel" }, theme)
                         .track_focus(&cancel)
@@ -272,7 +478,6 @@ impl MainView {
                 }))
             }
             Stage::Running => {
-                let done = finished_steps(&cleanup.plans);
                 let share = |done: usize| done as f32 / commands.max(1) as f32;
                 let (from, to) = (share(done.saturating_sub(1)), share(done));
                 let label = format!("Running command {} of {commands}", (done + 1).min(commands));
@@ -333,9 +538,17 @@ impl MainView {
 
     /// One thing to clean up, as a card: whether to, the commands, and what to
     /// know first.
-    fn plan(&mut self, entry: &Entry, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn plan(
+        &mut self,
+        entry: &Entry,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Entry { at, run, left_out, current, .. } = *entry;
         let title = visible(&run.plan.title);
+        // Tells a screen reader that there are more than it finds.
+        let plans = self.store.read(cx).cleanup.as_ref().map_or(0, |cleanup| cleanup.plans.len());
         let review = self.sheet.stage == Stage::Review;
         let (shape, colors, over) = match run.plan.target {
             Target::Worktree(_) => (Icon::Worktree, theme.worktree, "Gone"),
@@ -344,7 +557,10 @@ impl MainView {
             Target::Volume(_) => (Icon::Volume, theme.volume, "Gone"),
         };
         let mark = match &run.result {
-            Some(Ok(())) => art::tick(at, theme),
+            Some(Ok(())) => {
+                let ended = self.sheet.ended.get(at).copied();
+                art::tick(progress(ended, POP, window, cx), theme).into_any_element()
+            }
             Some(Err(_)) => {
                 art::tile(Icon::Close, [theme.alarm_ground, theme.alarm]).into_any_element()
             }
@@ -381,6 +597,8 @@ impl MainView {
                 .role(Role::CheckBox)
                 .aria_label(title.clone())
                 .aria_toggled(if left_out { Toggled::False } else { Toggled::True })
+                .aria_position_in_set(at + 1)
+                .aria_size_of_set(plans)
                 .track_focus(&focus)
                 .relative()
                 // Air inside the focus ring.
@@ -394,11 +612,7 @@ impl MainView {
                     }
                     cx.notify();
                 }))
-                .child(reveal(
-                    &focus,
-                    Scroll::Area(self.sheet.scroll.clone()),
-                    self.revealed.clone(),
-                ))
+                .child(reveal(&focus, self.sheet.scrolls(), self.revealed.clone()))
                 .into_any_element()
         } else {
             let state = match &run.result {
@@ -411,6 +625,8 @@ impl MainView {
                 .id(("plan-state", at))
                 .role(Role::ListItem)
                 .aria_label(format!("{title}, {state}"))
+                .aria_position_in_set(at + 1)
+                .aria_size_of_set(plans)
                 .into_any_element()
         };
 
@@ -449,6 +665,16 @@ impl MainView {
         };
 
         div()
+            .when_some(self.sheet.cards.get(at), |place, card| {
+                // Only there to know where the keyboard is: a click beside the
+                // controls still goes to the sheet.
+                place.track_focus(card).on_any_mouse_down(cx.listener(|this, _, window, cx| {
+                    if !window.default_prevented() {
+                        window.focus(&this.sheet.focus, cx);
+                        window.prevent_default();
+                    }
+                }))
+            })
             .px(theme.size.gutter)
             .pb(px(10.))
             .child(
@@ -527,7 +753,7 @@ impl MainView {
             .child(icon(if copied { Icon::Check } else { Icon::Copy }, theme.ink_soft))
             // The title needs the room more.
             .children((!theme.size.narrow()).then_some(if copied { "Copied" } else { "Copy" }))
-            .child(reveal(&focus, Scroll::Area(self.sheet.scroll.clone()), self.revealed.clone()))
+            .child(reveal(&focus, self.sheet.scrolls(), self.revealed.clone()))
     }
 
     /// What git or Docker answered, in their own words.
@@ -678,7 +904,7 @@ fn word(word: &'static str, [ground, ink]: [Hsla; 2]) -> Div {
         .child(word)
 }
 
-fn part(title: &'static str, theme: &Theme) -> impl IntoElement + use<> {
+fn heading(title: &'static str, theme: &Theme) -> impl IntoElement + use<> {
     div()
         .id(title)
         .role(Role::Heading)
@@ -712,19 +938,48 @@ fn tick_box(on: bool, theme: &Theme) -> Div {
         })
 }
 
-fn skipped(skipped: &[(String, String)], theme: &Theme) -> impl IntoElement + use<> {
-    div().child(part("These stay as they are", theme)).child(
-        art::card(theme).mx(theme.size.gutter).px(px(16.)).py(px(6.)).children(
-            skipped.iter().enumerate().map(|(at, (name, why))| {
-                let (name, why) = (visible(name), visible(why));
-                div()
-                    .id(("skipped", at))
-                    .role(Role::Paragraph)
-                    .aria_label(format!("{name}: {why}"))
-                    .py(px(8.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
-                    .child(div().text_color(theme.ink_soft).child(why))
-            }),
+/// One line of the card with what stays. The card is cut into as many pieces, so
+/// its round corners and its shadow only show at both ends.
+fn skipped(
+    at: usize,
+    last: bool,
+    (name, why): &(String, String),
+    theme: &Theme,
+) -> impl IntoElement + use<> {
+    let first = at == 0;
+    let (name, why) = (visible(name), visible(why));
+    // More than the shadow and the round corners need.
+    let edge = px(40.);
+    let card = art::card(theme)
+        .absolute()
+        .left(theme.size.gutter)
+        .right(theme.size.gutter)
+        .top(if first { edge } else { -edge })
+        .bottom(if last { edge } else { -edge });
+    let piece = div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .top(if first { -edge } else { px(0.) })
+        .bottom(if last { -edge } else { px(0.) })
+        .overflow_hidden()
+        .child(card);
+    div().children(first.then(|| heading("These stay as they are", theme))).child(
+        div().relative().child(piece).child(
+            div()
+                .relative()
+                .px(theme.size.gutter + px(16.))
+                .when(first, |line| line.pt(px(6.)))
+                .when(last, |line| line.pb(px(6.)))
+                .child(
+                    div()
+                        .id(("skipped", at))
+                        .role(Role::Paragraph)
+                        .aria_label(format!("{name}: {why}"))
+                        .py(px(8.))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
+                        .child(div().text_color(theme.ink_soft).child(why)),
+                ),
         ),
     )
 }

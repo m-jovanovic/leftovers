@@ -2,12 +2,9 @@
 //! confetti, and the drawings. The drawings are painted from shapes in the
 //! colours of the theme, so they are sharp at every scale, light and dark.
 
-use std::time::Duration;
-
 use gpui::{
-    Animation, AnimationExt, AnyElement, Background, Bounds, BoxShadow, Div, Hsla, IntoElement,
-    PathBuilder, Pixels, Point, Window, canvas, div, fill, linear_color_stop, linear_gradient,
-    point, prelude::*, px, rgb, size,
+    Background, Bounds, BoxShadow, Div, Hsla, IntoElement, PathBuilder, Pixels, Point, Window,
+    canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, size,
 };
 
 use super::{
@@ -67,33 +64,22 @@ pub fn track(theme: &Theme) -> Hsla {
 }
 
 /// A tile that says it is done, and pops as it appears.
-pub fn tick(at: usize, theme: &Theme) -> AnyElement {
+/// `t` runs from 0 to 1 as it does.
+pub fn tick(t: f32, theme: &Theme) -> Div {
+    let t = motion::land(t).max(0.);
     let [ink, ground] = theme.worktree;
     let ink = if dark(theme) { ink } else { gpui::white() };
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(38.))
-        .with_animation(
-            ("tick", at),
-            Animation::new(Duration::from_millis(320)).with_easing(motion::land),
-            move |place, t| {
-                place.child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .size(px(38. * t.max(0.)))
-                        .rounded(RADIUS * t.max(0.))
-                        .bg(ground)
-                        .child(icon(Icon::Check, ink).size(px(20. * t.max(0.)))),
-                )
-            },
-        )
-        .into_any_element()
+    div().flex().flex_none().items_center().justify_center().size(px(38.)).child(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(38. * t))
+            .rounded(RADIUS * t)
+            .bg(ground)
+            .child(icon(Icon::Check, ink).size(px(20. * t))),
+    )
 }
 
 /// Draws in units of its own, placed and scaled into the window.
@@ -211,8 +197,8 @@ pub fn turned((x, y): Spot, (width, height): Spot, angle: f32) -> [Spot; 4] {
 }
 
 /// One burst over what the person got back, clear of what went wrong above
-/// it, and nothing once it is over.
-pub fn confetti(theme: &Theme) -> impl IntoElement + use<> {
+/// it, and nothing once it is over. `t` runs from 0 to 1.
+pub fn confetti(t: f32, theme: &Theme) -> Div {
     let colors = [
         theme.done,
         theme.worktree[1],
@@ -221,29 +207,22 @@ pub fn confetti(theme: &Theme) -> impl IntoElement + use<> {
         theme.container[1],
         theme.volume[1],
     ];
-    div().absolute().inset_0().with_animation(
-        "confetti",
-        Animation::new(Duration::from_millis(1600)),
-        move |place, t| {
-            if t >= 1. {
-                return place;
-            }
-            place.child(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, (), window, _| {
-                        burst(
-                            &mut Pen::new(bounds, 1., window),
-                            f32::from(bounds.size.width),
-                            t,
-                            &colors,
-                        )
-                    },
-                )
-                .size_full(),
+    div().absolute().inset_0().when(t < 1., |place| {
+        place.child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, (), window, _| {
+                    burst(
+                        &mut Pen::new(bounds, 1., window),
+                        f32::from(bounds.size.width),
+                        t,
+                        &colors,
+                    )
+                },
             )
-        },
-    )
+            .size_full(),
+        )
+    })
 }
 
 fn burst(pen: &mut Pen, width: f32, t: f32, colors: &[Hsla]) {
