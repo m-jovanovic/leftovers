@@ -8,7 +8,6 @@ cd "$(dirname "$0")/../.."
 version=$(cargo pkgid --package leftovers-app | sed 's/.*[#@]//')
 out=$PWD/target/installers
 work=$PWD/target/packaging
-built=target
 app=$work/image/Leftovers.app
 
 # The same as LSMinimumSystemVersion in Info.plist.
@@ -20,7 +19,7 @@ rm -rf "$work"
 mkdir -p "$out" "$app/Contents/MacOS" "$app/Contents/Resources"
 for name in leftovers-app leftovers; do
     lipo -create -output "$app/Contents/MacOS/$name" \
-        "$built/aarch64-apple-darwin/release/$name" "$built/x86_64-apple-darwin/release/$name"
+        "target/aarch64-apple-darwin/release/$name" "target/x86_64-apple-darwin/release/$name"
 done
 cp crates/app/icons/icon.icns "$app/Contents/Resources/icon.icns"
 cp packaging/macos/Info.plist "$app/Contents/Info.plist"

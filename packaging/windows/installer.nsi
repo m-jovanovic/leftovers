@@ -37,7 +37,6 @@ VIAddVersionKey "LegalCopyright" "MIT licence"
 ; Windows does not let anyone write to a program that runs. The app is never
 ; closed from here: it may be in the middle of a cleanup.
 !macro WaitUntilClosed
-  ClearErrors
   ${If} ${FileExists} "$INSTDIR\leftovers-app.exe"
     ${Do}
       ClearErrors
@@ -67,13 +66,6 @@ VIAddVersionKey "LegalCopyright" "MIT licence"
   ${EndIf}
 !macroend
 
-; With /BESIDE an open app keeps running, from its old file under another name.
-; Whoever passes that closes it after this, and then starts the new one.
-!macro MoveAside
-  Delete "$INSTDIR\leftovers-app.old.exe"
-  Rename "$INSTDIR\leftovers-app.exe" "$INSTDIR\leftovers-app.old.exe"
-!macroend
-
 Section
   ${GetParameters} $1
   ClearErrors
@@ -82,7 +74,10 @@ Section
     !insertmacro WaitUntilClosed
     Delete "$INSTDIR\leftovers-app.old.exe"
   ${Else}
-    !insertmacro MoveAside
+    ; An open app keeps running, from its old file under another name. Whoever
+    ; passes /BESIDE closes it after this, and then starts the new one.
+    Delete "$INSTDIR\leftovers-app.old.exe"
+    Rename "$INSTDIR\leftovers-app.exe" "$INSTDIR\leftovers-app.old.exe"
   ${EndIf}
   SetOutPath "$INSTDIR"
   File "${BIN}\leftovers-app.exe"

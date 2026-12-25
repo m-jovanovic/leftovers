@@ -44,13 +44,6 @@ def ranges(numbers):
     return " ".join(str(a) if a == b else f"{a}-{b}" for a, b in found)
 
 
-def color(percent):
-    for least, name in ((95, "brightgreen"), (90, "green"), (80, "yellowgreen"), (70, "yellow")):
-        if percent >= least:
-            return name
-    return "red"
-
-
 def main():
     args = argparse.ArgumentParser()
     args.add_argument("report", type=pathlib.Path)
@@ -81,7 +74,7 @@ def main():
     percent = int(1000 * ran / total) / 10
     print(f"\n{percent}% of {total} lines")
     if args.badge:
-        badge = {"schemaVersion": 1, "label": "coverage", "message": f"{percent:g}%", "color": color(percent)}
+        badge = {"schemaVersion": 1, "label": "coverage", "message": f"{percent:g}%", "color": "brightgreen"}
         args.badge.write_text(json.dumps(badge) + "\n")
     if percent < args.min:
         sys.exit(f"Coverage is below {args.min:g}%.")

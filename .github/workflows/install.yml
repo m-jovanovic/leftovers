@@ -1,7 +1,7 @@
 name: Install scripts
 
-# Runs the scripts on main against the release they name. By hand, after a release
-# or a change to a script.
+# Runs the scripts of the branch it is started on against the release they name.
+# By hand, after a release or before a change to a script goes to main.
 on: workflow_dispatch
 
 permissions:
