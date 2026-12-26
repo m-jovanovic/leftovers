@@ -6,6 +6,7 @@ use std::{
     fs::{self, File},
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 use crate::{
@@ -47,22 +48,22 @@ const SYSTEM: &[&str] =
 #[derive(Debug)]
 pub struct Discovery {
     pub repos: Vec<PathBuf>,
-    /// Where each of these repositories is.
-    pub common_dirs: HashSet<PathBuf>,
     pub warnings: Vec<String>,
 }
 
-/// Looks in the folders the user chose, in the agents' own worktree folders,
-/// and upwards from the folders of running processes.
-pub fn find_repos(roots: &[PathBuf], process_dirs: &[PathBuf]) -> Discovery {
-    find(roots, &agents::worktree_folders(), process_dirs, home().as_deref(), MAX_FOLDERS)
+/// Looks in the folders the user chose and in the agents' own worktree folders.
+/// Leaves out the repositories in `known`, and adds the others to it.
+pub fn find_repos(roots: &[PathBuf], known: &Mutex<HashSet<PathBuf>>) -> Discovery {
+    find(roots, &agents::worktree_folders(), home().as_deref(), MAX_FOLDERS, known)
 }
 
-/// The same for repositories around `dirs` alone, without those in `known`.
-pub fn repos_above(dirs: &[PathBuf], known: &HashSet<PathBuf>) -> Vec<PathBuf> {
-    let home = home();
-    let found = Upwards { home: home.as_deref(), known: HashMap::new() }.whole(dirs);
-    one_for_each(found, &mut known.clone())
+/// The same upwards from `dirs`, such as the folders of running processes.
+pub fn repos_above(dirs: &[PathBuf], known: &Mutex<HashSet<PathBuf>>) -> Vec<PathBuf> {
+    above(dirs, home().as_deref(), known)
+}
+
+fn above(dirs: &[PathBuf], home: Option<&Path>, known: &Mutex<HashSet<PathBuf>>) -> Vec<PathBuf> {
+    one_for_each(Upwards { home, known: HashMap::new() }.whole(dirs), known)
 }
 
 /// A path for people to read, with the home folder written as `~`.
@@ -86,9 +87,9 @@ fn shorten(path: &Path, home: Option<&Path>) -> String {
 fn find(
     roots: &[PathBuf],
     agent_folders: &[PathBuf],
-    process_dirs: &[PathBuf],
     home: Option<&Path>,
     max_folders: usize,
+    known: &Mutex<HashSet<PathBuf>>,
 ) -> Discovery {
     let show = |path: &Path| shorten(path, home);
     let mut warnings = Vec::new();
@@ -144,22 +145,19 @@ fn find(
     found.extend(chosen.found);
     found.extend(agents.found);
 
-    found.extend(upwards.whole(process_dirs));
-
     let places: Vec<PathBuf> = agent_folders.into_iter().chain(starts).collect();
     warn_about_broken(&found, &places, &show, &mut warnings);
 
-    let mut common_dirs = HashSet::new();
-    let repos = one_for_each(found, &mut common_dirs);
-    Discovery { repos, common_dirs, warnings }
+    Discovery { repos: one_for_each(found, known), warnings }
 }
 
 /// One folder per repository is enough: git lists the other worktrees.
-fn one_for_each(found: Vec<Checkout>, seen: &mut HashSet<PathBuf>) -> Vec<PathBuf> {
+fn one_for_each(found: Vec<Checkout>, known: &Mutex<HashSet<PathBuf>>) -> Vec<PathBuf> {
+    let mut known = known.lock().unwrap();
     let mut repos: Vec<PathBuf> = found
         .into_iter()
         .filter(|checkout| checkout.link != Link::RepoGone)
-        .filter(|checkout| seen.insert(checkout.common_dir.clone()))
+        .filter(|checkout| known.insert(checkout.common_dir.clone()))
         .map(|checkout| checkout.dir)
         .collect();
     repos.sort();
@@ -496,7 +494,7 @@ mod tests {
 
         fn roots(&self, roots: &[&str]) -> Discovery {
             let roots: Vec<_> = roots.iter().map(|root| self.path(root)).collect();
-            find(&roots, &[], &[], None, 1000)
+            find(&roots, &[], None, 1000, &Mutex::default())
         }
     }
 
@@ -565,7 +563,7 @@ mod tests {
             tree.folder(&format!("code/{n:02}/deeper"));
         }
         let near = tree.repo("code/00-near");
-        let found = find(&[tree.path("code")], &[], &[], None, 10);
+        let found = find(&[tree.path("code")], &[], None, 10, &Mutex::default());
         assert_eq!(found.repos, [near]);
         assert_eq!(found.warnings.len(), 1);
         assert!(found.warnings[0].starts_with("Stopped searching after 10 folders"));
@@ -603,7 +601,7 @@ mod tests {
         let first = tree.worktree("codex/a1/target", "code/app/.git", "target");
         tree.worktree("codex/b2/app", "code/app/.git", "app");
         let folders = [tree.path("codex"), tree.path("cursor")];
-        assert_found(&find(&[], &folders, &[], None, 1000), &[&first]);
+        assert_found(&find(&[], &folders, None, 1000, &Mutex::default()), &[&first]);
     }
 
     #[test]
@@ -618,7 +616,13 @@ mod tests {
         let home = tree.path("home");
         let codex = tree.path("home/.codex/worktrees");
         // Chosen as a root as well: still counted once.
-        let found = find(slice::from_ref(&codex), slice::from_ref(&codex), &[], Some(&home), 1000);
+        let found = find(
+            slice::from_ref(&codex),
+            slice::from_ref(&codex),
+            Some(&home),
+            1000,
+            &Mutex::default(),
+        );
         assert_eq!(found.repos, [app]);
         let place = Path::new("~").join(".codex").join("worktrees").display().to_string();
         assert_eq!(
@@ -643,7 +647,11 @@ mod tests {
             tree.folder("home/code"),
             tree.path("home/code/app/deleted/folder"),
         ];
-        assert_found(&find(&[], &[], &dirs, None, 1000), &[&app]);
+        let known = Mutex::default();
+        assert_eq!(above(&dirs, None, &known), [app]);
+        // Whoever comes second leaves it out.
+        assert_found(&find(&[tree.path("home")], &[], None, 1000, &known), &[]);
+        assert!(above(&dirs, None, &known).is_empty());
     }
 
     #[test]
@@ -653,8 +661,9 @@ mod tests {
         let notes = tree.folder("home/notes");
         let app = tree.repo("home/code/app");
         tree.repo("home/Library/cache");
-        assert_found(&find(&[], &[], &[home.clone(), notes], Some(&home), 1000), &[]);
-        assert_found(&find(slice::from_ref(&home), &[], &[], Some(&home), 1000), &[&app]);
+        assert!(above(&[home.clone(), notes], Some(&home), &Mutex::default()).is_empty());
+        let found = find(slice::from_ref(&home), &[], Some(&home), 1000, &Mutex::default());
+        assert_found(&found, &[&app]);
     }
 
     #[cfg(unix)]
@@ -681,7 +690,7 @@ mod tests {
         let pruned = tree.path("elsewhere/app.git/worktrees/pruned");
         let codex = tree.path("codex");
         tree.git_file("codex/a/app", &pruned);
-        assert_eq!(find(&[], &[codex], &[], None, 1000).repos, [app]);
+        assert_eq!(find(&[], &[codex], None, 1000, &Mutex::default()).repos, [app]);
     }
 
     #[cfg(unix)]
@@ -700,7 +709,7 @@ mod tests {
         // The administrator may read it anyway.
         let readable = fs::read_dir(&closed[0]).is_ok();
         let roots = [tree.path("code"), tree.path("root")];
-        let found = find(&roots, &[tree.path("codex")], &[], None, 1000);
+        let found = find(&roots, &[tree.path("codex")], None, 1000, &Mutex::default());
         set(0o700);
         let expected = [
             format!("No permission to look inside {}.", closed[2].display()),
