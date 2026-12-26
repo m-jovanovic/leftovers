@@ -32,7 +32,8 @@ impl MainView {
         let when = store.scanned_at.filter(|_| warnings.is_empty() || !narrow);
         let when = when.map(|at| {
             let ago = time_ago(at, store.now);
-            match (store.is_stale(), store.scanning) {
+            // The first list has no last scan.
+            match (store.is_stale() && !store.filling, store.scanning) {
                 (true, true) => format!("Checking, last scan {ago}"),
                 (true, false) => format!("Last scan {ago}"),
                 (false, true) => "Scanning".to_owned(),

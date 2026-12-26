@@ -3,7 +3,9 @@
 
 use gpui::{Context, FontWeight, Role, Window, div, prelude::*, px};
 
-use super::{MainView, controls::button, empty::first_run, text::visible, theme::Theme};
+use super::{
+    MainView, controls::button, empty::first_run, list::to_come, text::visible, theme::Theme,
+};
 
 impl MainView {
     pub(super) fn body(
@@ -15,6 +17,8 @@ impl MainView {
         let problems = self.problems(theme, cx);
         let content = if !self.lines.is_empty() {
             self.list(theme, cx).into_any_element()
+        } else if self.nothing_yet(cx) {
+            to_come(theme, cx).into_any_element()
         } else {
             self.empty_screen(theme, cx)
         };
