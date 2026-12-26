@@ -55,7 +55,7 @@ pub fn scan_repo(
     connection: &Connection,
 ) -> Result<Repo, String> {
     let listing = Listing::read(dir)?;
-    let looked = listing.look(dir, snapshot, ctx);
+    let looked = listing.look(dir, snapshot, ctx, &|_| ());
     if !ctx.github || !listing.has_worktrees() {
         return Ok(looked.repo);
     }
@@ -71,7 +71,7 @@ pub fn scan_with(
     merged: &[Merged],
 ) -> Result<Repo, String> {
     let listing = Listing::read(dir)?;
-    let looked = listing.look(dir, snapshot, ctx);
+    let looked = listing.look(dir, snapshot, ctx, &|_| ());
     Ok(listing.with_answer(dir, &looked, snapshot, ctx, &Ok(merged.to_vec())))
 }
 
@@ -174,15 +174,27 @@ impl Listing {
         !self.entries.is_empty()
     }
 
-    /// Asks git about every worktree, and describes them without GitHub.
-    pub fn look(&self, dir: &Path, snapshot: &Snapshot, ctx: &Context) -> Looked {
+    pub fn place(&self) -> Place {
+        let worktrees = self.entries.iter().map(|entry| entry.path.clone()).collect();
+        Place { project: self.path.clone(), worktrees }
+    }
+
+    /// Asks git about every worktree, and describes them without GitHub. Each
+    /// goes to `found` at once, in any order.
+    pub fn look(
+        &self,
+        dir: &Path,
+        snapshot: &Snapshot,
+        ctx: &Context,
+        found: &(dyn Fn(&Worktree) + Sync),
+    ) -> Looked {
         let mut warnings = Vec::new();
         let mut has_remote_branches = false;
         let mut shared = None;
         if self.has_worktrees() {
             let settings = Git::open_shared(dir, &self.common_dir, &self.patience);
-            let found = settings.as_ref().map_err(String::clone);
-            match found.and_then(|git| git.has_remote_branches()) {
+            let opened = settings.as_ref().map_err(String::clone);
+            match opened.and_then(|git| git.has_remote_branches()) {
                 Ok(found) => has_remote_branches = found,
                 Err(error) => warnings.push(format!(
                     "Could not read the remote branches of {}: {error}",
@@ -192,15 +204,17 @@ impl Listing {
             shared = settings.ok().map(|git| Shared::new(self, git, has_remote_branches, ctx));
         }
         let work: Vec<_> = self.entries.iter().zip(self.inside(snapshot)).collect();
-        let found = in_parallel(&work, |(entry, inside)| {
+        let looked = in_parallel(&work, |(entry, inside)| {
             let shared = shared.as_ref();
             let look = look_at(entry, self, has_remote_branches, shared);
             // Only a merged pull request makes a difference between them.
             let abandoned = HashSet::new();
             let facts = self.facts(entry, &look, inside, &abandoned, shared, None);
-            (look, describe(entry, &self.path, facts, ctx))
+            let worktree = describe(entry, &self.path, facts, ctx);
+            found(&worktree);
+            (look, worktree)
         });
-        let (looks, worktrees) = found.into_iter().unzip();
+        let (looks, worktrees) = looked.into_iter().unzip();
         Looked {
             repo: Repo { path: self.path.clone(), worktrees, warnings },
             looks,
@@ -321,9 +335,7 @@ impl Listing {
             let mut processes = snapshot.processes.iter();
             processes.any(|process| process.pid == pid && process.service == Some(true))
         };
-        let worktrees = self.entries.iter().map(|entry| entry.path.clone()).collect();
-        let place = Place { project: self.path.clone(), worktrees };
-        processes::rows(snapshot, &[place], ctx)
+        processes::rows(snapshot, &[self.place()], ctx)
             .into_iter()
             .flatten()
             .filter(|row| row.status != Status::InUse)

@@ -9,7 +9,7 @@ use std::{
 };
 
 use leftovers::{
-    Options, agents,
+    Early, Options, agents,
     cleanup::{Plan, Step, Target},
     disk::Size,
     model::{
@@ -28,7 +28,7 @@ use crate::{
 
 /// What `--sample=` takes.
 #[cfg(test)]
-pub const STATES: [&str; 13] = [
+pub const STATES: [&str; 14] = [
     "default",
     "first-run",
     "clean",
@@ -36,6 +36,7 @@ pub const STATES: [&str; 13] = [
     "huge",
     "error",
     "loading",
+    "filling",
     "cleanup",
     "cleanup-running",
     "cleanup-done",
@@ -68,7 +69,7 @@ pub fn store(state: &str) -> Store {
     }
     match state {
         // Never finishes, so every other scan waits for it.
-        "loading" => store.scanning = true,
+        "loading" | "filling" => (store.scanning, store.filling) = (true, true),
         "error" => store.scan_error = Some(NO_GIT.into()),
         "update" | "update-failed" => {
             store.update = Some(Update {
@@ -130,7 +131,7 @@ struct SampleMachine {
 }
 
 impl Machine for SampleMachine {
-    fn scan(&self, _options: &Options, _early: &dyn Fn(Report)) -> Result<Report, String> {
+    fn scan(&self, _options: &Options, _early: &dyn Fn(Early)) -> Result<Report, String> {
         pause(500);
         if self.state == "error" {
             return Err(NO_GIT.into());
@@ -1016,7 +1017,8 @@ mod tests {
             store.read_with(cx, |store, _| {
                 let settled = !matches!(state, "error" | "loading");
                 assert_eq!(store.groups.is_some(), settled, "{state}");
-                assert_eq!(store.scanning, state == "loading");
+                assert_eq!(store.scanning, matches!(state, "loading" | "filling"));
+                assert_eq!(store.filling, store.scanning);
                 assert_eq!(store.scan_error.is_some(), state == "error");
                 assert_eq!(store.cleanup.is_some(), state.starts_with("cleanup"), "{state}");
                 assert_eq!(store.busy_cleaning(), state == "cleanup-running");
