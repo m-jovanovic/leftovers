@@ -1,5 +1,5 @@
-//! What the window shows when there is no list: before the first scan, while
-//! it runs, when it finds nothing, and when nothing fits the filters.
+//! What the window shows when there is no list: before the first scan, when it
+//! finds nothing or fails, and when nothing fits the filters.
 
 use std::time::Duration;
 
@@ -127,24 +127,15 @@ impl MainView {
                 .child(self.checked(complete, theme, cx))
                 .into_any_element();
         }
-        if let Some(error) = &store.scan_error {
-            let title = headline("The scan did not finish".into(), theme);
-            let about = visible(error).into();
-            return screen(fridge(Scene::Unplugged, 1., theme), title, about, theme)
-                .child(
-                    main_button("scan-first", "Try again", theme)
-                        .mt(px(16.))
-                        .on_click(cx.listener(|this, _, _, cx| this.scan(cx))),
-                )
-                .into_any_element();
-        }
-        screen(
-            fridge_and_tiles(Scene::Peeking, theme),
-            headline("Looking through your projects".into(), theme),
-            "This takes a few seconds the first time.".into(),
-            theme,
-        )
-        .into_any_element()
+        let error = store.scan_error.as_deref().unwrap_or_default();
+        let title = headline("The scan did not finish".into(), theme);
+        screen(fridge(Scene::Unplugged, 1., theme), title, visible(error).into(), theme)
+            .child(
+                main_button("scan-first", "Try again", theme)
+                    .mt(px(16.))
+                    .on_click(cx.listener(|this, _, _, cx| this.scan(cx))),
+            )
+            .into_any_element()
     }
 
     /// What was looked at, or what could not be.
@@ -228,11 +219,6 @@ fn fridge(scene: Scene, scale: f32, theme: &Theme) -> AnyElement {
     let animation = match scene {
         // The door swings open once, the light goes on, and it stays like that.
         Scene::Clean => Animation::new(Duration::from_millis(1100)).with_easing(ease_out_quint()),
-        // It starts half open, which is also how it stays without motion.
-        Scene::Peeking => Animation::new(Duration::from_millis(3200))
-            .repeat()
-            .with_easing(|t| (t + 0.5) % 1.)
-            .with_max_fps(30.),
         Scene::Asking | Scene::Ajar | Scene::Unplugged => return draw(1.).into_any_element(),
     };
     div()
@@ -270,7 +256,7 @@ pub(super) fn headline(words: SharedString, theme: &Theme) -> gpui::Stateful<Div
         .child(words)
 }
 
-fn paragraph(words: SharedString, theme: &Theme) -> gpui::Stateful<Div> {
+pub(super) fn paragraph(words: SharedString, theme: &Theme) -> gpui::Stateful<Div> {
     div()
         .id("summary")
         .role(Role::Paragraph)

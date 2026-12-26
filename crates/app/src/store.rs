@@ -16,7 +16,7 @@ use std::{
 
 use gpui::{App, Context, PathPromptOptions, SystemNotification};
 use leftovers::{
-    Options, WAITING_FOR_DOCKER,
+    Early, Options, WAITING_FOR_DOCKER,
     cleanup::{self, Event, Plan, Target},
     disk::{self, Size},
     model::{Limits, Project, Report, Status},
@@ -48,9 +48,9 @@ const LOOK_AGAIN: Duration = Duration::from_secs(60 * 60);
 /// Everything the store asks of the computer. Tests and `--sample` answer the
 /// same questions without touching it.
 pub trait Machine: Send + Sync + 'static {
-    /// Blocks. Called on a background thread, as is `run`. While something
-    /// takes long to answer, `early` gets the rest, only for looking.
-    fn scan(&self, options: &Options, early: &dyn Fn(Report)) -> Result<Report, String>;
+    /// Blocks. Called on a background thread, as is `run`. In the meantime,
+    /// `early` gets what there is so far, only for looking.
+    fn scan(&self, options: &Options, early: &dyn Fn(Early)) -> Result<Report, String>;
     fn plan(&self, report: &Report, target: &Target) -> Result<Plan, String>;
     /// The same for many at once, in their order.
     fn plans(&self, report: &Report, targets: &[&Target]) -> Vec<Result<Plan, String>> {
@@ -95,7 +95,7 @@ struct ThisMachine {
 }
 
 impl Machine for ThisMachine {
-    fn scan(&self, options: &Options, early: &dyn Fn(Report)) -> Result<Report, String> {
+    fn scan(&self, options: &Options, early: &dyn Fn(Early)) -> Result<Report, String> {
         Ok(leftovers::scan_showing(options, early))
     }
 
@@ -375,6 +375,8 @@ pub struct Store {
     pub warnings: Vec<String>,
     pub scanned_at: Option<i64>,
     pub scanning: bool,
+    /// The first list is being filled in, or about to be.
+    pub filling: bool,
     pub scan_error: Option<String>,
     /// `None` only if the settings file could not be read.
     pub settings: Option<Settings>,
@@ -742,6 +744,7 @@ impl Store {
             return;
         };
         self.scanning = true;
+        self.filling = self.report.is_none();
         self.gone.clear();
         let options = Options {
             roots: settings.roots,
@@ -756,8 +759,11 @@ impl Store {
         let before = (self.stale || self.report.is_none()).then(|| self.report.clone());
         let (sender, early) = async_channel::unbounded();
         let scan = cx.background_executor().spawn(async move {
-            let show = |report: Report| {
-                if let Some(before) = &before {
+            let show = |Early { report, found_all }: Early| {
+                if let Some(before) = &before
+                    // A whole list from the last time says more than a part of this one.
+                    && (found_all || before.is_none())
+                {
                     let report = with_last_docker(report, before.as_ref());
                     let _ = sender.try_send(Scanned::new(report, &*machine));
                 }
@@ -804,7 +810,11 @@ impl Store {
         cx: &mut Context<Self>,
     ) {
         self.scanning = false;
-        let order = if std::mem::take(&mut self.sort) { Order::Sort } else { order };
+        // While the list was filled in, new rows did not move the others. Now
+        // they can go where they belong, unless the person is at it already.
+        let untouched = self.open.is_empty() && self.selected.is_empty();
+        let sort = std::mem::take(&mut self.filling) && untouched;
+        let order = if std::mem::take(&mut self.sort) || sort { Order::Sort } else { order };
         self.now = now();
         match result {
             Ok(mut scanned) => {
@@ -1361,8 +1371,8 @@ mod tests {
     struct Script {
         /// Reports to give in turn; the last one again and again.
         reports: Mutex<VecDeque<Report>>,
-        /// Given by the next scan before its report.
-        early: Mutex<Option<Report>>,
+        /// Given in turn by the next scan before its report.
+        early: Mutex<Vec<Early>>,
         loads: Mutex<VecDeque<Load>>,
         disk_full: bool,
         scans: Mutex<Vec<Options>>,
@@ -1394,11 +1404,9 @@ mod tests {
     }
 
     impl Machine for Script {
-        fn scan(&self, options: &Options, early: &dyn Fn(Report)) -> Result<Report, String> {
+        fn scan(&self, options: &Options, early: &dyn Fn(Early)) -> Result<Report, String> {
             lock(&self.scans).push(options.clone());
-            if let Some(report) = lock(&self.early).take() {
-                early(report);
-            }
+            std::mem::take(&mut *lock(&self.early)).into_iter().for_each(early);
             let mut reports = lock(&self.reports);
             let next =
                 if reports.len() > 1 { reports.pop_front() } else { reports.front().cloned() };
@@ -1501,6 +1509,11 @@ mod tests {
         items(&visible).map(|item| item.name.clone()).collect()
     }
 
+    /// Everything but Docker or GitHub.
+    fn late(report: Report) -> Mutex<Vec<Early>> {
+        Mutex::new(vec![Early { report, found_all: true }])
+    }
+
     fn marked(mark: &str) -> Report {
         Report { warnings: vec![mark.into()], ..report(vec![]) }
     }
@@ -1517,7 +1530,7 @@ mod tests {
         };
         let mut complete = Report { warnings: vec![], ..early.clone() };
         complete.other.volumes = vec![volume("data", Unknown)];
-        let script = Script { early: Mutex::new(Some(early.clone())), ..Script::new([complete]) };
+        let script = Script { early: late(early.clone()), ..Script::new([complete]) };
         let (script, store) = open(script, cx);
         // What the window can draw while a scan runs: how fresh, and what.
         let drawn = Rc::new(RefCell::new(Vec::<(bool, Vec<String>)>::new()));
@@ -1549,19 +1562,77 @@ mod tests {
 
         // A complete list stays until the next one is complete.
         drawn.borrow_mut().clear();
-        *lock(&script.early) = Some(early);
+        *lock(&script.early) = lock(&late(early)).clone();
         store.update(cx, |store, cx| store.scan(Order::Keep, cx));
         cx.run_until_parked();
         let complete = (false, vec!["done".to_owned(), "data".to_owned()]);
         assert!(!drawn.borrow().is_empty() && drawn.borrow().iter().all(|it| *it == complete));
 
         // An early list with nothing in it says nothing.
-        let (_, store) = open(
-            Script { early: Mutex::new(Some(report(vec![]))), ..Script::new([marked("error")]) },
-            cx,
-        );
+        let (_, store) =
+            open(Script { early: late(report(vec![])), ..Script::new([marked("error")]) }, cx);
         cx.run_until_parked();
         store.read_with(cx, |store, _| assert!(store.report.is_none() && !store.is_stale()));
+    }
+
+    #[gpui::test]
+    fn the_first_list_fills_in_and_is_sorted_in_the_end(cx: &mut TestAppContext) {
+        let (murky, busy) = (worktree("murky", Unknown), worktree("busy", InUse));
+        // Then GitHub says that it was merged.
+        let merged = worktree("busy", ProbablyDone);
+        let part = |worktrees| Early { report: one(worktrees, vec![]), found_all: false };
+        let steps = || {
+            Mutex::new(vec![
+                part(vec![]),
+                part(vec![murky.clone()]),
+                part(vec![murky.clone(), busy.clone()]),
+            ])
+        };
+        let complete = || one(vec![murky.clone(), merged.clone()], vec![]);
+        for touched in [false, true] {
+            let script = Script { early: steps(), ..Script::new([complete()]) };
+            let (script, store) = open(script, cx);
+            let drawn = Rc::new(RefCell::new(Vec::<Vec<String>>::new()));
+            let seen = drawn.clone();
+            let _looking = cx.update(|cx| {
+                cx.observe(&store, move |store, cx| {
+                    store.update(cx, |store, _| {
+                        if !store.scanning || store.report.is_none() {
+                            return;
+                        }
+                        assert!(store.filling && store.is_stale());
+                        seen.borrow_mut().push(names(store));
+                        if touched {
+                            let id = items(&store.visible()).next().unwrap().id.clone();
+                            store.open.insert(id);
+                        }
+                    });
+                })
+            });
+            store.read_with(cx, |store, _| assert!(store.filling && store.groups.is_none()));
+            cx.run_until_parked();
+            let mut drawn = drawn.borrow().clone();
+            drawn.dedup();
+            assert_eq!(drawn.last().unwrap(), &["murky", "busy"]);
+            assert_eq!(drawn[0], ["murky"]);
+            store.read_with(cx, |store, _| {
+                assert!(!store.filling && !store.is_stale());
+                // Nothing moves away from under a person who has opened a row.
+                let order = if touched { ["murky", "busy"] } else { ["busy", "murky"] };
+                assert_eq!(names(store), order);
+            });
+
+            // With a list from the last time, a part of the next one is not shown.
+            let next = Script { early: steps(), ..Script::new([complete()]) };
+            *lock(&next.kept) = lock(&script.kept).clone();
+            let (_, next) = open(next, cx);
+            next.read_with(cx, |store, _| assert!(!store.filling && store.is_stale()));
+            let _looking = cx.update(|cx| {
+                cx.observe(&next, |store, cx| assert_eq!(store.read(cx).counts().all, 2))
+            });
+            cx.run_until_parked();
+            next.read_with(cx, |store, _| assert!(!store.is_stale()));
+        }
     }
 
     #[test]
@@ -2085,13 +2156,13 @@ mod tests {
         for (early, complete, expected) in [(&done, &before, 1), (&before, &done, 0)] {
             let already = cx.shown_system_notifications().len();
             let script = Script {
-                early: Mutex::new(Some(early.clone())),
+                early: late(early.clone()),
                 ..Script::new([complete.clone(), done.clone()])
             };
             let github = Settings { github: true, ..stored() };
             let (script, _store) = open(script.loading([Ok(github)]), cx);
             cx.run_until_parked();
-            assert!(lock(&script.early).is_none());
+            assert!(lock(&script.early).is_empty());
             assert_eq!(cx.shown_system_notifications().len(), already);
             cx.executor().advance_clock(Duration::from_secs(16 * 60));
             cx.run_until_parked();

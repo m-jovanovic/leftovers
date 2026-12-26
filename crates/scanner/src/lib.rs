@@ -18,20 +18,22 @@ mod time;
 pub mod worktrees;
 
 use std::{
-    collections::HashSet,
-    panic::catch_unwind,
+    collections::{BTreeMap, HashSet},
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     path::PathBuf,
     sync::{
-        Mutex,
+        Mutex, OnceLock,
         atomic::{AtomicUsize, Ordering},
-        mpsc::{self, RecvTimeoutError, Sender},
+        mpsc::{self, Sender},
     },
+    thread::Scope,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use github::Merged;
-use model::{Limits, Project, Report, SCHEMA_VERSION};
-use worktrees::{Listing, Looked, Repo};
+use discover::Discovery;
+use model::{Limits, Project, Report, SCHEMA_VERSION, Worktree};
+use processes::Place;
+use worktrees::{Listing, Repo};
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
@@ -56,170 +58,318 @@ pub struct Context {
 /// without.
 const LATE: Duration = Duration::from_millis(500);
 
+/// How long after an early report the next one may follow.
+const PAUSE: Duration = Duration::from_millis(100);
+
 /// What an early report says while it waits.
 pub const WAITING_FOR_DOCKER: &str = "Docker has not answered yet.";
 pub const WAITING_FOR_GITHUB: &str = "GitHub has not answered yet.";
 
-/// Repositories that were read together.
-struct Batch {
-    warnings: Vec<String>,
-    listings: Vec<(PathBuf, Listing)>,
-    looked: Vec<Looked>,
+/// What a scan has so far. Only for looking.
+#[derive(Debug, Clone)]
+pub struct Early {
+    pub report: Report,
+    /// Every project was looked at, and only Docker or GitHub is late.
+    pub found_all: bool,
 }
 
-impl Batch {
-    /// Adds what GitHub said about each repository.
-    fn hear(
-        &mut self,
-        merged: &[Result<Vec<Merged>, String>],
+/// Which search led to a repository, and its place among what that found.
+type At = (usize, usize);
+
+/// What the threads of a scan tell the one that makes the reports.
+enum News {
+    /// With the repositories that containers lead to.
+    Docker(docker::Snapshot, Vec<PathBuf>),
+    /// The repositories that something runs in.
+    Processes(Vec<PathBuf>),
+    /// The repositories in the chosen folders and in those of the agents.
+    Folders(Discovery),
+    /// Git listed the worktrees of a repository.
+    Listed(At, Found),
+    Worktree(At, Worktree),
+    /// Every worktree of a repository was looked at.
+    Looked(At, Repo),
+    Unreadable(At, String),
+    /// Everything that one search found was looked at.
+    LookedAtAll {
+        /// And GitHub was asked about it.
+        asks: bool,
+    },
+    /// The same repositories with what GitHub said.
+    GitHub(Vec<(At, Repo)>),
+    /// A thread panicked, and the scan will too.
+    Broken,
+}
+
+/// A repository, as far as it was looked at.
+#[derive(Clone)]
+struct Found {
+    /// With all of its worktrees from the start.
+    place: Place,
+    repo: Repo,
+}
+
+/// What the threads of a scan share.
+struct Scan {
+    ctx: Context,
+    connection: github::Connection,
+    /// Where the repositories are that a search has found.
+    known: Mutex<HashSet<PathBuf>>,
+    /// The same, as git says it.
+    listed: Mutex<HashSet<PathBuf>>,
+    snapshot: OnceLock<processes::Snapshot>,
+}
+
+impl Scan {
+    /// Looks at the repositories that one search found, and tells about each
+    /// worktree as soon as it is known. GitHub is asked in the meantime.
+    fn look(
+        &self,
+        search: usize,
+        dirs: &[PathBuf],
         snapshot: &processes::Snapshot,
-        ctx: &Context,
+        sender: &Sender<News>,
     ) {
-        let work: Vec<_> = self.listings.iter().zip(&self.looked).zip(merged).collect();
-        let repos = in_parallel(&work, |(((dir, listing), looked), merged)| {
-            listing.with_answer(dir, looked, snapshot, ctx, merged)
+        let ctx = &self.ctx;
+        // Nobody listens any more once another thread has panicked.
+        let tell = |news| drop(sender.send(news));
+        let dirs: Vec<(At, &PathBuf)> =
+            dirs.iter().enumerate().map(|(index, dir)| ((search, index), dir)).collect();
+        let listings = in_parallel(&dirs, |(at, dir)| match Listing::read(dir) {
+            Ok(listing) => {
+                let is_new = self.listed.lock().unwrap().insert(listing.common_dir.clone());
+                is_new.then(|| {
+                    let place = listing.place();
+                    let path = place.project.clone();
+                    let repo = Repo { path, worktrees: Vec::new(), warnings: Vec::new() };
+                    tell(News::Listed(*at, Found { place, repo }));
+                    (*at, *dir, listing)
+                })
+            }
+            Err(error) => {
+                let warning = format!("Could not read {}: {error}", dir.display());
+                tell(News::Unreadable(*at, warning));
+                None
+            }
         });
-        for (looked, repo) in self.looked.iter_mut().zip(repos) {
-            looked.repo = repo;
-        }
+        let listings: Vec<_> = listings.into_iter().flatten().collect();
+        let asks = ctx.github && listings.iter().any(|(.., listing)| listing.has_worktrees());
+        std::thread::scope(|scope| {
+            let merged = asks.then(|| {
+                scope.spawn(|| {
+                    in_parallel(&listings, |(_, dir, listing)| match listing.has_worktrees() {
+                        true => github::merged(dir, &self.connection),
+                        false => Ok(Vec::new()),
+                    })
+                })
+            });
+            let looked = in_parallel(&listings, |(at, dir, listing)| {
+                let found = |worktree: &Worktree| tell(News::Worktree(*at, worktree.clone()));
+                let looked = listing.look(dir, snapshot, ctx, &found);
+                tell(News::Looked(*at, looked.repo.clone()));
+                looked
+            });
+            tell(News::LookedAtAll { asks });
+            let Some(merged) = merged else { return };
+            let merged = merged.join().unwrap_or_else(|panic| resume_unwind(panic));
+            let work: Vec<_> = listings.iter().zip(&looked).zip(&merged).collect();
+            tell(News::GitHub(in_parallel(&work, |(((at, dir, listing), looked), merged)| {
+                (*at, listing.with_answer(dir, looked, snapshot, ctx, merged))
+            })));
+        });
     }
 }
 
-enum Answer {
-    Docker(docker::Snapshot),
-    /// For the batch with this index, one for each of its repositories.
-    GitHub(usize, Vec<Result<Vec<Merged>, String>>),
+/// Runs a part of a scan on a thread of its own.
+fn start<'scope>(
+    scope: &'scope Scope<'scope, '_>,
+    sender: &Sender<News>,
+    work: impl FnOnce(&Sender<News>) + Send + 'scope,
+) {
+    let sender = sender.clone();
+    scope.spawn(move || {
+        if let Err(panic) = catch_unwind(AssertUnwindSafe(|| work(&sender))) {
+            let _ = sender.send(News::Broken);
+            resume_unwind(panic);
+        }
+    });
+}
+
+/// What has come in, and what is still on its way.
+struct SoFar {
+    repos: BTreeMap<At, Found>,
+    unreadable: BTreeMap<At, String>,
+    folder_warnings: Vec<String>,
+    containers: Option<docker::Snapshot>,
+    /// For processes and in folders.
+    searches: usize,
+    /// Searches whose repositories are being looked at.
+    looking: usize,
+    /// Questions to GitHub without an answer.
+    asking: usize,
+}
+
+impl SoFar {
+    /// Returns repositories to look at.
+    fn hear(&mut self, news: News) -> Vec<PathBuf> {
+        match news {
+            News::Docker(containers, repos) => {
+                self.containers = Some(containers);
+                return repos;
+            }
+            News::Processes(repos) => {
+                self.searches -= 1;
+                return repos;
+            }
+            News::Folders(found) => {
+                self.searches -= 1;
+                self.folder_warnings = found.warnings;
+                return found.repos;
+            }
+            News::Listed(at, found) => drop(self.repos.insert(at, found)),
+            News::Worktree(at, worktree) => {
+                self.repos.entry(at).and_modify(|found| found.repo.worktrees.push(worktree));
+            }
+            News::Looked(at, repo) => self.replace(at, repo),
+            News::Unreadable(at, warning) => drop(self.unreadable.insert(at, warning)),
+            News::LookedAtAll { asks } => {
+                self.looking -= 1;
+                self.asking += usize::from(asks);
+            }
+            News::GitHub(repos) => {
+                self.asking -= 1;
+                repos.into_iter().for_each(|(at, repo)| self.replace(at, repo));
+            }
+            News::Broken => {}
+        }
+        Vec::new()
+    }
+
+    fn replace(&mut self, at: At, repo: Repo) {
+        self.repos.entry(at).and_modify(|found| found.repo = repo);
+    }
+
+    fn found_all(&self) -> bool {
+        self.searches == 0 && self.looking == 0
+    }
+
+    fn is_complete(&self) -> bool {
+        self.found_all() && self.asking == 0 && self.containers.is_some()
+    }
+
+    fn report(&self, snapshot: &processes::Snapshot, ctx: &Context, started: Instant) -> Report {
+        let mut warnings = [&snapshot.warnings[..], &self.folder_warnings].concat();
+        warnings.extend(self.unreadable.values().cloned());
+        warnings.extend(self.repos.values().flat_map(|found| &found.repo.warnings).cloned());
+        // Before that, a container may seem to belong to no project.
+        let containers = self.containers.clone().filter(|_| self.found_all());
+        if self.found_all() {
+            warnings.extend(containers.is_none().then(|| WAITING_FOR_DOCKER.into()));
+            warnings.extend((self.asking > 0).then(|| WAITING_FOR_GITHUB.into()));
+        }
+        let repos = self.repos.values().cloned().collect();
+        put_together(repos, snapshot, containers.unwrap_or_default(), warnings, ctx, started)
+    }
 }
 
 pub fn scan(options: &Options) -> Report {
     scan_showing(options, &|_| ())
 }
 
-/// The same. When Docker or GitHub takes long to answer, `early` gets everything
-/// else first, only for looking, and again once one of the two has answered.
-pub fn scan_showing(options: &Options, early: &dyn Fn(Report)) -> Report {
+/// The same. `early` gets what there is so far while the scan goes on.
+pub fn scan_showing(options: &Options, early: &dyn Fn(Early)) -> Report {
     let started = Instant::now();
-    let ctx = Context { now: now_ms(), limits: options.limits, github: options.github };
-    let connection = &github::Connection::default();
+    let scan = &Scan {
+        ctx: Context { now: now_ms(), limits: options.limits, github: options.github },
+        connection: github::Connection::default(),
+        known: Mutex::default(),
+        listed: Mutex::default(),
+        snapshot: OnceLock::new(),
+    };
 
     std::thread::scope(|scope| {
-        let (sender, answers) = mpsc::channel();
-        let tell = sender.clone();
-        scope.spawn(move || {
+        let (sender, news) = mpsc::channel();
+        start(scope, &sender, |sender| {
             let found = catch_unwind(docker::snapshot).unwrap_or_default();
-            let _ = tell.send(Answer::Docker(found));
+            let repos = discover::repos_above(&found.folders(), &scan.known);
+            let _ = sender.send(News::Docker(found, repos));
         });
-        let snapshot = processes::snapshot();
-        let mut warnings = snapshot.warnings.clone();
-        let folders: Vec<PathBuf> =
-            snapshot.processes.iter().filter_map(|process| process.cwd.clone()).collect();
-        let found = discover::find_repos(&options.roots, &folders);
-        warnings.extend(found.warnings);
+        start(scope, &sender, |sender| {
+            let snapshot = scan.snapshot.get_or_init(processes::snapshot);
+            let folders: Vec<PathBuf> =
+                snapshot.processes.iter().filter_map(|process| process.cwd.clone()).collect();
+            let repos = discover::repos_above(&folders, &scan.known);
+            let _ = sender.send(News::Processes(repos));
+        });
+        start(scope, &sender, |sender| {
+            let found = discover::find_repos(&options.roots, &scan.known);
+            let _ = sender.send(News::Folders(found));
+        });
 
-        let mut seen = HashSet::new();
-        // GitHub is asked while git looks at the worktrees.
-        let mut read = |dirs: &[PathBuf], batches: &mut Vec<Batch>, sender: Sender<Answer>| {
-            let (mut listings, mut warnings) = (Vec::new(), Vec::new());
-            for (dir, listing) in in_parallel(dirs, |dir| (dir.clone(), Listing::read(dir))) {
-                match listing {
-                    Ok(listing) if seen.insert(listing.common_dir.clone()) => {
-                        listings.push((dir, listing));
-                    }
-                    Ok(_) => {}
-                    Err(error) => {
-                        warnings.push(format!("Could not read {}: {error}", dir.display()));
-                    }
-                }
-            }
-            let ask = ctx.github && listings.iter().any(|(_, listing)| listing.has_worktrees());
-            if ask {
-                let index = batches.len();
-                let about = |(dir, listing): &(PathBuf, Listing)| {
-                    listing.has_worktrees().then(|| dir.clone())
-                };
-                let about: Vec<Option<PathBuf>> = listings.iter().map(about).collect();
-                scope.spawn(move || {
-                    let merged = in_parallel(&about, |dir| match dir {
-                        Some(dir) => github::merged(dir, connection),
-                        None => Ok(Vec::new()),
-                    });
-                    let _ = sender.send(Answer::GitHub(index, merged));
-                });
-            }
-            let looked =
-                in_parallel(&listings, |(dir, listing)| listing.look(dir, &snapshot, &ctx));
-            batches.push(Batch { warnings, listings, looked });
-            usize::from(ask)
+        let mut so_far = SoFar {
+            repos: BTreeMap::new(),
+            unreadable: BTreeMap::new(),
+            folder_warnings: Vec::new(),
+            containers: None,
+            searches: 2,
+            looking: 0,
+            asking: 0,
         };
-        let mut batches = Vec::new();
-        let mut asking = read(&found.repos, &mut batches, sender.clone());
-
-        let report = |batches: &[Batch], containers: Option<docker::Snapshot>, asking: usize| {
-            let mut warnings = warnings.clone();
-            let mut repos = Vec::new();
-            for batch in batches {
-                warnings.extend(batch.warnings.iter().cloned());
-                repos.extend(batch.looked.iter().map(|looked| looked.repo.clone()));
-                let said = batch.looked.iter().flat_map(|looked| &looked.repo.warnings);
-                warnings.extend(said.cloned());
+        // A status depends on what runs, so the processes have to be known.
+        let mut waiting = Vec::new();
+        let mut searches = 0..;
+        // When to show an early report, and from when on Docker and GitHub are late.
+        let (mut next, mut late) = (started + PAUSE, None);
+        let (mut changed, mut was_late) = (false, false);
+        while !so_far.is_complete() {
+            let found_all = so_far.found_all();
+            let now = Instant::now();
+            let is_late = found_all && now >= *late.get_or_insert(now + LATE);
+            changed |= is_late && !was_late;
+            was_late |= is_late;
+            let snapshot = scan.snapshot.get();
+            if let Some(snapshot) = snapshot.filter(|_| changed && now >= next) {
+                let report = so_far.report(snapshot, &scan.ctx, started);
+                early(Early { report, found_all: is_late });
+                changed = false;
+                next = Instant::now() + PAUSE;
             }
-            warnings.extend(containers.is_none().then(|| WAITING_FOR_DOCKER.into()));
-            warnings.extend((asking > 0).then(|| WAITING_FOR_GITHUB.into()));
-            put_together(repos, &snapshot, containers.unwrap_or_default(), warnings, &ctx, started)
-        };
-
-        let mut containers = None;
-        // Only Docker can lead to more repositories to ask GitHub about.
-        let mut sender = Some(sender);
-        let late = Instant::now() + LATE;
-        let mut shown = false;
-        while containers.is_none() || asking > 0 {
-            let wait = match shown {
-                true => command::NO_LIMIT,
-                false => late.saturating_duration_since(Instant::now()),
-            };
-            match answers.recv_timeout(wait) {
-                Ok(Answer::Docker(found_in_docker)) => {
-                    let more =
-                        discover::repos_above(&found_in_docker.folders(), &found.common_dirs);
-                    containers = Some(found_in_docker);
-                    if let Some(sender) = sender.take() {
-                        asking += read(&more, &mut batches, sender);
-                    }
+            let next = (changed && snapshot.is_some()).then_some(next);
+            let until = next.into_iter().chain(late.filter(|_| found_all && !is_late)).min();
+            let left = |until: Instant| until.saturating_duration_since(Instant::now());
+            match news.recv_timeout(until.map_or(command::NO_LIMIT, left)) {
+                // The scope ends with the same panic.
+                Ok(News::Broken) => break,
+                Ok(news) => {
+                    waiting.push(so_far.hear(news));
+                    changed = true;
                 }
-                Ok(Answer::GitHub(index, merged)) => {
-                    batches[index].hear(&merged, &snapshot, &ctx);
-                    asking -= 1;
-                }
-                Err(RecvTimeoutError::Timeout) => shown = true,
-                // A thread panicked, and this scope will too.
-                Err(RecvTimeoutError::Disconnected) => break,
+                Err(_) => {}
             }
-            if shown && (containers.is_none() || asking > 0) {
-                early(report(&batches, containers.clone(), asking));
+            let Some(snapshot) = scan.snapshot.get() else { continue };
+            for repos in waiting.drain(..).filter(|repos| !repos.is_empty()) {
+                so_far.looking += 1;
+                let search = searches.next().unwrap_or_default();
+                start(scope, &sender, move |sender| scan.look(search, &repos, snapshot, sender));
             }
         }
-        report(&batches, containers, asking)
+        let empty = processes::Snapshot::default();
+        so_far.report(scan.snapshot.get().unwrap_or(&empty), &scan.ctx, started)
     })
 }
 
 /// Sorts what was found into projects.
 fn put_together(
-    mut repos: Vec<Repo>,
+    mut repos: Vec<Found>,
     snapshot: &processes::Snapshot,
     containers: docker::Snapshot,
     mut warnings: Vec<String>,
     ctx: &Context,
     started: Instant,
 ) -> Report {
-    repos.sort_by(|a, b| a.path.cmp(&b.path));
-    let places: Vec<processes::Place> = repos
-        .iter()
-        .map(|repo| processes::Place {
-            project: repo.path.clone(),
-            worktrees: repo.worktrees.iter().map(|worktree| worktree.path.clone()).collect(),
-        })
-        .collect();
+    repos.sort_by(|a, b| a.repo.path.cmp(&b.repo.path));
+    let (places, repos): (Vec<Place>, Vec<Repo>) =
+        repos.into_iter().map(|found| (found.place, found.repo)).unzip();
     let rows = processes::rows(snapshot, &places, ctx);
     let docker = docker::assign(containers, &places, ctx);
     warnings.extend(docker.warnings);

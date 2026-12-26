@@ -219,6 +219,25 @@ fn a_scan_keeps_what_is_at_the_top(cx: &mut TestAppContext) {
     assert_eq!(top(cx), before);
 }
 
+#[gpui::test]
+fn the_window_is_whole_while_the_first_list_fills_in(cx: &mut TestAppContext) {
+    let (_, _, cx) = open("loading", cx);
+    for shown in ["to-come", "All", "open-search", "scan", "settings", "add-a-folder"] {
+        assert!(is_shown(shown, cx), "{shown}");
+    }
+    assert!(!is_shown("scan-first", cx) && !is_shown("review-all", cx));
+
+    let (view, store, cx) = open("filling", cx);
+    let more = |cx: &mut VisualTestContext| {
+        let is_more = |line: &list::Line| matches!(line, list::Line::More);
+        cx.update(|_, cx| view.read(cx).lines.iter().any(is_more))
+    };
+    assert!(more(cx) && !is_shown("to-come", cx));
+    assert!(is_shown("review-all", cx));
+    change(&store, cx, |store, _| (store.filling, store.scanning) = (false, false));
+    assert!(!more(cx));
+}
+
 /// Draws a few seconds, picture by picture.
 fn watch(cx: &mut VisualTestContext) {
     for _ in 0..80 {
@@ -230,7 +249,7 @@ fn watch(cx: &mut VisualTestContext) {
 
 #[gpui::test]
 fn draws_a_few_seconds_of_each_drawing(cx: &mut TestAppContext) {
-    for state in ["empty", "loading", "cleanup-done", "error"] {
+    for state in ["empty", "loading", "filling", "cleanup-done", "error"] {
         let (_, _, cx) = open(state, cx);
         watch(cx);
     }
