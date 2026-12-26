@@ -239,8 +239,6 @@ fn burst(pen: &mut Pen, width: f32, t: f32, colors: &[Hsla]) {
 pub enum Scene {
     /// Closed, with a question on a note.
     Asking,
-    /// Its door opens a bit and closes again.
-    Peeking,
     /// Open, lit and empty.
     Clean,
     /// Open a bit; not everything can be seen.
@@ -280,10 +278,6 @@ fn draw_fridge(pen: &mut Pen, scene: Scene, t: f32, theme: &Theme) {
     // How far the door is open, as an angle.
     let (angle, light): (f32, f32) = match scene {
         Scene::Asking | Scene::Unplugged => (0., 0.),
-        Scene::Peeking => {
-            let open = (t * std::f32::consts::PI).sin().powf(0.7);
-            (0.95 * open, open)
-        }
         Scene::Clean => (2.12 * t, ((t - 0.3) / 0.3).clamp(0., 1.)),
         Scene::Ajar => (0.75, 0.7),
     };
@@ -413,7 +407,7 @@ fn draw_fridge(pen: &mut Pen, scene: Scene, t: f32, theme: &Theme) {
             pen.line(&[(x + 15., y + 3.5), (x + 21., y + 3.5)], 2.2, theme.edge);
             pen.line(&[(x + 15., y + 9.5), (x + 21., y + 9.5)], 2.2, theme.edge);
         }
-        Scene::Peeking | Scene::Ajar => {}
+        Scene::Ajar => {}
     }
 }
 

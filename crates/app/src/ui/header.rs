@@ -2,14 +2,14 @@
 //! the commands.
 
 use gpui::{
-    AnimationExt, AnyElement, Context, Div, FontWeight, Role, SpringAnimation, SpringConfig,
-    Window, div, linear_color_stop, linear_gradient, point, prelude::*, px,
+    AnimationExt, AnyElement, Context, Div, FontWeight, Role, SharedString, SpringAnimation,
+    SpringConfig, Window, div, linear_color_stop, linear_gradient, point, prelude::*, px,
 };
 
 use super::{
     MainView,
     controls::{CHECKING, clean_up_button},
-    empty::headline,
+    empty::{headline, paragraph},
     shapes,
     theme::{RADIUS_CARD, Theme},
 };
@@ -42,13 +42,22 @@ impl MainView {
     }
 
     fn banner(&self, theme: &Theme, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let summary = self.summary.as_ref()?;
+        let filling = self.store.read(cx).filling;
+        let Some(summary) = &self.summary else {
+            let about = "Everything shows up below as soon as it is found.";
+            return self.nothing_yet(cx).then(|| looking(about.into(), theme));
+        };
         let size = theme.size;
         let narrow = size.narrow();
         let low = f32::from(window.viewport_size().height) < LOW;
         let count = self.store.read(cx).all_done_targets().len();
         let done = count > 0;
-        let sentence = format!("{} probably done", summary.lead);
+        if filling && !done {
+            // Too early to say that nothing is.
+            return Some(looking(summary.detail.join(" ").into(), theme));
+        }
+        let so_far = if filling { " so far" } else { "" };
+        let sentence = format!("{} probably done{so_far}", summary.lead);
         let words = div()
             .flex_1()
             .min_w_0()
@@ -148,6 +157,14 @@ impl MainView {
                 .into_any_element(),
         )
     }
+}
+
+/// The banner while the first list fills in.
+fn looking(about: SharedString, theme: &Theme) -> AnyElement {
+    let title = headline("Looking through your projects".into(), theme);
+    let title = title.text_size(px(18.)).line_height(px(24.));
+    let about = paragraph(about, theme).mt(px(3.));
+    calm(theme).px(px(20.)).py(px(14.)).child(title).child(about).into_any_element()
 }
 
 /// The banner when nothing asks to be done.

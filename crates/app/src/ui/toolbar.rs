@@ -9,6 +9,7 @@ use super::{
     MainView,
     assets::Icon,
     controls::{busy_icon, chip, icon, icon_chip, named, ring, segment, tip},
+    empty::first_run,
     keys::Find,
     menu::Which,
     theme::{CODE, RADIUS, SIZE_SMALL, Theme},
@@ -195,7 +196,14 @@ impl MainView {
     }
 
     pub(super) fn searchable(&self, cx: &Context<Self>) -> bool {
-        self.store.read(cx).groups.as_ref().is_some_and(|groups| !groups.is_empty())
+        let groups = &self.store.read(cx).groups;
+        groups.as_ref().is_some_and(|groups| !groups.is_empty()) || self.nothing_yet(cx)
+    }
+
+    /// Whether the first list is on its way and has nothing in it so far.
+    pub(super) fn nothing_yet(&self, cx: &Context<Self>) -> bool {
+        let store = self.store.read(cx);
+        store.filling && store.groups.is_none() && !first_run(store)
     }
 
     fn search_button(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {

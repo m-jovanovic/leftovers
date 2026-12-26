@@ -13,7 +13,7 @@ use std::{
 };
 
 use leftovers::{
-    Context, Options, WAITING_FOR_DOCKER, WAITING_FOR_GITHUB,
+    Context, Early, Options, WAITING_FOR_DOCKER, WAITING_FOR_GITHUB,
     cleanup::{Target, plan, run},
     disk, docker,
     github::{self, Connection},
@@ -280,8 +280,13 @@ fn the_rest_is_shown_while_docker_takes_long() {
     };
 
     let early = RefCell::new(Vec::new());
-    let show = |report: Report| {
-        early.borrow_mut().push(report);
+    let show = |now: Early| {
+        if !now.found_all {
+            // Never less than what is true: a container has its project.
+            assert!(now.report.other.is_empty());
+            return;
+        }
+        early.borrow_mut().push(now.report);
         let _ = fs::remove_file(stubs.answers().join("ps.wait"));
     };
     stubs.answer("ps.wait", "");
@@ -328,12 +333,15 @@ fn the_rest_is_shown_while_github_takes_long() {
             fs::write(waits(name), "").unwrap();
         }
         let early = RefCell::new(Vec::new());
-        let report = scan_showing(&options, &|report| {
+        let report = scan_showing(&options, &|now| {
+            if !now.found_all {
+                return;
+            }
             let mut early = early.borrow_mut();
             if let Some(name) = waiting.get(early.len()) {
                 fs::remove_file(waits(name)).unwrap();
             }
-            early.push(report);
+            early.push(now.report);
         });
         for report in early.into_inner().into_iter().chain([report]) {
             let tree = &report.projects.iter().find(|it| it.name == "app").unwrap().worktrees[0];
@@ -358,8 +366,8 @@ fn the_rest_is_shown_while_github_takes_long() {
     let after = |change: &dyn Fn()| {
         let wait = stubs.answers().join("owner=me.wait");
         fs::write(&wait, "").unwrap();
-        let report = scan_showing(&options, &|_| {
-            if wait.exists() {
+        let report = scan_showing(&options, &|now| {
+            if now.found_all && wait.exists() {
                 change();
                 std::thread::sleep(Duration::from_millis(2100));
                 fs::remove_file(&wait).unwrap();

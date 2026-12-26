@@ -8,8 +8,9 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, Context, FontWeight, Hsla, ListOffset, Pixels, Role, SharedString, Transformation,
-    Window, div, linear_color_stop, linear_gradient, list, prelude::*, px, radians,
+    Animation, AnimationExt, AnyElement, App, Context, FontWeight, Hsla, ListOffset, Pixels, Role,
+    SharedString, Transformation, Window, div, linear_color_stop, linear_gradient, list,
+    prelude::*, px, radians,
 };
 
 use leftovers::model::Status;
@@ -17,7 +18,7 @@ use leftovers::model::Status;
 use super::{
     MainView,
     assets::Icon,
-    controls::{Scroll, icon, link, quiet, ring, scrollbar},
+    controls::{Scroll, busy_icon, icon, link, quiet, ring, scrollbar},
     keys::{Down, First, Last, Right, Up},
     motion::{ease_out, progress},
     row::{self, Joined},
@@ -48,6 +49,8 @@ pub enum Line {
     },
     /// What was just cleaned up, while the list closes over it.
     Gone(Gone),
+    /// More is on its way.
+    More,
     /// Room under the last card, so that nothing floats over it for good.
     Room {
         selecting: bool,
@@ -70,6 +73,7 @@ impl Line {
             Self::Gone(Gone::Heading(name)) => (3, name),
             Self::Gone(Gone::Row(item)) => (4, &item.id),
             Self::Room { .. } => (5, ""),
+            Self::More => (6, ""),
         }
     }
 
@@ -79,6 +83,7 @@ impl Line {
             Self::Hint => px(28.),
             Self::Heading { .. } | Self::Gone(Gone::Heading(_)) => HEADING_HEIGHT,
             Self::Row { .. } | Self::Gone(Gone::Row(_)) => row::height(theme),
+            Self::More => px(40.),
             Self::Room { selecting: false } => px(8.),
             Self::Room { selecting: true } => px(76.),
         }
@@ -113,11 +118,71 @@ const CLOSE_UP: Duration = Duration::from_millis(300);
 /// The arrow of a project turns.
 const TURN: Duration = Duration::from_millis(160);
 
+const STILL_LOOKING: &str = "Still looking…";
+
+/// How long the rows to come take to fade and come back.
+const BREATH: Duration = Duration::from_millis(1600);
+
 /// Rows that are gone, while they go.
 pub struct Leaving {
     start: Instant,
     /// What was before each of them, and what they were.
     gone: Vec<(Option<(u8, String)>, Gone)>,
+}
+
+/// In place of the list before there is anything in it: projects and rows
+/// without words.
+pub(super) fn to_come(theme: &Theme, cx: &App) -> impl IntoElement + use<> {
+    let theme = *theme;
+    let ghost = theme.ink_soft.opacity(0.18);
+    let bar = |width: f32, height: f32| {
+        div().flex_none().w(px(width)).h(px(height)).rounded(px(height / 2.)).bg(ghost)
+    };
+    let row = |(name, reason): (f32, f32)| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(13.))
+            .h(row::height(&theme))
+            .px(px(11.))
+            .child(div().flex_none().size(row::TILE).rounded(px(12.)).bg(ghost))
+            .child(div().flex().flex_col().gap(px(8.)).child(bar(name, 10.)).child(bar(reason, 8.)))
+    };
+    let project = |name: f32, rows: &[(f32, f32)]| {
+        div()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(HEADING_HEIGHT)
+                    .px(theme.size.gutter + px(6.))
+                    .child(bar(name, 12.)),
+            )
+            .child(
+                div().px(theme.size.gutter).pb(UNDER_CARD).child(
+                    div()
+                        .p(CARD_INSET)
+                        .rounded(RADIUS_CARD)
+                        .bg(theme.card)
+                        .shadow(theme.soft_shadow())
+                        .children(rows.iter().copied().map(row)),
+                ),
+            )
+    };
+    let rows = div()
+        .child(project(120., &[(190., 260.), (140., 210.), (220., 180.)]))
+        .child(project(90., &[(160., 230.), (200., 170.)]))
+        .child(project(140., &[(150., 240.), (180., 200.)]));
+    let place = div().id("to-come").debug_selector(|| "to-come".into()).size_full();
+    let place = place.overflow_hidden();
+    if cx.reduce_motion() {
+        return place.child(rows).into_any_element();
+    }
+    let breath = Animation::new(BREATH).repeat().with_max_fps(30.);
+    let rows = rows.with_animation("breath", breath, |rows, t| {
+        rows.opacity(0.75 + 0.25 * (t * std::f32::consts::TAU).cos())
+    });
+    place.child(rows).into_any_element()
 }
 
 impl MainView {
@@ -156,6 +221,9 @@ impl MainView {
             }));
         }
         if !lines.is_empty() {
+            if store.filling {
+                lines.push(Line::More);
+            }
             lines.push(Line::Room { selecting: !store.selected.is_empty() });
         }
 
@@ -368,6 +436,19 @@ impl MainView {
                 let left = 1. - closing * closing * (3. - 2. * closing);
                 div().h(height * left).overflow_hidden().child(inside).into_any_element()
             }
+            Some(line @ Line::More) => div()
+                .id("more")
+                .role(Role::Status)
+                .aria_label(STILL_LOOKING)
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(line.height(&theme))
+                .px(theme.size.gutter + px(6.))
+                .text_color(theme.ink_soft)
+                .child(busy_icon(theme.ink_soft, cx))
+                .child(STILL_LOOKING)
+                .into_any_element(),
             Some(line @ Line::Room { .. }) => div().h(line.height(&theme)).into_any_element(),
             None => div().into_any_element(),
         }
