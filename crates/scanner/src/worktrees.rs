@@ -50,7 +50,13 @@ pub fn scan_repo(
     ctx: &Context,
     connection: &Connection,
 ) -> Result<Repo, String> {
-    Ok(Listing::read(dir)?.scan(dir, snapshot, ctx, connection))
+    let listing = Listing::read(dir)?;
+    let looked = listing.look(dir, snapshot, ctx);
+    if !ctx.github || !listing.has_worktrees() {
+        return Ok(looked.repo);
+    }
+    let answer = github::merged(dir, connection);
+    Ok(listing.with_answer(&looked, snapshot, ctx, &answer))
 }
 
 /// Like `scan_repo`, with the merged pull requests already known.
@@ -60,7 +66,9 @@ pub fn scan_with(
     ctx: &Context,
     merged: &[Merged],
 ) -> Result<Repo, String> {
-    Ok(Listing::read(dir)?.describe(dir, snapshot, ctx, merged))
+    let listing = Listing::read(dir)?;
+    let looked = listing.look(dir, snapshot, ctx);
+    Ok(listing.with_answer(&looked, snapshot, ctx, &Ok(merged.to_vec())))
 }
 
 /// The state of one worktree right before it is removed.
@@ -101,8 +109,8 @@ pub(crate) fn look_again(
     let inside = listing.inside(snapshot).swap_remove(index);
     let abandoned = listing.abandoned(snapshot, ctx);
     // Without anything shared: right before a removal, git is asked everything.
-    let facts =
-        listing.facts(entry, &inside, &abandoned, has_remote_branches, None, |_| merged.cloned());
+    let look = look_at(entry, &listing, has_remote_branches, None);
+    let facts = listing.facts(entry, &look, &inside, &abandoned, None, merged.cloned());
     let (status, reason) = decide(&facts, ctx);
     Ok(Again {
         status,
@@ -113,6 +121,15 @@ pub(crate) fn look_again(
         locked: facts.locked,
         inside: inside.iter().map(|process| (process.pid, called(process).1)).collect(),
     })
+}
+
+/// What git said about the worktrees of a repository, kept until GitHub answers.
+pub(crate) struct Looked {
+    /// As it is without a merged pull request.
+    pub repo: Repo,
+    /// In the order of the worktrees.
+    looks: Vec<Look>,
+    shared: Option<Shared>,
 }
 
 /// A repository and its linked worktrees, as git lists them.
@@ -146,31 +163,17 @@ impl Listing {
         Ok(Self { common_dir, path, entries, patience: Arc::default() })
     }
 
-    pub fn scan(
-        &self,
-        dir: &Path,
-        snapshot: &Snapshot,
-        ctx: &Context,
-        connection: &Connection,
-    ) -> Repo {
-        // Without linked worktrees there is nothing to ask about.
-        let (merged, warning) = match ctx.github && !self.entries.is_empty() {
-            true => match github::merged(dir, connection) {
-                Ok(merged) => (merged, None),
-                Err(warning) => (Vec::new(), Some(warning)),
-            },
-            false => (Vec::new(), None),
-        };
-        let mut repo = self.describe(dir, snapshot, ctx, &merged);
-        repo.warnings.extend(warning);
-        repo
+    /// Without linked worktrees there is nothing to ask GitHub about.
+    pub fn has_worktrees(&self) -> bool {
+        !self.entries.is_empty()
     }
 
-    fn describe(&self, dir: &Path, snapshot: &Snapshot, ctx: &Context, merged: &[Merged]) -> Repo {
+    /// Asks git about every worktree, and describes them without GitHub.
+    pub fn look(&self, dir: &Path, snapshot: &Snapshot, ctx: &Context) -> Looked {
         let mut warnings = Vec::new();
         let mut has_remote_branches = false;
         let mut shared = None;
-        if !self.entries.is_empty() {
+        if self.has_worktrees() {
             let settings = Git::open_shared(dir, &self.common_dir, &self.patience);
             let found = settings.as_ref().map_err(String::clone);
             match found.and_then(|git| git.has_remote_branches()) {
@@ -182,41 +185,76 @@ impl Listing {
             }
             shared = settings.ok().map(|git| Shared::new(self, git, has_remote_branches, ctx));
         }
+        let work: Vec<_> = self.entries.iter().zip(self.inside(snapshot)).collect();
+        let found = in_parallel(&work, |(entry, inside)| {
+            let shared = shared.as_ref();
+            let look = look_at(entry, self, has_remote_branches, shared);
+            // Only a merged pull request makes a difference between them.
+            let abandoned = HashSet::new();
+            let facts = self.facts(entry, &look, inside, &abandoned, shared, None);
+            (look, describe(entry, &self.path, facts, ctx))
+        });
+        let (looks, worktrees) = found.into_iter().unzip();
+        Looked { repo: Repo { path: self.path.clone(), worktrees, warnings }, looks, shared }
+    }
+
+    /// The same repository with what GitHub said. Asks git only what matters
+    /// because of a merged pull request.
+    pub fn with_answer(
+        &self,
+        looked: &Looked,
+        snapshot: &Snapshot,
+        ctx: &Context,
+        answer: &Result<Vec<Merged>, String>,
+    ) -> Repo {
+        let mut repo = looked.repo.clone();
+        let merged = match answer {
+            Ok(merged) if merged.is_empty() => return repo,
+            Ok(merged) => merged,
+            Err(warning) => {
+                repo.warnings.push(warning.clone());
+                return repo;
+            }
+        };
+        let shared = looked.shared.as_ref();
         let inside = self.inside(snapshot);
-        // Only a merged pull request makes a difference between them, and only
-        // for processes inside a worktree.
-        let abandoned = match merged {
-            [] => HashSet::new(),
-            _ if inside.iter().all(Vec::is_empty) => HashSet::new(),
-            _ => self.abandoned(snapshot, ctx),
+        // Only makes a difference for processes inside a worktree.
+        let abandoned = match inside.iter().all(Vec::is_empty) {
+            true => HashSet::new(),
+            false => self.abandoned(snapshot, ctx),
         };
         // Asked by the first worktree that needs it. `None` when git cannot tell.
         let work_of_merged = OnceLock::new();
         let work_of_merged = || {
-            let ask = || only_in_merged(&shared.as_ref()?.git, merged).ok();
+            let ask = || only_in_merged(&shared?.git, merged).ok();
             work_of_merged.get_or_init(ask).as_ref()
         };
-        let work: Vec<_> = self.entries.iter().zip(&inside).collect();
-        let worktrees = in_parallel(&work, |(entry, inside)| {
+        let work: Vec<_> = self.entries.iter().zip(&looked.looks).zip(&inside).collect();
+        let found = in_parallel(&work, |((entry, look), inside)| {
             // Without an answer, the other rules still hold.
-            let merged = |git: &Git| merged_into(git, entry, merged, work_of_merged).ok().flatten();
-            let shared = shared.as_ref();
-            let facts = self.facts(entry, inside, &abandoned, has_remote_branches, shared, merged);
-            describe(entry, &self.path, facts, ctx)
+            let git = &look.open.as_ref()?.git;
+            let merged = merged_into(git, entry, merged, work_of_merged).ok().flatten()?;
+            let facts = self.facts(entry, look, inside, &abandoned, shared, Some(merged));
+            Some(describe(entry, &self.path, facts, ctx))
         });
-        Repo { path: self.path.clone(), worktrees, warnings }
+        for (worktree, found) in repo.worktrees.iter_mut().zip(found) {
+            if let Some(found) = found {
+                *worktree = found;
+            }
+        }
+        repo
     }
 
     fn facts(
         &self,
         entry: &Entry,
+        look: &Look,
         inside: &[&RawProcess],
         abandoned: &HashSet<u32>,
-        has_remote_branches: bool,
         shared: Option<&Shared>,
-        merged: impl Fn(&Git) -> Option<PullRequest>,
+        merged: Option<PullRequest>,
     ) -> Facts {
-        let mut facts = look_at(entry, self, has_remote_branches, shared, merged);
+        let mut facts = look.facts(entry, shared, merged);
         facts.open_in = most_telling(inside);
         let held: Vec<&RawProcess> =
             inside.iter().copied().filter(|process| !abandoned.contains(&process.pid)).collect();
@@ -518,14 +556,45 @@ impl Shared {
     }
 }
 
+/// What was read about one worktree. Nothing in it depends on GitHub.
+struct Look {
+    facts: Facts,
+    /// `None` when the folder is gone or cannot be read. Then a merged pull
+    /// request makes no difference.
+    open: Option<Open>,
+}
+
+struct Open {
+    git: Git,
+    git_dir: PathBuf,
+    changes: Result<Changed, String>,
+    last_activity: Result<i64, String>,
+    /// These two are only asked when they matter, and only once.
+    left: OnceLock<Result<u32, String>>,
+    listed: OnceLock<Result<Listed, String>>,
+}
+
+/// How many files `git::Changes` holds.
+#[derive(Clone, Copy)]
+struct Changed {
+    changed: u32,
+    untracked: u32,
+    unclear: u32,
+}
+
+/// What git's list of files adds.
+#[derive(Clone, Copy)]
+struct Listed {
+    unwatched: u32,
+    submodules: bool,
+}
+
 fn look_at(
     entry: &Entry,
     listing: &Listing,
     has_remote_branches: bool,
     shared: Option<&Shared>,
-    merged: impl Fn(&Git) -> Option<PullRequest>,
-) -> Facts {
-    let Listing { common_dir, patience, .. } = listing;
+) -> Look {
     let mut facts = Facts {
         locked: entry.locked,
         lock_reason: entry.lock_reason.clone(),
@@ -533,31 +602,40 @@ fn look_at(
         no_remote: !has_remote_branches,
         ..Facts::default()
     };
+    let open = open(&mut facts, entry, listing, shared);
+    Look { facts, open }
+}
+
+fn open(
+    facts: &mut Facts,
+    entry: &Entry,
+    listing: &Listing,
+    shared: Option<&Shared>,
+) -> Option<Open> {
+    let Listing { common_dir, patience, .. } = listing;
     let folder = match fs::metadata(&entry.path) {
         Ok(folder) if folder.is_dir() => folder,
         Err(error) if !is_gone(&error) => {
             facts.problem = Some(format!("Could not open the folder: {error}"));
-            return facts;
+            return None;
         }
         _ => {
             facts.folder_missing = true;
-            look_at_record(&mut facts, entry, listing, shared);
-            return facts;
+            look_at_record(facts, entry, listing, shared);
+            return None;
         }
     };
-    let Some(git_dir) = facts.note("it", own_git_dir(&entry.path, common_dir)) else {
-        return facts;
-    };
+    let git_dir = facts.note("it", own_git_dir(&entry.path, common_dir))?;
     let settings = shared
         .and_then(|shared| shared.git.also_for(&entry.path))
         .map_or_else(|| Git::open_with(&entry.path, patience), Ok);
-    let Some(git) = facts.note("its git settings", settings) else { return facts };
+    let git = facts.note("its git settings", settings)?;
     if git.config.names_folder
         && let Some(top) = facts.note("it", git::top_level(&entry.path))
         && top != entry.path
     {
         facts.note("it", Err::<(), _>(NOT_LINKED.into()));
-        return facts;
+        return None;
     }
 
     // Git before 2.31 does not list locks.
@@ -570,51 +648,80 @@ fn look_at(
         let unpushed = known.map_or_else(|| git.unpushed_commits(), Ok);
         facts.unpushed = facts.note("which commits are pushed", unpushed);
     }
-    facts.merged = merged(&git);
-    if facts.unpushed == Some(0) || facts.merged.is_some() {
-        let detached = entry.branch.is_none();
-        facts.left = if shared.is_some() && git::never_left_a_commit(&git_dir, detached) {
-            Some(0)
-        } else {
-            let left = match shared.and_then(|shared| shared.lost(entry)) {
-                Some(lost) => git.left_commits_among(detached, lost),
-                None => git.left_commits(detached),
-            };
-            facts.note("which commits it had before", left)
-        };
-    }
 
-    let changes = facts.note("its changes", git.changes());
-    facts.changed = changes.as_ref().map(|found| found.changed.len() as u32);
-    facts.untracked = changes.as_ref().map(|found| found.untracked.len() as u32);
-    let changes = changes.unwrap_or_default();
-    if !changes.unclear.is_empty() {
-        // Zero would say that nothing changed.
-        facts.changed = facts.changed.filter(|changed| *changed > 0);
-        let files = count(changes.unclear.len() as i64, "file");
-        facts.problem.get_or_insert(format!("Could not compare {files} without a git filter"));
-    }
-
-    let files = [&changes.changed, &changes.untracked, &changes.unclear];
+    let changes = git.changes();
+    let nothing = git::Changes::default();
+    let found = changes.as_ref().unwrap_or(&nothing);
+    let files = [&found.changed, &found.untracked, &found.unclear];
     let files: Vec<&PathBuf> = files.into_iter().flatten().collect();
-    let activity = last_activity(&folder, &entry.path, &git_dir, &git, &files);
-    facts.last_activity = activity.as_ref().ok().copied();
+    let last_activity = last_activity(&folder, &entry.path, &git_dir, &git, &files);
+    let changes = changes.map(|found| Changed {
+        changed: found.changed.len() as u32,
+        untracked: found.untracked.len() as u32,
+        unclear: found.unclear.len() as u32,
+    });
+    let (left, listed) = (OnceLock::new(), OnceLock::new());
+    Some(Open { git, git_dir, changes, last_activity, left, listed })
+}
 
-    if !shared.is_some_and(|shared| facts.is_clear_without_list(&shared.ctx))
-        && let Some(blind) = facts.note("its list of files", git.blind_spots())
-    {
+impl Look {
+    fn facts(&self, entry: &Entry, shared: Option<&Shared>, merged: Option<PullRequest>) -> Facts {
+        let mut facts = self.facts.clone();
+        let Some(open) = &self.open else { return facts };
+        facts.merged = merged;
+        if facts.unpushed == Some(0) || facts.merged.is_some() {
+            let left = open.left.get_or_init(|| open.ask_left(entry, shared));
+            facts.left = facts.note("which commits it had before", left.clone());
+        }
+
+        let changes = facts.note("its changes", open.changes.clone());
+        facts.changed = changes.map(|found| found.changed);
+        facts.untracked = changes.map(|found| found.untracked);
+        if let Some(Changed { unclear: unclear @ 1.., .. }) = changes {
+            // Zero would say that nothing changed.
+            facts.changed = facts.changed.filter(|changed| *changed > 0);
+            let files = count(unclear.into(), "file");
+            facts.problem.get_or_insert(format!("Could not compare {files} without a git filter"));
+        }
+        facts.last_activity = open.last_activity.as_ref().ok().copied();
+
+        if !shared.is_some_and(|shared| facts.is_clear_without_list(&shared.ctx)) {
+            let listed = open.listed.get_or_init(|| open.ask_listed(entry));
+            if let Some(listed) = facts.note("its list of files", listed.clone()) {
+                facts.unwatched = listed.unwatched;
+                facts.submodules = listed.submodules;
+            }
+        }
+
+        facts.note("when it last changed", open.last_activity.clone());
+        facts
+    }
+}
+
+impl Open {
+    fn ask_left(&self, entry: &Entry, shared: Option<&Shared>) -> Result<u32, String> {
+        let detached = entry.branch.is_none();
+        if shared.is_some() && git::never_left_a_commit(&self.git_dir, detached) {
+            return Ok(0);
+        }
+        match shared.and_then(|shared| shared.lost(entry)) {
+            Some(lost) => self.git.left_commits_among(detached, lost),
+            None => self.git.left_commits(detached),
+        }
+    }
+
+    fn ask_listed(&self, entry: &Entry) -> Result<Listed, String> {
+        let blind = self.git.blind_spots()?;
         // A skipped file that is not there has nothing to lose.
         let on_disk = |path: &&PathBuf| {
             !fs::symlink_metadata(entry.path.join(path)).is_err_and(|error| is_gone(&error))
         };
-        facts.unwatched =
-            (blind.assumed.len() + blind.skipped.iter().filter(on_disk).count()) as u32;
-        // Submodules of another branch leave their repositories here.
-        facts.submodules = blind.submodules || git_dir.join("modules").exists();
+        Ok(Listed {
+            unwatched: (blind.assumed.len() + blind.skipped.iter().filter(on_disk).count()) as u32,
+            // Submodules of another branch leave their repositories here.
+            submodules: blind.submodules || self.git_dir.join("modules").exists(),
+        })
     }
-
-    facts.note("when it last changed", activity);
-    facts
 }
 
 /// What the repository still holds of a worktree whose folder is gone.

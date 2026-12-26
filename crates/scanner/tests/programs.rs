@@ -12,11 +12,11 @@ use std::{
 };
 
 use leftovers::{
-    Context, Options,
+    Context, Options, WAITING_FOR_DOCKER, WAITING_FOR_GITHUB,
     cleanup::{Target, plan, run},
     disk, docker,
     github::{self, Connection},
-    model::{Limits, Report, SCHEMA_VERSION},
+    model::{Limits, Report, SCHEMA_VERSION, Status},
     processes::Snapshot,
     scan_showing,
     worktrees::scan_repo,
@@ -296,6 +296,77 @@ fn the_rest_is_shown_while_docker_takes_long() {
     assert!(early[0].warnings.contains(&waiting));
     assert_eq!(found(&report), (Some((1, 1)), Some((1, 1))));
     assert!(!report.warnings.contains(&waiting), "{:?}", report.warnings);
+}
+
+/// The only worktree is a merged pull request's, and changed just now.
+#[test]
+fn the_rest_is_shown_while_github_takes_long() {
+    let stubs = Stubs::with_leftovers();
+    let homes = ["HOME", "USERPROFILE", "CODEX_HOME"].map(|name| (name, std::env::var(name).ok()));
+    for (name, _) in &homes {
+        set(name, stubs.dir.path().to_str());
+    }
+    let app = stubs.dir.path().join("code").join("app");
+    fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["commit", "-q", "--allow-empty", "-m", "First"]);
+    git(&app, &["remote", "add", "origin", "https://github.com/me/app"]);
+    git(&app, &["worktree", "add", "-q", "-b", "fix", "../tree"]);
+    git(&app.with_file_name("tree"), &["commit", "-q", "--allow-empty", "-m", "Fix"]);
+    let head = fs::read_to_string(app.join(".git/refs/heads/fix")).unwrap();
+    stubs.answer("owner=me", &pull_request(12).replace(&"c".repeat(40), head.trim()));
+
+    let options =
+        Options { roots: vec![app.parent().unwrap().into()], github: true, ..Options::default() };
+    // What each report says, the last one at the end. Every early one lets the
+    // next of `waiting` answer.
+    let scan = |waiting: &[&str]| {
+        let mut said = Vec::new();
+        let waits = |name: &str| stubs.answers().join(format!("{name}.wait"));
+        for name in waiting {
+            fs::write(waits(name), "").unwrap();
+        }
+        let early = RefCell::new(Vec::new());
+        let report = scan_showing(&options, &|report| {
+            let mut early = early.borrow_mut();
+            if let Some(name) = waiting.get(early.len()) {
+                fs::remove_file(waits(name)).unwrap();
+            }
+            early.push(report);
+        });
+        for report in early.into_inner().into_iter().chain([report]) {
+            let tree = &report.projects.iter().find(|it| it.name == "app").unwrap().worktrees[0];
+            assert_eq!(tree.merged_pr.is_some(), tree.status == Status::ProbablyDone);
+            let late = [WAITING_FOR_DOCKER, WAITING_FOR_GITHUB]
+                .map(|late| report.warnings.iter().any(|warning| warning == late));
+            said.push((tree.status, report.other.containers.len(), late));
+        }
+        let asked = stubs.asked();
+        assert_eq!(asked.matches("owner=me").count(), 1, "{asked}");
+        said
+    };
+    let complete = (Status::ProbablyDone, 1, [false, false]);
+    let quick = scan(&[]);
+    let github = scan(&["owner=me"]);
+    let both = scan(&["ps", "owner=me"]);
+    let both_other_way = scan(&["owner=me", "ps"]);
+    // Without an answer, it says why and not that anything is done.
+    stubs.answer("owner=me.err", "error connecting to api.github.com");
+    let lost = scan(&["owner=me"]);
+    for (name, value) in &homes {
+        set(name, value.as_deref());
+    }
+
+    assert_eq!(quick.last(), Some(&complete));
+    assert_eq!(github.last(), Some(&complete));
+    // Docker can be late too, on a slow machine.
+    let (_, early) = github.split_last().unwrap();
+    assert!(!early.is_empty());
+    assert!(early.iter().all(|(status, _, late)| *status == Status::InUse && late[1]));
+    let neither = (Status::InUse, 0, [true, true]);
+    assert_eq!(both, [neither, (Status::InUse, 1, [false, true]), complete]);
+    assert_eq!(both_other_way, [neither, (Status::ProbablyDone, 0, [true, false]), complete]);
+    assert_eq!(lost.last(), Some(&(Status::InUse, 1, [false, false])));
 }
 
 #[test]

@@ -131,7 +131,10 @@ fn a_scan_starts_git_rarely_and_a_cleanup_asks_everything() {
 
     let repo = scan_with(&app, &Snapshot::default(), &ctx, &[merged]).unwrap();
     assert_eq!(repo.worktrees[0].status, Status::ProbablyDone);
-    assert_eq!(count(&started(), "ls-files"), 1, "only one could be done");
+    // The merged one is described twice, but asked about once.
+    let scan = started();
+    assert_eq!(count(&scan, "status"), WORKTREES);
+    assert_eq!(count(&scan, "ls-files"), 1, "only one could be done");
     let path = repo.worktrees[0].path.clone();
     let mut report = Report {
         schema_version: SCHEMA_VERSION,

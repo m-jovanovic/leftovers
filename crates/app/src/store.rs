@@ -16,7 +16,7 @@ use std::{
 
 use gpui::{App, Context, PathPromptOptions, SystemNotification};
 use leftovers::{
-    Options,
+    Options, WAITING_FOR_DOCKER,
     cleanup::{self, Event, Plan, Target},
     disk::{self, Size},
     model::{Limits, Project, Report, Status},
@@ -344,6 +344,10 @@ impl Scanned {
 /// Fills in what Docker had the last time, while it has not answered yet.
 fn with_last_docker(mut report: Report, last: Option<&Report>) -> Report {
     let Some(last) = last else { return report };
+    // Only GitHub is late. What Docker says now is in the report.
+    if !report.warnings.iter().any(|warning| warning == WAITING_FOR_DOCKER) {
+        return report;
+    }
     report.other = last.other.clone();
     for before in last.projects.iter().filter(|project| !project.docker.is_empty()) {
         match report.projects.iter_mut().find(|project| project.path == before.path) {
@@ -1556,7 +1560,10 @@ mod tests {
             project("plain", tree("gone"), vec![]),
         ]);
         last.other.volumes = vec![volume("data", Unknown)];
-        let early = one(tree("new"), vec![]);
+        let without_github = one(tree("new"), vec![]);
+        let fresh = with_last_docker(without_github.clone(), Some(&last));
+        assert!(fresh.projects.len() == 1 && fresh.other.is_empty(), "Docker has answered");
+        let early = Report { warnings: vec![WAITING_FOR_DOCKER.into()], ..without_github };
         assert_eq!(with_last_docker(early.clone(), None).projects.len(), 1);
         let filled = with_last_docker(early, Some(&last));
         let rows: Vec<_> = filled
@@ -2018,6 +2025,31 @@ mod tests {
         assert_eq!(shown[0].title, "Pull request #12 was merged");
         assert_eq!(shown[0].body, "It left 1 worktree and 2 processes behind.");
         assert!(lock(&script.ran).is_empty(), "nothing is cleaned up by itself");
+    }
+
+    #[gpui::test]
+    fn an_early_list_says_nothing_about_merges(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_app_identity("test", "Leftovers"));
+        let before = one(vec![worktree("a", Unknown)], vec![]);
+        let done = merged(ProbablyDone);
+        // What the first scan shows early, what it ends with, and how many
+        // notifications there are after the next one, which finds it merged.
+        for (early, complete, expected) in [(&done, &before, 1), (&before, &done, 0)] {
+            let already = cx.shown_system_notifications().len();
+            let script = Script {
+                early: Mutex::new(Some(early.clone())),
+                ..Script::new([complete.clone(), done.clone()])
+            };
+            let github = Settings { github: true, ..stored() };
+            let (script, _store) = open(script.loading([Ok(github)]), cx);
+            cx.run_until_parked();
+            assert!(lock(&script.early).is_none());
+            assert_eq!(cx.shown_system_notifications().len(), already);
+            cx.executor().advance_clock(Duration::from_secs(16 * 60));
+            cx.run_until_parked();
+            assert_eq!(script.scan_count(), 2);
+            assert_eq!(cx.shown_system_notifications().len(), already + expected);
+        }
     }
 
     #[gpui::test]
