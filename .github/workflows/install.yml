@@ -184,8 +184,15 @@ jobs:
           Remove-Item "$env:LOCALAPPDATA\Programs\Leftovers\bin" -Recurse
           if ((Get-Version) -ne 'leftovers 0.1.0') { throw 'The old one is not back.' }
           $env:LEFTOVERS_UPDATE = 'yes'
-          powershell -NoProfile -Command "irm $env:SCRIPTS/install.ps1 | iex"
+          $file = "$env:RUNNER_TEMP\install.ps1"
+          curl.exe --fail --silent --show-error --location --output $file "$env:SCRIPTS/install.ps1"
+          powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $file
           if ($LASTEXITCODE -ne 0) { throw "It ended with $LASTEXITCODE." }
           Start-Sleep 5
           if ((Get-Version) -ne "leftovers $version") { throw 'It did not update.' }
-          Get-Process leftovers-app
+          $third = (Get-Process leftovers-app).Id
+          # Installed already, as after a try that could not close the old one.
+          powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $file
+          if ($LASTEXITCODE -ne 0) { throw "It ended with $LASTEXITCODE." }
+          Start-Sleep 5
+          if ((Get-Process leftovers-app).Id -eq $third) { throw 'It did not open the new one.' }

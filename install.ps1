@@ -97,6 +97,16 @@
         }
 
         if (Test-Latest) {
+            # The app only asks for a version newer than its own. So an earlier
+            # try did install this one, but the old one is still open.
+            if ($agreed -and (Get-Running).Count -gt 0) {
+                $installed = $true
+                Close-Running
+                $folder = Get-Folder
+                Start-Process (Join-Path $folder 'leftovers-app.exe')
+                Remove-Item (Join-Path $folder 'leftovers-app.old.exe') -Force -ErrorAction SilentlyContinue
+                return
+            }
             Write-Host "You already have the latest version, Leftovers $version. Nothing to do."
             return
         }
