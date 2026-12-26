@@ -43,4 +43,3 @@ jobs:
           1..3 | % { (Measure-Command { git --version }).TotalMilliseconds }
           "--- 0.1.6"; old\target\release\examples\timing.exe C:\code
           "--- new"; new\target\release\examples\timing.exe C:\code
-          "--- 0.1.6 again"; old\target\release\examples\timing.exe C:\code

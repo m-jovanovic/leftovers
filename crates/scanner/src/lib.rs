@@ -18,9 +18,9 @@ mod time;
 pub mod worktrees;
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Mutex, OnceLock,
         atomic::{AtomicUsize, Ordering},
@@ -133,47 +133,64 @@ impl Scan {
         let ctx = &self.ctx;
         // Nobody listens any more once another thread has panicked.
         let tell = |news| drop(sender.send(news));
-        let dirs: Vec<(At, &PathBuf)> =
+        let mut dirs: Vec<(At, &PathBuf)> =
             dirs.iter().enumerate().map(|(index, dir)| ((search, index), dir)).collect();
-        let listings = in_parallel(&dirs, |(at, dir)| match Listing::read(dir) {
+        // Those with something to show go first. Most have no linked worktrees.
+        dirs.sort_by_cached_key(|(_, dir)| {
+            let git = dir.join(".git");
+            git.is_dir() && !git.join("worktrees").is_dir()
+        });
+        let read = |at: At, dir: &Path| match Listing::read(dir) {
             Ok(listing) => {
                 let is_new = self.listed.lock().unwrap().insert(listing.common_dir.clone());
                 is_new.then(|| {
                     let place = listing.place();
                     let path = place.project.clone();
                     let repo = Repo { path, worktrees: Vec::new(), warnings: Vec::new() };
-                    tell(News::Listed(*at, Found { place, repo }));
-                    (*at, *dir, listing)
+                    tell(News::Listed(at, Found { place, repo }));
+                    listing
                 })
             }
             Err(error) => {
                 let warning = format!("Could not read {}: {error}", dir.display());
-                tell(News::Unreadable(*at, warning));
+                tell(News::Unreadable(at, warning));
                 None
             }
-        });
-        let listings: Vec<_> = listings.into_iter().flatten().collect();
-        let asks = ctx.github && listings.iter().any(|(.., listing)| listing.has_worktrees());
+        };
+        let (ask, questions) = mpsc::channel();
+        let questions = Mutex::new(questions);
         std::thread::scope(|scope| {
-            let merged = asks.then(|| {
-                scope.spawn(|| {
-                    in_parallel(&listings, |(_, dir, listing)| match listing.has_worktrees() {
-                        true => github::merged(dir, &self.connection),
-                        false => Ok(Vec::new()),
-                    })
-                })
+            // Each of these answers until there are no more questions.
+            let answers = ctx.github.then(|| {
+                let answer = |_: &()| {
+                    let next = || questions.lock().unwrap().recv().ok();
+                    let questions = std::iter::from_fn(next);
+                    let answered = questions
+                        .map(|(at, dir): (At, &Path)| (at, github::merged(dir, &self.connection)));
+                    answered.collect::<Vec<_>>()
+                };
+                let some = vec![(); threads().min(dirs.len())];
+                scope.spawn(move || in_parallel(&some, answer))
             });
-            let looked = in_parallel(&listings, |(at, dir, listing)| {
+            let looked = in_parallel(&dirs, |(at, dir)| {
+                let listing = read(*at, dir)?;
+                if ctx.github && listing.has_worktrees() {
+                    let _ = ask.send((*at, dir.as_path()));
+                }
                 let found = |worktree: &Worktree| tell(News::Worktree(*at, worktree.clone()));
                 let looked = listing.look(dir, snapshot, ctx, &found);
                 tell(News::Looked(*at, looked.repo.clone()));
-                looked
+                Some((*at, (*dir, listing, looked)))
             });
-            tell(News::LookedAtAll { asks });
-            let Some(merged) = merged else { return };
-            let merged = merged.join().unwrap_or_else(|panic| resume_unwind(panic));
-            let work: Vec<_> = listings.iter().zip(&looked).zip(&merged).collect();
-            tell(News::GitHub(in_parallel(&work, |(((at, dir, listing), looked), merged)| {
+            drop(ask);
+            let asks = |(_, listing, _): &(_, Listing, _)| ctx.github && listing.has_worktrees();
+            let looked: HashMap<At, _> =
+                looked.into_iter().flatten().filter(|(_, it)| asks(it)).collect();
+            tell(News::LookedAtAll { asks: !looked.is_empty() });
+            let Some(answers) = answers.filter(|_| !looked.is_empty()) else { return };
+            let answers = answers.join().unwrap_or_else(|panic| resume_unwind(panic)).concat();
+            tell(News::GitHub(in_parallel(&answers, |(at, merged)| {
+                let (dir, listing, looked) = &looked[at];
                 (*at, listing.with_answer(dir, looked, snapshot, ctx, merged))
             })));
         });
