@@ -1,15 +1,19 @@
 //! Which version this is, and where it comes from.
 
-use gpui::{AnyElement, Context, FontWeight, Window, div, img, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, Role, Window, div, img, prelude::*, px};
 
 use super::{
     MainView,
     assets::{Icon, LOGO},
     cleanup::beside,
     controls::{icon_button, soft_button},
-    theme::{RADIUS_CARD, Theme},
+    text::visible,
+    theme::{RADIUS_CARD, SIZE_SMALL, Theme},
 };
-use crate::{store::Store, update::THIS};
+use crate::{
+    store::{Check, Store},
+    update::THIS,
+};
 
 const SOURCE: &str = "https://github.com/m-jovanovic/leftovers";
 const CHANGES: &str =
@@ -39,6 +43,14 @@ impl MainView {
     pub(super) fn about_sheet(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let close = self.handle("close-about", cx);
         let title = format!("Leftovers {THIS}");
+        let store = self.store.read(cx);
+        // Not with the switch off, which promises that nobody is asked.
+        let may_check = store.settings.as_ref().is_some_and(|settings| settings.updates);
+        let checked = store.check.as_ref().map(|check| match check {
+            Check::Asking => "Checking for updates".to_owned(),
+            Check::Latest => "You have the latest version.".to_owned(),
+            Check::Failed(error) => visible(error).to_string(),
+        });
         let link = |id, label, page: &'static str| {
             soft_button(id, label, theme)
                 .on_click(cx.listener(move |_, _, _, cx| cx.open_url(page)))
@@ -84,7 +96,25 @@ impl MainView {
                     .gap(px(8.))
                     .child(link("changes", "What’s new", CHANGES))
                     .child(link("source", "GitHub", SOURCE)),
-            );
+            )
+            .when(may_check, |panel| {
+                panel.child(div().mt(px(8.)).child(
+                    soft_button("check-updates", "Check for updates", theme).on_click(
+                        cx.listener(|this, _, _, cx| this.store.update(cx, Store::check_now)),
+                    ),
+                ))
+            })
+            .children(checked.map(|said| {
+                div()
+                    .id("checked")
+                    .role(Role::Status)
+                    .aria_label(said.clone())
+                    .mt(px(10.))
+                    .text_center()
+                    .text_size(SIZE_SMALL)
+                    .text_color(theme.ink_soft)
+                    .child(said)
+            }));
         beside(theme)
             .items_center()
             .justify_center()

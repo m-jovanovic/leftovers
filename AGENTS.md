@@ -6,7 +6,7 @@ A free, open source tray app that shows what coding agents (Claude Code, Codex, 
 
 - **Never delete or stop anything on its own.** The app shows the exact command first and waits for a click. No timers, no "always do this", no `--force`.
 - **A scan only looks.** Scanning never changes a repository, a process or Docker. Only `cleanup.rs` runs commands that change things, and it checks again right before it does.
-- **No telemetry, no accounts.** Two network calls, both to GitHub, each with a switch in Settings: whether there is a newer version, once a day, and which pull requests were merged, through the person's own `gh`, which is off until they turn it on. Never `git fetch`.
+- **No telemetry, no accounts.** Two network calls, both to GitHub, each with a switch in Settings: whether there is a newer version, once a day or when they press "Check for updates", and which pull requests were merged, through the person's own `gh`, which is off until they turn it on. Never `git fetch`.
 - **The last results are only for looking.** The app shows them while the first scan runs. Nothing is cleaned up because of them, and command lines are never written to the disk.
 - **When unsure, say "unknown".** Anything the scanner cannot read or prove is `unknown`, never `probably_done`. A wrong "probably done" can cost someone their work.
 - **Reading must not write or execute.** For reading, run git only through `git.rs`, which turns off optional locks, hooks, fsmonitor, filters (also the person's own, such as Git LFS) and lazy fetching.

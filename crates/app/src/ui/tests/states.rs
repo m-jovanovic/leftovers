@@ -4,7 +4,10 @@
 use std::path::PathBuf;
 
 use super::*;
-use crate::{settings::Settings, store::Update};
+use crate::{
+    settings::Settings,
+    store::{Check, Update},
+};
 
 fn settings(store: &Entity<Store>, cx: &mut VisualTestContext) -> Settings {
     read(store, cx, |store| store.settings.clone()).expect("they can be read")
@@ -375,6 +378,13 @@ fn the_version_opens_a_panel_of_its_own(cx: &mut TestAppContext) {
     click_on("changes", cx);
     let page = cx.opened_url().unwrap();
     assert!(page.ends_with(&format!("/releases/tag/v{}", crate::update::THIS)), "{page}");
+    // The sample has nobody to ask, and says so.
+    assert!(!is_shown("checked", cx));
+    click_on("check-updates", cx);
+    let said = read(&store, cx, |store| store.check.clone());
+    assert_eq!(said, Some(Check::Failed("Nobody to ask.".into())));
+    change(&store, cx, |store, _| store.settings.as_mut().unwrap().updates = false);
+    assert!(!is_shown("check-updates", cx), "nobody is asked with the switch off");
     click_on("close-about", cx);
     assert!(!about(cx));
 
