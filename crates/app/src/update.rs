@@ -5,6 +5,7 @@
 //! that anyone can run in a terminal.
 
 use std::{
+    ffi::OsStr,
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
@@ -29,7 +30,7 @@ const FAILED: &str = "Leftovers was not installed: ";
 
 /// Asks GitHub which version is the latest. Blocks.
 pub fn latest() -> Result<String, String> {
-    let curl = find_program("curl").or_else(system_curl).ok_or("Could not find curl.")?;
+    let curl = curl().ok_or("Could not find curl.")?;
     let mut command = Command::new(curl);
     command
         .args(["--fail", "--silent", "--location", "--proto", "=https", "--max-time", "30"])
@@ -49,6 +50,10 @@ pub fn latest() -> Result<String, String> {
     };
     let script = ask().map_err(|error| format!("Could not ask GitHub: {error}."))?;
     named_in(&script).ok_or_else(|| "GitHub gave no version.".into())
+}
+
+fn curl() -> Option<PathBuf> {
+    find_program("curl").or_else(system_curl)
 }
 
 /// Windows has one, which may not be in PATH.
@@ -79,17 +84,35 @@ pub fn is_newer(version: &str) -> bool {
     parts(version) > parts(THIS)
 }
 
-/// The command that updates this very copy of the app. `None` if the install
-/// script would put the new one somewhere else, as with the .deb package.
+/// The command that updates this very copy of the app, one step in each line.
+/// `None` if the install script would put the new one somewhere else, as with
+/// the .deb package.
 pub fn command() -> Option<String> {
     let app = std::env::current_exe().ok()?.canonicalize().ok()?;
-    is_from_script(&app).then(|| {
-        if cfg!(windows) {
-            format!("irm {SCRIPT} | iex")
-        } else {
-            format!("curl -fsSL {SCRIPT} | sh")
-        }
-    })
+    if !is_from_script(&app) {
+        return None;
+    }
+    if cfg!(windows) {
+        Some(from_file(&folder()?.join("install.ps1")))
+    } else {
+        Some(format!("curl -fsSL {SCRIPT} | sh"))
+    }
+}
+
+/// Not `irm | iex` as in a terminal: Windows refused to start PowerShell with
+/// that from the app, most likely because malware does the same. This way the
+/// script is a file that an antivirus can look at before it runs.
+fn from_file(script: &Path) -> String {
+    let script = script.display();
+    format!(
+        "curl.exe --fail --silent --show-error --location --proto =https --output \"{script}\" {SCRIPT}\n\
+         powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File \"{script}\""
+    )
+}
+
+/// For the script, and for what it says.
+fn folder() -> Option<PathBuf> {
+    Some(dirs::cache_dir()?.join(APP_ID))
 }
 
 #[cfg(windows)]
@@ -114,47 +137,74 @@ fn is_from_script(app: &Path) -> bool {
 /// its place, so if this comes back at all, the update did not work out.
 /// Blocks.
 pub fn install(command: &str) -> String {
-    let log = dirs::cache_dir().map(|cache| cache.join(APP_ID));
-    let ended = log.ok_or(io::Error::other("there is no folder for its messages"));
-    let ended = ended.and_then(|folder| run(command, &folder));
-    match ended {
+    let ended = folder().ok_or("There is no folder for its messages.".to_owned());
+    match ended.and_then(|folder| run(command, &folder)) {
         Ok(output) => why(&output),
-        Err(error) => format!("The command did not start: {error}."),
+        Err(error) => error,
     }
 }
 
 /// The output goes to a file, because nobody would be there to read a pipe
 /// once the app has closed, and writing to it would end the script.
-fn run(command: &str, folder: &Path) -> io::Result<String> {
-    fs::create_dir_all(folder)?;
+fn run(command: &str, folder: &Path) -> Result<String, String> {
     let path = folder.join("update.log");
-    let log = File::create(&path)?;
-    let mut shell = shell(command);
-    // What the scripts take for a yes to "Close Leftovers and update now?".
-    shell.env("LEFTOVERS_UPDATE", "yes");
-    shell.stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
-    hide(&mut shell);
-    shell.status()?;
-    Ok(String::from_utf8_lossy(&fs::read(path)?).into_owned())
+    let no_log = |error: io::Error| format!("Could not write {}: {error}.", path.display());
+    fs::create_dir_all(folder).map_err(no_log)?;
+    let log = File::create(&path).map_err(no_log)?;
+    for mut step in steps(command) {
+        // What the scripts take for a yes to "Close Leftovers and update now?".
+        step.env("LEFTOVERS_UPDATE", "yes");
+        step.stdin(Stdio::null())
+            .stdout(log.try_clone().map_err(no_log)?)
+            .stderr(log.try_clone().map_err(no_log)?);
+        hide(&mut step);
+        let status = step.status().map_err(|error| not_started(step.get_program(), &error))?;
+        if !status.success() {
+            break;
+        }
+    }
+    let output =
+        fs::read(&path).map_err(|error| format!("Could not read its messages: {error}."))?;
+    Ok(String::from_utf8_lossy(&output).into_owned())
 }
 
+fn not_started(program: &OsStr, error: &io::Error) -> String {
+    let name = Path::new(program).file_name().unwrap_or(program).to_string_lossy();
+    let hint = if error.kind() == io::ErrorKind::PermissionDenied {
+        " Your antivirus may have blocked it. You can run this in a terminal yourself:"
+    } else {
+        ""
+    };
+    format!("{name} did not start: {error}.{hint}")
+}
+
+/// Each line as it is, so that what runs is what the person has read.
 #[cfg(windows)]
-fn shell(command: &str) -> Command {
-    let usual = std::env::var_os("SystemRoot").map(|system| {
-        PathBuf::from(system).join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
-    });
-    let mut shell = Command::new(usual.unwrap_or_else(|| "powershell".into()));
-    shell.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command]);
-    shell
+fn steps(command: &str) -> Vec<Command> {
+    use std::os::windows::process::CommandExt;
+    let step = |line: &str| {
+        let (program, options) = line.split_once(' ').unwrap_or((line, ""));
+        let usual = match program {
+            "curl.exe" => curl(),
+            "powershell.exe" => std::env::var_os("SystemRoot").map(|system| {
+                PathBuf::from(system).join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
+            }),
+            _ => None,
+        };
+        let mut step = Command::new(usual.unwrap_or_else(|| program.into()));
+        step.raw_arg(options);
+        step
+    };
+    command.lines().map(step).collect()
 }
 
 #[cfg(unix)]
-fn shell(command: &str) -> Command {
+fn steps(command: &str) -> Vec<Command> {
     use std::os::unix::process::CommandExt;
     let mut shell = Command::new("/bin/sh");
     // Of its own, so that it goes on when a terminal ends the app's group.
     shell.args(["-c", command]).process_group(0);
-    shell
+    vec![shell]
 }
 
 /// No console window flashes up.
@@ -206,7 +256,8 @@ mod tests {
     fn says_why_a_script_gave_up() {
         let dir = tempfile::tempdir().unwrap();
         let command = if cfg!(windows) {
-            "Write-Host 'Downloading'; Write-Host \"Leftovers was not installed: it is $env:LEFTOVERS_UPDATE.\"; exit 1"
+            "powershell.exe -NoProfile -Command Write-Host 'Downloading'; Write-Host ('Leftovers was not installed: it is ' + $env:LEFTOVERS_UPDATE + '.'); exit 1\n\
+             powershell.exe -NoProfile -Command Write-Host 'Not after a step that failed'"
         } else {
             "echo Downloading; echo \"Leftovers was not installed: it is $LEFTOVERS_UPDATE.\" >&2; exit 1"
         };
@@ -214,5 +265,49 @@ mod tests {
         assert_eq!(why(&output), "It is yes.");
         assert_eq!(why("## 1%\r## 100%\ncurl: (6) no host\n"), "curl: (6) no host");
         assert_eq!(why(""), "It ended without saying why.");
+    }
+
+    #[test]
+    fn says_what_did_not_start() {
+        let refused = io::Error::from(io::ErrorKind::PermissionDenied);
+        let said = not_started(OsStr::new("powershell.exe"), &refused);
+        assert!(said.starts_with("powershell.exe did not start: "), "{said}");
+        assert!(said.contains("antivirus"), "{said}");
+        let missing = io::Error::from(io::ErrorKind::NotFound);
+        assert!(!not_started(OsStr::new("curl.exe"), &missing).contains("antivirus"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        fs::write(&file, "").unwrap();
+        assert!(run("", &file).unwrap_err().starts_with("Could not write "));
+    }
+
+    #[test]
+    fn the_windows_command_never_runs_a_download_directly() {
+        let command = from_file(Path::new(r"C:\Users\Ada L\install.ps1"));
+        let [download, install] = command.lines().collect::<Vec<_>>()[..] else {
+            panic!("{command}")
+        };
+        assert!(download.starts_with("curl.exe ") && download.ends_with(SCRIPT), "{download}");
+        assert!(install.ends_with(r#" -File "C:\Users\Ada L\install.ps1""#), "{install}");
+        assert!(!install.contains("http") && !command.contains("iex"), "{command}");
+    }
+
+    /// The two steps for real, with a script from this computer.
+    #[cfg(windows)]
+    #[test]
+    fn runs_a_script_from_a_folder_with_a_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Ada L");
+        fs::create_dir(&folder).unwrap();
+        let script = folder.join("install.ps1");
+        fs::write(&script, "& { Write-Host \"Leftovers was not installed: it is $env:LEFTOVERS_UPDATE.\"; exit 1 }").unwrap();
+        let command = from_file(&script);
+        let output = run(command.lines().last().unwrap(), &folder).unwrap();
+        assert_eq!(why(&output), "It is yes.", "{output}");
+        // Nothing listens there, so nothing is run.
+        let address = "https://127.0.0.1:1/install.ps1";
+        let output = run(&command.replace(SCRIPT, address), &folder).unwrap();
+        assert!(why(&output).starts_with("curl: "), "{output}");
     }
 }

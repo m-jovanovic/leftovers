@@ -57,7 +57,10 @@ impl MainView {
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title.clone()))
             .child(div().text_size(SIZE_SMALL).text_color(theme.ink_soft).child(below.clone()))
             .children(
-                command.as_deref().map(|command| code_words(command).text_color(theme.ink_soft)),
+                command
+                    .iter()
+                    .flat_map(|command| command.lines())
+                    .map(|line| code_words(line).text_color(theme.ink_soft)),
             );
         let later = icon_button("skip-update", "Not now", Icon::Close, theme, theme.card).on_click(
             cx.listener(|this, _, _, cx| {
