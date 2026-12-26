@@ -176,6 +176,14 @@ pub struct Update {
     pub error: Option<String>,
 }
 
+/// What became of "Check for updates". A newer version is an `Update`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Check {
+    Asking,
+    Latest,
+    Failed(String),
+}
+
 /// Commands waiting for the person's yes, running, or finished.
 #[derive(Debug, Clone)]
 pub struct Cleanup {
@@ -396,6 +404,7 @@ pub struct Store {
     pub assistants: Vec<Assistant>,
     /// Set when there is a newer version of the app.
     pub update: Option<Update>,
+    pub check: Option<Check>,
     /// Set while the window says which version this is.
     pub about: bool,
     /// How much room things take, as far as it was measured.
@@ -544,25 +553,69 @@ impl Store {
         if !on || self.next_look.is_some_and(|next| now < next) {
             return;
         }
-        self.next_look = Some(now + LOOK);
+        self.ask_for_version(machine, false, cx);
+    }
+
+    /// The person pressed "Check for updates".
+    pub fn check_now(&mut self, cx: &mut Context<Self>) {
+        let updating = self.update.as_ref().is_some_and(|update| update.running);
+        if updating || self.check == Some(Check::Asking) {
+            return;
+        }
+        let Some(machine) = self.machine.clone() else { return };
+        self.check = Some(Check::Asking);
+        cx.notify();
+        self.ask_for_version(machine, true, cx);
+    }
+
+    fn ask_for_version(
+        &mut self,
+        machine: Arc<dyn Machine>,
+        pressed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.next_look = Some(cx.background_executor().now() + LOOK);
         let (sender, found) = async_channel::bounded(1);
         on_own_thread(cx, move || {
-            if let Ok(version) = machine.latest_version() {
-                let _ = sender.try_send((version, machine.update_command()));
-            }
+            let found = machine.latest_version();
+            let _ = sender.try_send(found.map(|version| (version, machine.update_command())));
         });
         cx.spawn(async move |store, cx| {
             // Ends without an answer when the work does, which drops the sender.
-            let found = found.recv().await;
-            let _ = store.update(cx, |store, cx| match found {
-                Ok((version, command)) => store.offer(version, command, cx),
-                // Most likely offline. Not worth a word.
-                Err(_) => {
-                    store.next_look = Some(cx.background_executor().now() + LOOK_AGAIN);
+            let found = found.recv().await.unwrap_or_else(|_| Err("Could not ask GitHub.".into()));
+            let _ = store.update(cx, |store, cx| {
+                if pressed {
+                    store.checked(&found, cx);
+                }
+                match found {
+                    Ok((version, command)) => store.offer(version, command, cx),
+                    // Most likely offline. Not worth a word if nobody asked.
+                    Err(_) => {
+                        store.next_look = Some(cx.background_executor().now() + LOOK_AGAIN);
+                    }
                 }
             });
         })
         .detach();
+    }
+
+    fn checked(
+        &mut self,
+        found: &Result<(String, Option<String>), String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.check = match found {
+            Ok((version, _)) if update::is_newer(version) => {
+                // Asked for, so also one that was turned down before. The panel
+                // makes way for the strip that offers it.
+                self.not_now = None;
+                self.about = false;
+                None
+            }
+            Ok(_) => Some(Check::Latest),
+            Err(error) => Some(Check::Failed(error.clone())),
+        };
+        cx.notify();
     }
 
     /// Again with every scan, for one that was installed in the meantime.
@@ -626,6 +679,7 @@ impl Store {
     pub fn show_about(&mut self, cx: &mut Context<Self>) {
         if self.cleanup.is_none() {
             self.about = true;
+            self.check.take_if(|check| *check != Check::Asking);
             cx.notify();
         }
     }
@@ -1730,6 +1784,38 @@ mod tests {
             store.skip_update(cx);
             store.offer("999.0.0".into(), None, cx);
             assert_eq!(store.update, None, "not twice");
+        });
+    }
+
+    #[gpui::test]
+    fn checks_for_a_version_when_asked_to(cx: &mut TestAppContext) {
+        let newer = || Ok("999.0.0".to_owned());
+        let answers = [newer(), Ok(update::THIS.into()), Err("Offline".into()), newer()];
+        let versions = Mutex::new(answers.into_iter().collect());
+        let (script, store) = open(Script { versions, ..Script::new([one(vec![], vec![])]) }, cx);
+        cx.run_until_parked();
+        store.update(cx, |store, cx| store.skip_update(cx));
+        let check = |cx: &mut TestAppContext| {
+            store.update(cx, |store, cx| {
+                store.show_about(cx);
+                assert_eq!(store.check, None, "nothing left from the last time");
+                store.check_now(cx);
+                store.check_now(cx);
+                assert_eq!(store.check, Some(Check::Asking));
+            });
+            cx.run_until_parked();
+            store.read_with(cx, |store, _| store.check.clone())
+        };
+        assert_eq!(check(cx), Some(Check::Latest));
+        assert_eq!(check(cx), Some(Check::Failed("Offline".into())));
+        assert_eq!(lock(&script.versions).len(), 1, "one question for each press");
+        assert_eq!(check(cx), None);
+        store.update(cx, |store, cx| {
+            assert!(store.update.is_some(), "also after a no");
+            assert!(!store.about, "makes way for the offer");
+            store.update.as_mut().unwrap().running = true;
+            store.check_now(cx);
+            assert_eq!(store.check, None);
         });
     }
 
