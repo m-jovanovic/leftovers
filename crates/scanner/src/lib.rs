@@ -76,8 +76,8 @@ impl Batch {
         ctx: &Context,
     ) {
         let work: Vec<_> = self.listings.iter().zip(&self.looked).zip(merged).collect();
-        let repos = in_parallel(&work, |(((_, listing), looked), merged)| {
-            listing.with_answer(looked, snapshot, ctx, merged)
+        let repos = in_parallel(&work, |(((dir, listing), looked), merged)| {
+            listing.with_answer(dir, looked, snapshot, ctx, merged)
         });
         for (looked, repo) in self.looked.iter_mut().zip(repos) {
             looked.repo = repo;

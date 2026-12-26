@@ -5,7 +5,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
-    time::UNIX_EPOCH,
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use crate::{
@@ -33,6 +33,10 @@ const CLOCK_SLACK: i64 = 5 * MINUTE;
 pub(crate) const ONLY_TOO_RECENT: &str = "Clean and pushed, but idle only";
 pub(crate) const ONLY_LISTED: &str = "Folder is gone, but git still lists it";
 
+/// How long what git said about a worktree is good enough to call it done once
+/// GitHub answers.
+const OLD: Duration = Duration::from_secs(2);
+
 /// How many changed files to read the time of.
 const MAX_TIMES: usize = 5_000;
 
@@ -56,7 +60,7 @@ pub fn scan_repo(
         return Ok(looked.repo);
     }
     let answer = github::merged(dir, connection);
-    Ok(listing.with_answer(&looked, snapshot, ctx, &answer))
+    Ok(listing.with_answer(dir, &looked, snapshot, ctx, &answer))
 }
 
 /// Like `scan_repo`, with the merged pull requests already known.
@@ -68,7 +72,7 @@ pub fn scan_with(
 ) -> Result<Repo, String> {
     let listing = Listing::read(dir)?;
     let looked = listing.look(dir, snapshot, ctx);
-    Ok(listing.with_answer(&looked, snapshot, ctx, &Ok(merged.to_vec())))
+    Ok(listing.with_answer(dir, &looked, snapshot, ctx, &Ok(merged.to_vec())))
 }
 
 /// The state of one worktree right before it is removed.
@@ -129,6 +133,8 @@ pub(crate) struct Looked {
     pub repo: Repo,
     /// In the order of the worktrees.
     looks: Vec<Look>,
+    /// When git was done.
+    at: Instant,
     shared: Option<Shared>,
 }
 
@@ -195,13 +201,19 @@ impl Listing {
             (look, describe(entry, &self.path, facts, ctx))
         });
         let (looks, worktrees) = found.into_iter().unzip();
-        Looked { repo: Repo { path: self.path.clone(), worktrees, warnings }, looks, shared }
+        Looked {
+            repo: Repo { path: self.path.clone(), worktrees, warnings },
+            looks,
+            at: Instant::now(),
+            shared,
+        }
     }
 
     /// The same repository with what GitHub said. Asks git only what matters
     /// because of a merged pull request.
     pub fn with_answer(
         &self,
+        dir: &Path,
         looked: &Looked,
         snapshot: &Snapshot,
         ctx: &Context,
@@ -229,11 +241,27 @@ impl Listing {
             let ask = || only_in_merged(&shared?.git, merged).ok();
             work_of_merged.get_or_init(ask).as_ref()
         };
+        // What was seen that long ago may have changed since.
+        let is_old = looked.at.elapsed() >= OLD;
+        let entries_now = match is_old {
+            true => Self::read(dir).map_or_else(|_| Vec::new(), |listing| listing.entries),
+            false => Vec::new(),
+        };
         let work: Vec<_> = self.entries.iter().zip(&looked.looks).zip(&inside).collect();
         let found = in_parallel(&work, |((entry, look), inside)| {
             // Without an answer, the other rules still hold.
             let git = &look.open.as_ref()?.git;
             let merged = merged_into(git, entry, merged, work_of_merged).ok().flatten()?;
+            let again;
+            let look = match is_old {
+                // Commits that were added are in no merged pull request.
+                true if !entries_now.contains(entry) => return None,
+                true => {
+                    again = look_at(entry, self, !look.facts.no_remote, shared);
+                    &again
+                }
+                false => look,
+            };
             let facts = self.facts(entry, look, inside, &abandoned, shared, Some(merged));
             Some(describe(entry, &self.path, facts, ctx))
         });

@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{Mutex, MutexGuard, PoisonError, atomic::AtomicBool},
+    time::Duration,
 };
 
 use leftovers::{
@@ -350,6 +351,28 @@ fn the_rest_is_shown_while_github_takes_long() {
     let github = scan(&["owner=me"]);
     let both = scan(&["ps", "owner=me"]);
     let both_other_way = scan(&["owner=me", "ps"]);
+    // What changes while GitHub takes long is seen.
+    let tree = app.with_file_name("tree");
+    let commit = || git(&tree, &["commit", "-q", "--allow-empty", "-m", "More"]);
+    let write = || fs::write(tree.join("new.txt"), "").unwrap();
+    let after = |change: &dyn Fn()| {
+        let wait = stubs.answers().join("owner=me.wait");
+        fs::write(&wait, "").unwrap();
+        let report = scan_showing(&options, &|_| {
+            if wait.exists() {
+                change();
+                std::thread::sleep(Duration::from_millis(2100));
+                fs::remove_file(&wait).unwrap();
+            }
+        });
+        report.projects.iter().find(|it| it.name == "app").unwrap().worktrees[0].clone()
+    };
+    let unchanged = after(&|| ());
+    let written = after(&write);
+    fs::remove_file(tree.join("new.txt")).unwrap();
+    let committed = after(&commit);
+    git(&tree, &["reset", "-q", "--hard", head.trim()]);
+    stubs.forget("asked");
     // Without an answer, it says why and not that anything is done.
     stubs.answer("owner=me.err", "error connecting to api.github.com");
     let lost = scan(&["owner=me"]);
@@ -358,6 +381,9 @@ fn the_rest_is_shown_while_github_takes_long() {
     }
 
     assert_eq!(quick.last(), Some(&complete));
+    assert_eq!(unchanged.status, Status::ProbablyDone);
+    assert!(written.merged_pr.is_some() && written.status != Status::ProbablyDone, "{written:?}");
+    assert!(committed.merged_pr.is_none() && committed.status != Status::ProbablyDone);
     assert_eq!(github.last(), Some(&complete));
     // Docker can be late too, on a slow machine.
     let (_, early) = github.split_last().unwrap();
