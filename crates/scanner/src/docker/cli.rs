@@ -5,13 +5,17 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     process::Command,
+    thread,
     time::Duration,
 };
 
 use serde_json::Value;
 
 use super::{Snapshot, inspect};
-use crate::command::{self, Failure, Output, find_program};
+use crate::{
+    command::{self, Failure, Output, find_program},
+    in_parallel,
+};
 
 /// The command waits forever for an engine that is stuck.
 const TIME_LIMIT: Duration = Duration::from_secs(10);
@@ -21,6 +25,10 @@ const MEASURE_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 /// Windows allows about 32,000 characters in a command.
 const MAX_ARGUMENTS: usize = 16_000;
+
+/// `inspect` asks the engine about one name after the other. So many names go
+/// to several commands at the same time.
+const MAX_NAMES: usize = 50;
 
 /// Why there is nothing to show. `None` when that is normal: Docker is not
 /// installed, or not running.
@@ -38,10 +46,16 @@ pub fn read(only: Option<&[String]>) -> Result<Snapshot, Stop> {
     let containers = engine.list(&["ps", "-aq", "--no-trunc"])?;
 
     let mut found = Snapshot { host: engine.host.clone(), ..Snapshot::default() };
-    let (containers, all) = engine.inspect("container", &containers, inspect::container)?;
+    let (containers, volumes) = thread::scope(|scope| {
+        let containers =
+            scope.spawn(|| engine.inspect("container", &containers, inspect::container));
+        let volumes = engine.inspect("volume", &volumes, inspect::volume);
+        (containers.join().unwrap(), volumes)
+    });
+    let (containers, all) = containers?;
     found.containers = containers;
     found.containers_missed = !all;
-    let (volumes, all_volumes) = engine.inspect("volume", &volumes, inspect::volume)?;
+    let (volumes, all_volumes) = volumes?;
     found.volumes = volumes;
     if !all || !all_volumes {
         found.warnings.push("Some Docker containers or volumes could not be read.".into());
@@ -155,34 +169,39 @@ impl Engine {
 
     /// The details of each, and whether that is all of them. Those that were
     /// removed since they were listed do not count.
-    fn inspect<T>(
+    fn inspect<T: Send>(
         &self,
         kind: &str,
         names: &[String],
-        read: impl Fn(Value) -> Option<T>,
+        read: impl Fn(Value) -> Option<T> + Sync,
     ) -> Result<(Vec<T>, bool), Stop> {
-        let mut found = Vec::new();
-        let mut gone = 0;
-        for some in batches(names, MAX_ARGUMENTS) {
+        let answers = in_parallel(&batches(names, MAX_ARGUMENTS, MAX_NAMES), |some| {
             let mut args = vec![kind, "inspect"];
             args.extend(some.iter().map(String::as_str));
             // With one missing, it still prints the others.
             let answer = self.ask(&args)?;
             let details: Vec<Value> = serde_json::from_slice(&answer.stdout).unwrap_or_default();
-            found.extend(details.into_iter().filter_map(&read));
+            let found: Vec<T> = details.into_iter().filter_map(&read).collect();
             let errors = String::from_utf8_lossy(&answer.stderr).to_lowercase();
-            gone += errors.lines().filter(|line| line.contains("no such")).count();
+            let gone = errors.lines().filter(|line| line.contains("no such")).count();
+            Ok::<_, Stop>((found, gone))
+        });
+        let (mut found, mut gone) = (Vec::new(), 0);
+        for answer in answers {
+            let (some, missing) = answer?;
+            found.extend(some);
+            gone += missing;
         }
         let all = found.len() + gone >= names.len();
         Ok((found, all))
     }
 }
 
-fn batches(names: &[String], limit: usize) -> Vec<&[String]> {
+fn batches(names: &[String], limit: usize, most: usize) -> Vec<&[String]> {
     let mut batches = Vec::new();
     let (mut start, mut length) = (0, 0);
     for (index, name) in names.iter().enumerate() {
-        if length + name.len() + 1 > limit && index > start {
+        if (length + name.len() + 1 > limit || index - start == most) && index > start {
             batches.push(&names[start..index]);
             (start, length) = (index, 0);
         }
@@ -341,11 +360,13 @@ mod tests {
     #[test]
     fn long_lists_are_split() {
         let names: Vec<String> = (0..5).map(|n| n.to_string().repeat(9)).collect();
-        let sizes =
-            |limit| batches(&names, limit).iter().map(|some| some.len()).collect::<Vec<_>>();
-        assert_eq!(sizes(20), [2, 2, 1]);
-        assert_eq!(sizes(1000), [5]);
-        assert_eq!(sizes(1), [1, 1, 1, 1, 1]);
-        assert!(batches(&[], 20).is_empty());
+        let sizes = |limit, most| {
+            batches(&names, limit, most).iter().map(|some| some.len()).collect::<Vec<_>>()
+        };
+        assert_eq!(sizes(20, 9), [2, 2, 1]);
+        assert_eq!(sizes(1000, 9), [5]);
+        assert_eq!(sizes(1000, 2), [2, 2, 1]);
+        assert_eq!(sizes(1, 9), [1, 1, 1, 1, 1]);
+        assert!(batches(&[], 20, 9).is_empty());
     }
 }
