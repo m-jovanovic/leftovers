@@ -3047,7 +3047,7 @@ checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 
 [[package]]
 name = "leftovers"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "clap",
  "dunce",
@@ -3063,7 +3063,7 @@ dependencies = [
 
 [[package]]
 name = "leftovers-app"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "async-channel",
  "dirs",
