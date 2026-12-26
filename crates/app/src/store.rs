@@ -39,6 +39,8 @@ use crate::{
 const TICK: Duration = Duration::from_secs(20);
 /// How often the app looks again by itself while no window is open.
 const RESCAN: Duration = Duration::from_secs(15 * 60);
+/// A scan that is this young is as good as a new one.
+const JUST_STARTED: Duration = Duration::from_secs(2);
 /// How often it asks for a new version, and how soon again without an answer.
 const LOOK: Duration = Duration::from_secs(24 * 60 * 60);
 const LOOK_AGAIN: Duration = Duration::from_secs(60 * 60);
@@ -404,6 +406,8 @@ pub struct Store {
     machine: Option<Arc<dyn Machine>>,
     /// The scan to start when the running one is done.
     queued: Option<Order>,
+    /// Sort the list when the running scan is done, however it began.
+    sort: bool,
     last_scan: Option<Instant>,
     merged: MergedPullRequests,
     /// Set while sizes are being measured. `true` in it ends that.
@@ -705,6 +709,18 @@ impl Store {
         self.cleanup.as_ref().is_some_and(|cleanup| cleanup.running)
     }
 
+    /// Scans for a window that is brought to the front. When the app starts, it
+    /// has just begun to.
+    pub fn look_again(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let young = self.last_scan.is_some_and(|last| now.duration_since(last) < JUST_STARTED);
+        if self.scanning && young {
+            self.sort = true;
+        } else {
+            self.scan(Order::Sort, cx);
+        }
+    }
+
     /// Scans in the background. The old results stay until the new ones are
     /// there. During a scan, this asks for one more after it.
     pub fn scan(&mut self, order: Order, cx: &mut Context<Self>) {
@@ -788,6 +804,7 @@ impl Store {
         cx: &mut Context<Self>,
     ) {
         self.scanning = false;
+        let order = if std::mem::take(&mut self.sort) { Order::Sort } else { order };
         self.now = now();
         match result {
             Ok(mut scanned) => {
@@ -1767,6 +1784,37 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(script.scan_count(), 2);
         store.read_with(cx, |store, _| assert_eq!(names(store), ["b", "a"], "sorting wins"));
+    }
+
+    #[gpui::test]
+    fn the_first_window_needs_no_scan_of_its_own(cx: &mut TestAppContext) {
+        let before = one(vec![worktree("a", Unknown), worktree("b", Unknown)], vec![]);
+        let after = one(vec![worktree("a", Unknown), worktree("b", ProbablyDone)], vec![]);
+        let kept = Mutex::new(saved::pack(&before, &Sizes::new(), &[]));
+        let (script, store) = open(Script { kept, ..Script::new([after]) }, cx);
+        store.update(cx, |store, cx| {
+            assert!(store.is_stale());
+            store.look_again(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(script.scan_count(), 1);
+        store.read_with(cx, |store, _| {
+            assert!(!store.is_stale());
+            assert_eq!(names(store), ["b", "a"], "sorted all the same");
+        });
+
+        // One that has been running for longer may have missed something.
+        store.update(cx, |store, cx| {
+            store.scan(Order::Keep, cx);
+            store.last_scan = store.last_scan.and_then(|last| last.checked_sub(JUST_STARTED));
+            store.look_again(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(script.scan_count(), 3);
+        // Nothing is running.
+        store.update(cx, |store, cx| store.look_again(cx));
+        cx.run_until_parked();
+        assert_eq!(script.scan_count(), 4);
     }
 
     #[gpui::test]

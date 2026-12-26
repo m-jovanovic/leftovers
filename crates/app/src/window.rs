@@ -13,13 +13,7 @@ use gpui::{
     WindowBounds, WindowOptions, prelude::*, px, size,
 };
 
-use crate::{
-    APP_ID,
-    store::{Order, Store},
-    titlebar::Frame,
-    tray,
-    ui::MainView,
-};
+use crate::{APP_ID, store::Store, titlebar::Frame, tray, ui::MainView};
 
 /// A click on the tray icon takes the focus from the window just before it is
 /// reported. A window that lost focus this recently was in front.
@@ -86,7 +80,7 @@ pub fn show(cx: &mut App) {
     }
     #[cfg(target_os = "macos")]
     cx.spawn(async |_| mac::come_to_front()).detach();
-    store.update(cx, |store, cx| store.scan(Order::Sort, cx));
+    store.update(cx, |store, cx| store.look_again(cx));
 }
 
 /// For a click on the tray icon: closes the window if it is in front.
