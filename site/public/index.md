@@ -55,7 +55,7 @@ For a worktree, process, container or volume, the app shows the exact commands a
 - It never changes anything while scanning. It reads git with hooks, filters and background writes switched off, and never fetches.
 - It never starts Docker and never connects to Docker on another machine.
 - It never stores or shows the environment variables or commands of containers.
-- It has no telemetry and no accounts. It only contacts GitHub: once a day to check for a new version, and about merged pull requests if you switch that on. Both can be switched off in Settings.
+- It has no telemetry and no accounts. It only contacts GitHub: once a day, or when you press Check for updates, to check for a new version, and about merged pull requests if you switch that on. Both can be switched off in Settings.
 - It never updates on its own. When there is a new version, it shows the command and installs it only after you press "Update and restart".
 - It never saves the command lines of processes. The last results are kept in a file in your cache folder, without them, so that the window opens at once. Nothing is cleaned up from those: it scans again first.
 
