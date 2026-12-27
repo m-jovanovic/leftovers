@@ -643,7 +643,7 @@ impl Store {
         }
     }
 
-    /// The person read the command and pressed "Update and restart".
+    /// The person pressed "Update and restart".
     pub fn install_update(&mut self, cx: &mut Context<Self>) {
         if self.busy_cleaning() {
             return;

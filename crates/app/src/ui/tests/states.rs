@@ -394,6 +394,7 @@ fn a_newer_version_is_offered_and_can_wait(cx: &mut TestAppContext) {
         change(&store, cx, |store, _| store.update = Some(update));
     };
     show(offer.clone(), cx);
+    assert!(!is_shown("download-update", cx), "one button is enough");
     click_on("skip-update", cx);
     assert!(!is_shown("update", cx));
 
@@ -403,13 +404,17 @@ fn a_newer_version_is_offered_and_can_wait(cx: &mut TestAppContext) {
     let update = read(&store, cx, |store| store.update.clone()).unwrap();
     assert!(!update.running && update.error.is_some());
     assert!(is_shown("update", cx), "to try again");
+    assert!(is_shown("download-update", cx), "for when that does not help");
 
     show(Update { running: true, ..offer.clone() }, cx);
-    assert!(!is_shown("update", cx) && !is_shown("skip-update", cx));
+    for button in ["update", "download-update", "skip-update"] {
+        assert!(!is_shown(button, cx), "{button}");
+    }
 
     // Installed in another way, so the page has it.
     show(Update { command: None, ..offer }, cx);
-    click_on("update", cx);
+    assert!(!is_shown("update", cx));
+    click_on("download-update", cx);
     assert!(cx.opened_url().is_some_and(|url| url.ends_with("/releases/latest")));
     assert!(untouched(&store, cx));
 }
