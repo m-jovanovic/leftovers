@@ -8,7 +8,7 @@ Leftovers has no telemetry and no accounts. What it finds on your machine is sho
 - **What stays out:** the environment variables and commands of containers are never stored or shown.
 - **What is saved:** the app keeps your settings on your own machine. It also keeps the last results, so that the window has something to show at once: folder paths, branch names, sizes and the reasons, but never the command lines of processes. The results are in the file `last-scan` in the folder `tech.milanjovanovic.leftovers` of your cache folder, next to the messages of the last update. You can delete them at any time. The command-line tool saves nothing.
 - **Checking for a new version:** when the app starts, then once a day, and when you press Check for updates, it downloads the public install script from GitHub and reads the latest version number in it. It uses no account and sends nothing about your machine. GitHub sees what any download shows, such as your IP address. This is on until you switch it off in Settings. The command-line tool never does it.
-- **Installing a new version:** only when you press "Update and restart". The app shows the command first. It runs that install script, which downloads the new version from GitHub.
+- **Installing a new version:** only when you press "Update and restart". The app then runs that install script, which downloads the new version from GitHub.
 - **Checking for merged pull requests:** this asks GitHub through your own `gh`, with the account you signed in to there. It is off until you switch it on in the app or pass `--github` on the command line.
 
 The report contains folder paths, branch names and the command lines of your processes. Read it before you share it, because command lines can contain secrets.

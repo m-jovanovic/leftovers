@@ -171,14 +171,14 @@ fn run(command: &str, folder: &Path) -> Result<String, String> {
 fn not_started(program: &OsStr, error: &io::Error) -> String {
     let name = Path::new(program).file_name().unwrap_or(program).to_string_lossy();
     let hint = if error.kind() == io::ErrorKind::PermissionDenied {
-        " Your antivirus may have blocked it. You can run this in a terminal yourself:"
+        " Your antivirus may have blocked it."
     } else {
         ""
     };
     format!("{name} did not start: {error}.{hint}")
 }
 
-/// Each line as it is, so that what runs is what the person has read.
+/// Each line as it is, with its quotes.
 #[cfg(windows)]
 fn steps(command: &str) -> Vec<Command> {
     use std::os::windows::process::CommandExt;

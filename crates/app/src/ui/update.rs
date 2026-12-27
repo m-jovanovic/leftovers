@@ -5,7 +5,7 @@ use gpui::{Context, FontWeight, Role, div, prelude::*, px};
 use super::{
     MainView, art,
     assets::Icon,
-    controls::{busy_icon, code_words, icon_button, main_button, soft_button},
+    controls::{busy_icon, icon_button, main_button, soft_button},
     text::visible,
     theme::{SIZE_SMALL, Theme},
 };
@@ -27,41 +27,32 @@ impl MainView {
         } else {
             format!("Leftovers {} is out", update.version)
         };
-        let below = match (&update.error, &update.command) {
-            _ if update.running => "It closes and opens again by itself.".to_owned(),
-            (Some(error), _) => visible(error).to_string(),
-            (None, Some(_)) => format!("You have {THIS}. The button runs this command:"),
-            (None, None) => format!("You have {THIS}."),
+        let below = match &update.error {
+            _ if update.running => "It restarts by itself.".to_owned(),
+            Some(error) => visible(error).to_string(),
+            None => format!("You have {THIS}."),
         };
-        let command = update.command.clone().filter(|_| !update.running);
+        let can_install = update.command.is_some() && !update.running;
+        // Also after a failure, for when trying again does not help.
+        let can_download = !update.running && (!can_install || update.error.is_some());
         let narrow = theme.size.narrow();
-        let button = if update.running {
-            None
-        } else if command.is_some() {
+        let install = can_install.then(|| {
             let label = if update.error.is_some() { "Try again" } else { "Update and restart" };
-            let button =
-                main_button("update", label, theme).on_click(cx.listener(|this, _, _, cx| {
-                    if !this.sheet_open(cx) {
-                        this.store.update(cx, |store, cx| store.install_update(cx));
-                    }
-                }));
-            Some(button)
-        } else {
-            let button = soft_button("update", "Download", theme)
-                .on_click(cx.listener(|_, _, _, cx| cx.open_url(PAGE)));
-            Some(button)
-        };
+            main_button("update", label, theme).on_click(cx.listener(|this, _, _, cx| {
+                if !this.sheet_open(cx) {
+                    this.store.update(cx, |store, cx| store.install_update(cx));
+                }
+            }))
+        });
+        let download = can_download.then(|| {
+            soft_button("download-update", "Download", theme)
+                .on_click(cx.listener(|_, _, _, cx| cx.open_url(PAGE)))
+        });
         let words = div()
             .flex_1()
             .min_w_0()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title.clone()))
-            .child(div().text_size(SIZE_SMALL).text_color(theme.ink_soft).child(below.clone()))
-            .children(
-                command
-                    .iter()
-                    .flat_map(|command| command.lines())
-                    .map(|line| code_words(line).text_color(theme.ink_soft)),
-            );
+            .child(div().text_size(SIZE_SMALL).text_color(theme.ink_soft).child(below.clone()));
         let later = icon_button("skip-update", "Not now", Icon::Close, theme, theme.card).on_click(
             cx.listener(|this, _, _, cx| {
                 this.store.update(cx, |store, cx| store.skip_update(cx));
@@ -81,7 +72,8 @@ impl MainView {
                     .py(px(10.))
                     .when(update.running, |strip| strip.child(busy_icon(theme.ink_soft, cx)))
                     .child(words)
-                    .children(button)
+                    .children(download)
+                    .children(install)
                     .when(!update.running, |strip| strip.child(later)),
             ),
         )

@@ -68,7 +68,7 @@ Tick one item, a range with <kbd>Shift</kbd>, or a whole project. Then choose:
 - **Scanning only looks.** It reads git with hooks, filters and background writes switched off, and never fetches. It never starts Docker or connects to Docker on another machine.
 - **Your data stays yours.** No telemetry and no accounts. It never stores or shows the environment variables or commands of containers. The last results are kept in a small file in your cache folder, without command lines, so that the window opens at once. Nothing is cleaned up from those; it scans again first.
 - **It only ever talks to GitHub.** Once a day, or when you press **Check for updates**, it asks whether there is a newer version, and sends nothing about your machine. If you switch it on, it also asks which pull requests were merged. With both switched off in Settings, it never uses the network.
-- **It updates when you say so.** For a newer version, you see the exact command and an **Update and restart** button. Nothing is installed until you press it.
+- **It updates when you say so.** For a newer version, you see an **Update and restart** button. Nothing is installed until you press it.
 
 ## Try it
 
