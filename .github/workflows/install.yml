@@ -104,6 +104,53 @@ jobs:
           terminal 'alias mine'
           if [ -e "$tool" ] || [ -L ~/.local/bin/leftovers ]; then exit 1; fi
 
+      # There, pgrep does not list what started it, unless asked to. This stands
+      # in for the app, whose button nobody can press here.
+      - name: Update from inside the app, on macOS
+        if: runner.os == 'macOS'
+        run: |
+          set -x
+          version=$(sed -n 's/^version=//p' install.sh)
+          tool=/Applications/Leftovers.app/Contents/MacOS/leftovers
+          mkdir "$RUNNER_TEMP/inside"
+          cd "$RUNNER_TEMP/inside"
+          cat > main.swift <<'EOF'
+          import AppKit
+          let update = Process()
+          update.executableURL = URL(fileURLWithPath: "/bin/sh")
+          update.arguments = ["-c", CommandLine.arguments[1]]
+          try! update.run()
+          NSApplication.shared.setActivationPolicy(.accessory)
+          NSApplication.shared.run()
+          EOF
+          swiftc -o leftovers-app main.swift
+          update_from_inside() {
+            pkill -x leftovers-app || true
+            sleep 2
+            LEFTOVERS_UPDATE=yes ./leftovers-app 'curl -fsSL "$SCRIPTS/install.sh" | sh' < /dev/null > update.log 2>&1 &
+            inside=$!
+            # Up to a minute, and then a moment for the new one to open.
+            for _ in $(seq 60); do
+              kill -0 "$inside" 2> /dev/null || break
+              sleep 1
+            done
+            sleep 5
+            cat update.log
+            if kill -0 "$inside" 2> /dev/null; then echo "It did not close the app."; exit 1; fi
+            [ "$($tool --version)" = "leftovers $version" ]
+            [ "$(ps -o comm= -p "$(pgrep -x leftovers-app)")" = "${tool%/*}/leftovers-app" ]
+          }
+          curl -fsSL "$OLD/install.sh" | sh
+          sleep 5
+          update_from_inside
+          # Installed already, as after a try that did not close the old one.
+          update_from_inside
+          grep "Closing Leftovers" update.log
+          if grep "Downloading" update.log; then exit 1; fi
+          pkill -x leftovers-app
+          sleep 2
+          curl -fsSL "$SCRIPTS/install.sh" | sh -s uninstall
+
       # Closing the app looks for its main thread while others come and go.
       - name: Find the main thread when another one has just ended, on Windows
         if: runner.os == 'Windows'
