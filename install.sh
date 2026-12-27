@@ -42,7 +42,15 @@ clean_up() {
     [ -z "$staged" ] || rm -rf "$staged"
 }
 
-running() { has pgrep && pgrep -u "$(id -u)" -x leftovers-app; }
+running() {
+    has pgrep || return 1
+    if [ "$(uname -s)" = Darwin ]; then
+        # Without -a it leaves out the app when the app started this script.
+        pgrep -a -u "$(id -u)" -x leftovers-app
+    else
+        pgrep -u "$(id -u)" -x leftovers-app
+    fi
+}
 
 # A cleanup gets to finish: its commands are children of the app.
 fail_if_cleaning() {
@@ -66,8 +74,10 @@ fail_if_stuck() {
 }
 
 # $1 is the app and $2 the command-line tool next to it.
+is_latest() { [ -x "$1" ] && [ "$("$2" --version 2>/dev/null </dev/null)" = "leftovers $version" ]; }
+
 stop_if_latest() {
-    if [ -x "$1" ] && [ "$("$2" --version 2>/dev/null </dev/null)" = "leftovers $version" ]; then
+    if is_latest "$1" "$2"; then
         say "You already have the latest version, Leftovers $version. Nothing to do."
         exit 0
     fi
@@ -242,6 +252,13 @@ install_macos() {
     fi
 
     programs=$folder/Leftovers.app/Contents/MacOS
+    # The app only asks for a version newer than its own. So an earlier try did
+    # install this one, but the old one is still open.
+    if [ -n "$agreed" ] && running >/dev/null && is_latest "$programs/leftovers-app" "$programs/leftovers"; then
+        close
+        open "$folder/Leftovers.app"
+        return
+    fi
     stop_if_latest "$programs/leftovers-app" "$programs/leftovers"
     fail_if_stuck
 
