@@ -37,7 +37,7 @@ pub fn choose(appearance: Appearance, window: &Window, cx: &mut App) {
 /// The system draws the title bar, and by itself only in its own appearance.
 /// Later than now, because Windows is still painting it in its own when it
 /// says that it changed, and AppKit calls back into GPUI.
-#[cfg_attr(target_os = "linux", allow(unused_variables))]
+#[cfg_attr(not(windows), allow(unused_variables))]
 pub fn paint_title_bar(window: &Window, cx: &App) {
     #[cfg(windows)]
     if let Some(bar) = windows::TitleBar::of(window) {
