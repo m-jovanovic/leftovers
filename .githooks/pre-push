@@ -1,0 +1,11 @@
+#!/bin/sh
+# Refuses to push commits that credit Claude. Turn it on once for each clone:
+#
+#   git config core.hooksPath .githooks
+set -eu
+
+check=$(git rev-parse --show-toplevel)/.github/credit.sh
+while read -r _ commit _ _; do
+    # All zeros: the branch is being deleted.
+    case $commit in *[!0]*) sh "$check" "$commit" ;; esac
+done

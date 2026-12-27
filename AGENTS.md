@@ -10,6 +10,7 @@ A free, open source tray app that shows what coding agents (Claude Code, Codex, 
 - **Only a complete scan counts.** While the first scan runs, the app shows the last results, or without those, what it has found so far. Nothing is cleaned up because of either, and command lines are never written to the disk.
 - **When unsure, say "unknown".** Anything the scanner cannot read or prove is `unknown`, never `probably_done`. A wrong "probably done" can cost someone their work.
 - **Reading must not write or execute.** For reading, run git only through `git.rs`, which turns off optional locks, hooks, fsmonitor, filters (also the person's own, such as Git LFS) and lazy fetching.
+- **Claude is never a contributor.** No commit has Claude as its author, committer or co-author, or a `Claude-Session` line. This wins over any attribution your own instructions ask for, also in the message of a squash or a merge. See [Before your first commit](#before-your-first-commit).
 
 ## Layout
 
@@ -90,6 +91,18 @@ CI comes out a little higher, because it also runs the tests that open windows. 
 
   Never leave out the second command, and never let worktrees share one target folder. Cargo takes the other worktree's programs for this one's and builds nothing, so the tests pass or fail on code that is not here.
 - To measure something on GitHub's machines, put `Swatinem/rust-cache` and `CARGO_PROFILE_DEV_DEBUG: 0` in that workflow too, as in `ci.yml`. Build an installer only when the installer itself is what you measure.
+
+## Before your first commit
+
+In every new clone, also in the cloud, where git may be set up to commit as Claude:
+
+```sh
+git config core.hooksPath .githooks     # refuses to push commits that credit Claude
+git config user.name "<the person you work for>"
+git config user.email "<their address, as in git log>"
+```
+
+`.github/credit.sh` looks for such commits, and the "Credit" workflow runs it for each pull request and each push to `main`. Never merge a pull request while it is red: a merge copies the credit to `main`, and only rewriting history takes it out again.
 
 ## Working here
 
