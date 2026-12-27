@@ -996,8 +996,9 @@ impl Store {
                 } else if self.update.is_none() {
                     self.next_look = None;
                 }
-                // That one changes nothing in the list.
-                let same = |old: Settings| Settings { updates: saved.updates, ..old } == saved;
+                // These change nothing in the list.
+                let (updates, appearance) = (saved.updates, saved.appearance);
+                let same = |old| Settings { updates, appearance, ..old } == saved;
                 let scan = !self.settings.take().is_some_and(same);
                 self.settings = Some(saved);
                 self.settings_error = None;
@@ -1416,7 +1417,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::{fixtures::*, items::Sort};
+    use crate::{appearance::Appearance, fixtures::*, items::Sort};
 
     type Load = Result<Settings, String>;
 
@@ -1888,6 +1889,17 @@ mod tests {
             store.check_now(cx);
             assert_eq!(store.check, None);
         });
+    }
+
+    #[gpui::test]
+    fn another_appearance_scans_nothing(cx: &mut TestAppContext) {
+        let (script, store) = open(Script::new([one(vec![], vec![])]), cx);
+        cx.run_until_parked();
+        let dark = Settings { appearance: Appearance::Dark, ..stored() };
+        store.update(cx, |store, cx| store.save(dark.clone(), cx));
+        cx.run_until_parked();
+        assert_eq!(store.read_with(cx, |store, _| store.settings.clone()), Some(dark));
+        assert_eq!(script.scan_count(), 1);
     }
 
     #[gpui::test]

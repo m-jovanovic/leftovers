@@ -11,7 +11,9 @@
 //! Onest sets all text, Spline Sans Mono only what a terminal would show:
 //! paths and commands.
 
-use gpui::{BoxShadow, Hsla, Pixels, Window, WindowAppearance, px, rgb, rgba};
+use gpui::{App, BoxShadow, Hsla, Pixels, Window, px, rgb, rgba};
+
+use crate::appearance;
 
 /// In 400, 500, 600 and 700. Headlines are the same in bold.
 pub const TEXT: &str = "Leftovers Onest";
@@ -107,14 +109,8 @@ impl Sizes {
 }
 
 impl Theme {
-    pub fn of(window: &Window) -> Self {
-        let dark = match forced() {
-            Some(dark) => dark,
-            None => matches!(
-                window.appearance(),
-                WindowAppearance::Dark | WindowAppearance::VibrantDark
-            ),
-        };
+    pub fn of(window: &Window, cx: &App) -> Self {
+        let dark = appearance::is_dark(window, cx);
         let size = Sizes::new(window.viewport_size().width);
         if dark { Self::dark(size) } else { Self::light(size) }
     }
@@ -193,17 +189,5 @@ impl Theme {
             scrim: rgba(0x04090caa).into(),
             ..Self::light(size)
         }
-    }
-}
-
-/// `LEFTOVERS_THEME=dark` or `light` in a debug build, for screenshots.
-fn forced() -> Option<bool> {
-    if !cfg!(debug_assertions) {
-        return None;
-    }
-    match std::env::var("LEFTOVERS_THEME").ok()?.as_str() {
-        "dark" => Some(true),
-        "light" => Some(false),
-        _ => None,
     }
 }

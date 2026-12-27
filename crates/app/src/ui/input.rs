@@ -665,7 +665,7 @@ impl Element for TextLine {
         window: &mut Window,
         cx: &mut App,
     ) -> Prepared {
-        let theme = Theme::of(window);
+        let theme = Theme::of(window, cx);
         let input = self.input.read(cx);
         let style = window.text_style();
         let empty = input.content.is_empty();

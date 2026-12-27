@@ -167,8 +167,8 @@ pub fn code_path(path: &str) -> Div {
 pub struct Tip(SharedString);
 
 impl Render for Tip {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::of(window);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::of(window, cx);
         let name = format!("tip: {}", self.0);
         div().debug_selector(|| name).pt(px(18.)).pl(px(8.)).child(
             div()

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::{
+    appearance::Appearance,
     settings::Settings,
     store::{Check, Update},
 };
@@ -127,13 +128,13 @@ fn settings_are_saved_as_they_are_made(cx: &mut TestAppContext) {
 
     let worktrees = "A clean, pushed worktree nobody has touched for";
     let processes = "An abandoned process that has been running for";
-    click_on(&format!("{worktrees}:168"), cx);
+    click_on(&format!("{worktrees}:1 week"), cx);
     assert_eq!(settings(&store, cx).worktree_idle_hours, 168);
     for (key, hours) in [("left", 72), ("up", 24), ("left", 24), ("right", 72), ("down", 168)] {
         press(key, cx);
         assert_eq!(settings(&store, cx).worktree_idle_hours, hours, "{key}");
     }
-    click_on(&format!("{processes}:6"), cx);
+    click_on(&format!("{processes}:6 hours"), cx);
     assert_eq!(settings(&store, cx).process_age_hours, 6);
 
     let updates = settings(&store, cx).updates;
@@ -152,6 +153,31 @@ fn settings_are_saved_as_they_are_made(cx: &mut TestAppContext) {
     assert!(!is_shown("stop-looking", cx));
     press("escape", cx);
     assert!(!settings_are_open(&view, cx));
+}
+
+#[gpui::test]
+fn light_and_dark_win_over_the_system(cx: &mut TestAppContext) {
+    use Appearance::{Dark, Light, System};
+    let (view, store, cx) = open("default", cx);
+    let is_dark =
+        |cx: &mut VisualTestContext| cx.update(|window, cx| Theme::of(window, cx).is_dark());
+    assert_eq!(settings(&store, cx).appearance, System);
+    let system = is_dark(cx);
+
+    open_settings(cx);
+    for (name, chosen, dark) in
+        [("Dark", Dark, true), ("Light", Light, false), ("System", System, system)]
+    {
+        click_on(&format!("Light or dark:{name}"), cx);
+        assert_eq!(settings(&store, cx).appearance, chosen);
+        assert_eq!(is_dark(cx), dark, "{name}");
+        assert!(settings_are_open(&view, cx));
+    }
+
+    // Settings that cannot be read change nothing.
+    click_on("Light or dark:Dark", cx);
+    change(&store, cx, |store, _| store.settings = None);
+    assert!(is_dark(cx));
 }
 
 #[gpui::test]

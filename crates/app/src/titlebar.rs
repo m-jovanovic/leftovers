@@ -2,7 +2,7 @@
 //! Wayland. Everywhere else this draws nothing.
 
 use gpui::{
-    Context, Decorations, Entity, IntoElement, MouseButton, Render, ResizeEdge, Window,
+    App, Context, Decorations, Entity, IntoElement, MouseButton, Render, ResizeEdge, Window,
     WindowControlArea, div, prelude::*, px, rgb,
 };
 
@@ -19,21 +19,21 @@ impl Frame {
 }
 
 impl Render for Frame {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = div().size_full().flex().flex_col();
         let Decorations::Client { tiling } = window.window_decorations() else {
             return frame.child(self.main.clone());
         };
         frame
             .relative()
-            .child(bar(window))
+            .child(bar(window, cx))
             .child(div().flex_1().min_h_0().child(self.main.clone()))
             .when(!tiling.is_tiled(), |frame| frame.children(EDGES.map(edge)))
     }
 }
 
-fn bar(window: &Window) -> impl IntoElement {
-    let dark = Theme::of(window).is_dark();
+fn bar(window: &Window, cx: &App) -> impl IntoElement {
+    let dark = Theme::of(window, cx).is_dark();
     let (ground, ink, pressed) =
         if dark { (0x2a3a44, 0xe9f0f3, 0x35474f) } else { (0xdbe4e9, 0x14242d, 0xc9d5db) };
     let controls = window.window_controls();

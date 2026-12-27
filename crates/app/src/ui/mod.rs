@@ -55,6 +55,7 @@ pub use text::visible;
 use theme::{LINE, SIZE_BODY, TEXT, Theme};
 
 use crate::{
+    appearance,
     items::{Counts, Filter, Group, Narrow},
     store::{Order, Store},
     summary::{Summary, summarise},
@@ -157,7 +158,13 @@ impl MainView {
         })
         .detach();
         cx.observe_in(&store, window, Self::store_changed).detach();
-        cx.observe_window_appearance(window, |_, _, cx| cx.notify()).detach();
+        cx.observe_window_appearance(window, |_, window, cx| {
+            if cfg!(windows) {
+                appearance::paint_title_bar(window, cx);
+            }
+            cx.notify();
+        })
+        .detach();
         cx.on_focus_lost(window, |this, window, cx| {
             let to = if this.sheet_open(cx) { &this.sheet.focus } else { &this.focus };
             window.focus(to, cx);
@@ -211,10 +218,14 @@ impl MainView {
             store: store.clone(),
         };
         this.store_changed(store, window, cx);
+        appearance::paint_title_bar(window, cx);
         this
     }
 
     fn store_changed(&mut self, _: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(settings) = &self.store.read(cx).settings {
+            appearance::choose(settings.appearance, window, cx);
+        }
         let store = self.store.read(cx);
         self.counts = store.counts();
         self.summary = store
@@ -231,7 +242,7 @@ impl MainView {
                 self.note_leaving(cx);
             }
             self.groups = groups;
-            self.update_lines(&Theme::of(window), cx);
+            self.update_lines(&Theme::of(window, cx), cx);
         }
         self.search.update(cx, |search, cx| search.set_text(&query, cx));
         self.about_changed(window, cx);
@@ -338,7 +349,7 @@ impl MainView {
 
 impl Render for MainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::of(window);
+        let theme = Theme::of(window, cx);
         self.finish_leaving(&theme, window, cx);
         if !self.lines.is_empty() {
             self.arrived.get_or_insert(cx.background_executor().now());
