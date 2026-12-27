@@ -9,6 +9,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use crate::appearance::Appearance;
+
 const FILE_NAME: &str = "settings.json";
 const MAX_HOURS: u32 = 24 * 365;
 
@@ -23,6 +25,7 @@ pub struct Settings {
     pub github: bool,
     /// Ask GitHub once a day whether there is a newer Leftovers.
     pub updates: bool,
+    pub appearance: Appearance,
     /// Projects that only show their name, by `Group::key`.
     pub folded: BTreeSet<String>,
 }
@@ -36,6 +39,7 @@ impl Default for Settings {
             process_age_hours: limits.process_age_hours,
             github: false,
             updates: true,
+            appearance: Appearance::default(),
             folded: BTreeSet::new(),
         }
     }
@@ -158,7 +162,7 @@ mod tests {
         let (_dir, file) = file();
         assert_eq!(
             serde_json::to_value(file.load().unwrap()).unwrap(),
-            json!({ "roots": [], "worktreeIdleHours": 72, "processAgeHours": 24, "github": false, "updates": true, "folded": [] })
+            json!({ "roots": [], "worktreeIdleHours": 72, "processAgeHours": 24, "github": false, "updates": true, "appearance": "system", "folded": [] })
         );
         assert!(!file.dir.exists(), "reading must not create anything");
     }
@@ -194,6 +198,7 @@ mod tests {
                     process_age_hours: 7,
                     github: true,
                     updates: false,
+                    appearance: Appearance::Dark,
                     folded: [root().to_owned()].into(),
                 })
                 .unwrap();

@@ -1,4 +1,5 @@
-//! Where to look, when something is probably done, and whether to ask GitHub.
+//! How it looks, where to look, when something is probably done, and whether to
+//! ask GitHub.
 
 use gpui::{
     AnyElement, Context, Div, FocusHandle, FontWeight, Role, SharedString, Stateful, Window, div,
@@ -15,7 +16,7 @@ use super::{
     text::visible,
     theme::{RADIUS, Theme},
 };
-use crate::{format::hours, settings::Settings};
+use crate::{appearance::Appearance, format::hours, settings::Settings};
 
 impl MainView {
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -79,6 +80,7 @@ impl MainView {
                 ),
             ),
             Some(settings) => {
+                sections.push(self.appearance(&settings, theme, cx));
                 sections.push(self.folders(&settings, theme, cx));
                 sections.push(self.limits(&settings, theme, cx));
                 sections.push(self.network(&settings, theme, cx));
@@ -253,6 +255,25 @@ impl MainView {
         )
     }
 
+    fn appearance(&mut self, settings: &Settings, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        section(
+            "Appearance",
+            theme,
+            self.choices(
+                "Light or dark",
+                vec![
+                    (Appearance::System, "System".into()),
+                    (Appearance::Light, "Light".into()),
+                    (Appearance::Dark, "Dark".into()),
+                ],
+                settings.appearance,
+                |settings, appearance| settings.appearance = appearance,
+                theme,
+                cx,
+            ),
+        )
+    }
+
     fn limits(&mut self, settings: &Settings, theme: &Theme, cx: &mut Context<Self>) -> Div {
         section(
             "When something is probably done",
@@ -260,7 +281,7 @@ impl MainView {
             div()
                 .child(self.choices(
                     "A clean, pushed worktree nobody has touched for",
-                    &[24, 72, 168, 336, 720],
+                    times(&[24, 72, 168, 336, 720], settings.worktree_idle_hours),
                     settings.worktree_idle_hours,
                     |settings, hours| settings.worktree_idle_hours = hours,
                     theme,
@@ -269,7 +290,7 @@ impl MainView {
                 .child(div().h(px(16.)))
                 .child(self.choices(
                     "An abandoned process that has been running for",
-                    &[6, 24, 72, 168],
+                    times(&[6, 24, 72, 168], settings.process_age_hours),
                     settings.process_age_hours,
                     |settings, hours| settings.process_age_hours = hours,
                     theme,
@@ -278,30 +299,25 @@ impl MainView {
         )
     }
 
-    fn choices(
+    fn choices<T: Copy + PartialEq + 'static>(
         &mut self,
         legend: &'static str,
-        usual: &[u32],
-        chosen: u32,
-        set: fn(&mut Settings, u32),
+        all: Vec<(T, SharedString)>,
+        chosen: T,
+        set: fn(&mut Settings, T),
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        // The usual choices, plus whatever is stored if it is not one of them.
-        let mut all = usual.to_vec();
-        all.push(chosen);
-        all.sort_unstable();
-        all.dedup();
-        let at = all.iter().position(|hours| *hours == chosen).unwrap_or(0);
+        let at = all.iter().position(|(value, _)| *value == chosen).unwrap_or(0);
         let handles: Vec<_> =
-            all.iter().map(|hours| self.handle(format!("{legend}:{hours}"), cx)).collect();
+            all.iter().map(|(_, label)| self.handle(format!("{legend}:{label}"), cx)).collect();
         let choose = {
             let (all, handles) = (all.clone(), handles.clone());
             move |this: &mut Self, to: usize, window: &mut Window, cx: &mut Context<Self>| {
-                let hours = all[to];
+                let value = all[to].0;
                 window.focus(&handles[to], cx);
-                if hours != chosen {
-                    this.save(|settings| set(settings, hours), cx);
+                if value != chosen {
+                    this.save(|settings| set(settings, value), cx);
                 }
             }
         };
@@ -310,12 +326,12 @@ impl MainView {
             .iter()
             .zip(&handles)
             .enumerate()
-            .map(|(ix, (hours_, handle))| {
-                let on = *hours_ == chosen;
+            .map(|(ix, ((value, label), handle))| {
+                let on = *value == chosen;
                 let (press, choose) = (theme.press, choose.clone());
-                named(SharedString::from(format!("{legend}:{hours_}")))
+                named(SharedString::from(format!("{legend}:{label}")))
                     .role(Role::RadioButton)
-                    .aria_label(hours(*hours_))
+                    .aria_label(label.clone())
                     .aria_toggled(on.into())
                     .aria_position_in_set(ix + 1)
                     .aria_size_of_set(all.len())
@@ -339,7 +355,7 @@ impl MainView {
                     })
                     .focus_visible(ring(theme, theme.card))
                     .on_click(cx.listener(move |this, _, window, cx| choose(this, ix, window, cx)))
-                    .child(hours(*hours_))
+                    .child(label.clone())
                     .child(self.reveal_in_sheet(handle))
             })
             .collect();
@@ -451,8 +467,17 @@ impl MainView {
     }
 }
 
+/// The usual choices, plus whatever is stored if it is not one of them.
+fn times(usual: &[u32], stored: u32) -> Vec<(u32, SharedString)> {
+    let mut all = usual.to_vec();
+    all.push(stored);
+    all.sort_unstable();
+    all.dedup();
+    all.into_iter().map(|time| (time, hours(time).into())).collect()
+}
+
 /// A heading, and a card for what belongs to it.
-fn section(title: &'static str, theme: &Theme, content: Div) -> Div {
+fn section(title: &'static str, theme: &Theme, content: impl IntoElement) -> Div {
     div()
         .child(section_title(title).px(px(6.)).mb(px(7.)))
         .child(art::card(theme).p(px(16.)).child(content))

@@ -183,7 +183,7 @@ impl MainView {
         // Each stage begins at the top. Later changes stay where the person is.
         let fresh = before != now || parts != self.sheet.parts;
         let heights = cleanup.filter(|_| fresh).map(|cleanup| {
-            let theme = Theme::of(window);
+            let theme = Theme::of(window, cx);
             let room = window.viewport_size().width.min(px(WIDTH)) - px(2. * MARGIN);
             parts.iter().map(|part| part.height(cleanup, room, &theme)).collect()
         });
@@ -383,7 +383,7 @@ impl MainView {
 
     /// Draws one line of the sheet.
     fn part(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let theme = &Theme::of(window);
+        let theme = &Theme::of(window, cx);
         let (Some(part), Some(cleanup)) =
             (self.sheet.parts.get(line).copied(), &self.store.read(cx).cleanup)
         else {

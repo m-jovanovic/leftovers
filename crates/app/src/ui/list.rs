@@ -383,7 +383,7 @@ impl MainView {
     }
 
     fn line(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let theme = Theme::of(window);
+        let theme = Theme::of(window, cx);
         match self.lines.get(at).cloned() {
             Some(Line::Hint) => self.hint(&theme, cx).into_any_element(),
             Some(Line::Heading { group, key, folded }) => {
@@ -733,7 +733,7 @@ impl MainView {
         let key = group.key();
         self.turning = Some((key.clone(), cx.background_executor().now()));
         self.store.update(cx, |store, cx| store.fold(key.clone(), fold, cx));
-        self.update_lines(&Theme::of(window), cx);
+        self.update_lines(&Theme::of(window, cx), cx);
         let to = if fold { Some(&key) } else { group.items.first().map(|item| &item.id) };
         if let Some(to) = to {
             self.focus_row(to, window, cx);
@@ -752,7 +752,7 @@ impl MainView {
         });
         self.turning = None;
         self.store.update(cx, |store, cx| store.fold_all(fold, cx));
-        self.update_lines(&Theme::of(window), cx);
+        self.update_lines(&Theme::of(window, cx), cx);
         let line = project.and_then(|project| {
             self.lines.iter().position(|line| line.key() == (1, project.as_str()))
         });
