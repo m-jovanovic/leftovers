@@ -6,7 +6,7 @@ use gpui::{FontWeight, Role, div, prelude::*, px};
 use super::{
     art,
     row::look,
-    theme::{SIZE_SMALL, Theme},
+    theme::{SIZE_SMALL, SPACE_8, SPACE_12, Theme},
 };
 use crate::{format::bytes, items::Sort, store::Frees};
 
@@ -85,7 +85,7 @@ pub fn cards(wins: &[Win], theme: &Theme) -> impl IntoElement + use<> {
         .aria_label("What you got back")
         .grid()
         .grid_cols(most.min(wins.len()) as u16)
-        .gap(px(10.))
+        .gap(SPACE_12)
         .children(wins.iter().enumerate().map(|(ix, win)| card(ix, win, theme)))
 }
 
@@ -95,14 +95,14 @@ fn card(ix: usize, win: &Win, theme: &Theme) -> impl IntoElement + use<> {
         .id(("win", ix))
         .role(Role::ListItem)
         .aria_label(win.spoken())
-        .p(px(14.))
+        .p(theme.size.pad)
         .min_w_0()
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .mb(px(8.))
+                .mb(SPACE_8)
                 .font_weight(FontWeight::BOLD)
                 .text_size(px(30.))
                 .line_height(px(38.))

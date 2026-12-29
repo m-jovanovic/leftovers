@@ -14,10 +14,14 @@ use gpui::{
 };
 
 use super::{
+    art,
     assets::Icon,
     long_list::LongList,
     text,
-    theme::{CODE, RADIUS, SIZE_PROJECT, SIZE_SMALL, TEXT, Theme},
+    theme::{
+        CODE, CONTROL, CONTROL_SMALL, ICON_ROOM, RADIUS, RADIUS_MARK, RADIUS_SMALL, SIZE_PROJECT,
+        SIZE_SMALL, SPACE_4, SPACE_8, SPACE_12, SPACE_16, SPACE_20, TEXT, Theme,
+    },
 };
 
 pub fn icon(icon: Icon, color: Hsla) -> Svg {
@@ -68,6 +72,7 @@ fn pressable(
         .aria_label(label)
         .tab_index(0)
         .flex_none()
+        .cursor_pointer()
         .focus_visible(ring(theme, ground))
 }
 
@@ -83,9 +88,9 @@ fn bare_button(
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(6.))
-        .h(px(28.))
-        .px(px(11.))
+        .gap(SPACE_8)
+        .h(CONTROL)
+        .px(SPACE_16)
         .border_1()
         .rounded(RADIUS)
         .font_weight(gpui::FontWeight::MEDIUM)
@@ -93,17 +98,18 @@ fn bare_button(
         .active(|style| style.top(px(1.)))
 }
 
+/// A button with a `line` around it and nothing behind it, for what went wrong.
 pub fn button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
+    line: Hsla,
     theme: &Theme,
     ground: Hsla,
 ) -> Stateful<Div> {
     let label = label.into();
-    let (press, ink) = (theme.press, theme.ink);
     bare_button(id, label.clone(), theme, ground)
-        .border_color(theme.edge)
-        .hover(move |style| style.bg(press).border_color(ink))
+        .border_color(line)
+        .hover(move |style| style.bg(line.opacity(0.1)))
         .child(label)
 }
 
@@ -134,10 +140,51 @@ pub fn icon_button(
 ) -> Stateful<Div> {
     let press = theme.press;
     pressable(id, label, theme, ground)
-        .p(px(6.))
-        .rounded(RADIUS)
+        .relative()
+        .p(ICON_ROOM)
+        .rounded(RADIUS_SMALL)
         .hover(move |style| style.bg(press))
+        .active(|style| style.top(px(1.)))
         .child(icon(shape, theme.ink))
+}
+
+/// A ground for something to copy, with room for a small button on the right.
+/// What is in it gets `LINE_ROOM` above and below.
+pub fn block(theme: &Theme) -> Div {
+    div()
+        .flex()
+        .items_start()
+        .gap(SPACE_8)
+        .pl(SPACE_12)
+        .pr(SPACE_4)
+        .py(SPACE_4)
+        .rounded(RADIUS)
+        .bg(theme.ground)
+}
+
+/// Something to know first, or that went wrong, in its own colours.
+pub fn notice([ground, ink]: [Hsla; 2]) -> Div {
+    div().px(SPACE_12).py(SPACE_8).rounded(RADIUS).bg(ground).text_color(ink)
+}
+
+/// A box to tick, `line` around it while it is empty.
+pub fn tick_box(on: bool, line: Hsla, theme: &Theme) -> Div {
+    let [ground, ink] = art::marked(theme);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(20.))
+        .border_2()
+        .rounded(RADIUS_MARK)
+        .map(|tick| {
+            if on {
+                tick.bg(ground).border_color(ground).child(icon(Icon::Check, ink).size(px(14.)))
+            } else {
+                tick.bg(theme.field).border_color(line)
+            }
+        })
 }
 
 /// Monospaced words that wrap between words, not at the dashes of an option.
@@ -170,11 +217,11 @@ impl Render for Tip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window, cx);
         let name = format!("tip: {}", self.0);
-        div().debug_selector(|| name).pt(px(18.)).pl(px(8.)).child(
+        div().debug_selector(|| name).pt(SPACE_16).pl(SPACE_8).child(
             div()
-                .px(px(8.))
-                .py(px(4.))
-                .rounded(RADIUS)
+                .px(SPACE_8)
+                .py(SPACE_4)
+                .rounded(RADIUS_SMALL)
                 .bg(theme.ink)
                 .text_color(theme.card)
                 .font_family(TEXT)
@@ -335,12 +382,11 @@ pub fn reveal(
 pub fn quiet(id: impl Into<ElementId>, words: &'static str, theme: &Theme) -> Stateful<Div> {
     let (ink, chip) = (theme.ink, theme.chip);
     pressable(id, words, theme, theme.ground)
-        .px(px(9.))
-        .mr(px(-9.))
+        .px(SPACE_8)
+        .mr(-SPACE_8)
         .rounded_full()
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(theme.ink_soft)
-        .cursor_pointer()
         .hover(move |style| style.text_color(ink).bg(chip))
         .child(words)
 }
@@ -351,7 +397,7 @@ pub fn bare_pill(
     label: impl Into<SharedString>,
     theme: &Theme,
 ) -> Stateful<Div> {
-    bare_button(id, label, theme, theme.ground).h(px(36.)).px(px(12.)).border_0().cursor_pointer()
+    bare_button(id, label, theme, theme.ground).px(SPACE_12).border_0()
 }
 
 /// For the menus and what stands beside them. `on` when it holds something back.
@@ -380,7 +426,7 @@ pub fn segment(
     theme: &Theme,
 ) -> Stateful<Div> {
     let (ink, press) = (theme.ink, theme.press);
-    let part = bare_pill(id, label, theme).h(px(30.)).rounded(px(9.));
+    let part = bare_pill(id, label, theme).h(CONTROL_SMALL).rounded(RADIUS_SMALL);
     if on {
         part.bg(ink).text_color(theme.ground)
     } else {
@@ -395,7 +441,7 @@ pub fn icon_chip(
     shape: gpui::Svg,
     theme: &Theme,
 ) -> Stateful<Div> {
-    chip(id, label, false, theme).w(px(40.)).px_0().child(shape)
+    chip(id, label, false, theme).w(CONTROL).px_0().child(shape)
 }
 
 /// On a button that shows the commands once the first scan is done.
@@ -415,9 +461,8 @@ pub fn clean_up_button(
         BoxShadow::new(px(0.), px(0.), theme.hero[1]).spread_radius(px(2.)),
     ];
     bare_pill(id, words.clone(), theme)
-        .h(px(42.))
-        .px(px(20.))
-        .rounded(px(14.))
+        .h(px(44.))
+        .px(SPACE_20)
         .bg(ink)
         .text_color(gpui::white())
         .text_size(px(14.5))
@@ -464,11 +509,7 @@ pub fn main_button(
 }
 
 fn rounded_button(id: impl Into<ElementId>, label: SharedString, theme: &Theme) -> Stateful<Div> {
-    bare_button(id, label, theme, theme.card)
-        .h(px(34.))
-        .px(px(15.))
-        .rounded(px(12.))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
+    bare_button(id, label, theme, theme.card).font_weight(gpui::FontWeight::SEMIBOLD)
 }
 
 /// The heading above one part of a sheet.

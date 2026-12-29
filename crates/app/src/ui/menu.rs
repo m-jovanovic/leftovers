@@ -13,7 +13,7 @@ use super::{
     controls::{icon, inner_ring},
     keys::{Dismiss, Down, First, FocusNext, FocusPrevious, Last, Up},
     text::visible,
-    theme::{RADIUS, SIZE_SMALL, Theme},
+    theme::{CONTROL_MIDDLE, RADIUS, RADIUS_CARD, SIZE_SMALL, SPACE_4, SPACE_8, SPACE_12, Theme},
 };
 use crate::{format::capital, items::Narrow};
 
@@ -127,8 +127,8 @@ impl MainView {
             .max_w(px(340.))
             .max_h(px(320.))
             .overflow_y_scroll()
-            .p(px(5.))
-            .rounded(RADIUS * 2.)
+            .p(SPACE_4)
+            .rounded(RADIUS_CARD)
             .bg(theme.field)
             .border_1()
             .border_color(theme.line)
@@ -157,7 +157,7 @@ impl MainView {
                 this.move_in_menu(|_, count| count, window, cx)
             }))
             .children(lines);
-        let gap = if up { px(-8.) } else { px(8.) };
+        let gap = if up { -SPACE_8 } else { SPACE_8 };
         Some(
             div()
                 .absolute()
@@ -204,10 +204,11 @@ impl MainView {
             .track_focus(&focus)
             .flex()
             .items_center()
-            .gap(px(8.))
-            .min_h(px(30.))
-            .px(px(9.))
+            .gap(SPACE_8)
+            .min_h(CONTROL_MIDDLE)
+            .px(SPACE_12)
             .rounded(RADIUS)
+            .cursor_pointer()
             .whitespace_nowrap()
             .when(current, |line| line.bg(press))
             .hover(move |style| style.bg(press))
@@ -229,7 +230,7 @@ impl MainView {
             .children(note.map(|note| {
                 div()
                     .flex_none()
-                    .pl(px(12.))
+                    .pl(SPACE_12)
                     .text_size(SIZE_SMALL)
                     .text_color(theme.ink_soft)
                     .child(note)

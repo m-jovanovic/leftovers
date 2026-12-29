@@ -6,7 +6,7 @@ use super::{
     MainView,
     controls::{Scroll, link, scrollbar},
     text::visible,
-    theme::{SIZE_LABEL, Theme},
+    theme::{SIZE_LABEL, SPACE_2, SPACE_4, SPACE_8, SPACE_16, Theme},
 };
 use crate::{
     format::{plural, time_ago},
@@ -26,7 +26,7 @@ impl MainView {
         let listed = self.searchable(cx);
         let warnings = if listed { store.warnings.clone() } else { Vec::new() };
         let open = self.warnings_open && !warnings.is_empty();
-        let gutter = theme.size.gutter;
+        let edge = theme.size.edge();
         // There is no room for all of it.
         let narrow = theme.size.narrow();
         let when = store.scanned_at.filter(|_| warnings.is_empty() || !narrow);
@@ -55,16 +55,16 @@ impl MainView {
                                 .max_h(px(160.))
                                 .overflow_y_scroll()
                                 .track_scroll(&self.warnings_scroll)
-                                .px(gutter)
-                                .pt(px(4.))
-                                .pb(px(4.))
+                                .px(edge)
+                                .pt(SPACE_4)
+                                .pb(SPACE_4)
                                 .children(warnings.iter().enumerate().map(|(at, warning)| {
                                     let warning = visible(warning);
                                     div()
                                         .id(at)
                                         .role(Role::ListItem)
                                         .aria_label(warning.clone())
-                                        .py(px(2.))
+                                        .py(SPACE_2)
                                         .child(warning)
                                 })),
                         )
@@ -74,10 +74,10 @@ impl MainView {
             .child(
                 div()
                     .flex()
-                    .gap(px(16.))
-                    .px(gutter)
-                    .pt(px(3.))
-                    .pb(px(7.))
+                    .gap(SPACE_16)
+                    .px(edge)
+                    .pt(SPACE_4)
+                    .pb(SPACE_8)
                     .text_color(theme.ink_soft)
                     .child(div().flex_1().when(warnings.is_empty() || !narrow, |place| {
                         place.child("Nothing is removed until you say so.")

@@ -14,7 +14,7 @@ use super::{
     assets::Icon,
     controls::{icon, main_button, soft_button},
     text::visible,
-    theme::{CODE, SIZE_SMALL, Theme},
+    theme::{CODE, SIZE_SMALL, SPACE_4, SPACE_8, SPACE_12, SPACE_16, SPACE_20, SPACE_24, Theme},
 };
 use crate::{
     format::{plural, short_path},
@@ -45,8 +45,8 @@ impl MainView {
             .flex_1()
             .min_w_0()
             .child(headline(FIRST_RUN.into(), theme))
-            .child(paragraph(about.into(), theme).mt(px(5.)).max_w(px(440.)))
-            .child(self.add_first_folder(theme, cx).mt(px(12.)));
+            .child(paragraph(about.into(), theme).mt(SPACE_4).max_w(px(440.)))
+            .child(self.add_first_folder(theme, cx).mt(SPACE_12));
         if theme.size.narrow() {
             return Some(words.into_any_element());
         }
@@ -63,7 +63,7 @@ impl MainView {
                 .flex_1()
                 .min_w_0()
                 .items_center()
-                .gap(px(8.))
+                .gap(SPACE_8)
                 .child(drawing)
                 .child(words)
                 .into_any_element(),
@@ -90,7 +90,7 @@ impl MainView {
             let title = headline(words, theme);
             return screen(art::looked_for(theme), title, about.into(), theme)
                 .child(
-                    soft_button("show-everything", "Show everything", theme).mt(px(16.)).on_click(
+                    soft_button("show-everything", "Show everything", theme).mt(SPACE_16).on_click(
                         cx.listener(|this, _, _, cx| this.store.update(cx, Store::show_everything)),
                     ),
                 )
@@ -104,7 +104,7 @@ impl MainView {
                 FIRST_RUN_ABOUT.into(),
                 theme,
             )
-            .child(self.add_first_folder(theme, cx).mt(px(16.)))
+            .child(self.add_first_folder(theme, cx).mt(SPACE_16))
             .into_any_element();
         }
         if store.groups.is_some() {
@@ -132,7 +132,7 @@ impl MainView {
         screen(fridge(Scene::Unplugged, 1., theme), title, visible(error).into(), theme)
             .child(
                 main_button("scan-first", "Try again", theme)
-                    .mt(px(16.))
+                    .mt(SPACE_16)
                     .on_click(cx.listener(|this, _, _, cx| this.scan(cx))),
             )
             .into_any_element()
@@ -147,7 +147,7 @@ impl MainView {
             div()
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(SPACE_12)
                 .child(icon(Icon::Check, theme.worktree[1]))
                 .child(
                     div()
@@ -179,17 +179,17 @@ impl MainView {
             .w_full()
             .max_w(px(460.))
             .text_left()
-            .mt(px(20.))
-            .px(px(18.))
-            .pt(px(14.))
-            .pb(px(8.))
+            .mt(SPACE_20)
+            .px(theme.size.pad)
+            .pt(theme.size.pad)
+            .pb(SPACE_8)
             .child(
                 div()
                     .id("checked")
                     .role(Role::Heading)
                     .aria_level(2)
                     .aria_label(title)
-                    .pb(px(6.))
+                    .pb(SPACE_8)
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
@@ -199,7 +199,7 @@ impl MainView {
                         .id(at)
                         .role(Role::ListItem)
                         .aria_label(spoken)
-                        .py(px(8.))
+                        .py(SPACE_8)
                         .border_t_1()
                         .border_color(theme.line)
                         .child(line)
@@ -238,7 +238,11 @@ fn fridge_and_tiles(scene: Scene, theme: &Theme) -> impl IntoElement + use<> {
     ];
     div().relative().child(fridge(scene, 1., theme)).children(tiles.map(
         |(shape, colors, left, top)| {
-            art::tile(shape, colors).absolute().left(px(left)).top(px(top)).shadow(art::lift(theme))
+            art::tile(shape, colors)
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .shadow(theme.soft_shadow())
         },
     ))
 }
@@ -280,11 +284,11 @@ fn screen(
         .flex_col()
         .items_center()
         .px(theme.size.gutter)
-        .pb(px(24.))
+        .pb(SPACE_24)
         .text_center()
         // Pushes it to the middle, a bit above, and gives way when it is tight.
         .child(div().flex_1().max_h(px(90.)))
         .child(div().flex_none().child(drawing))
-        .child(title.mt(px(12.)))
-        .child(paragraph(about, theme).mt(px(4.)).max_w(px(460.)))
+        .child(title.mt(SPACE_12))
+        .child(paragraph(about, theme).mt(SPACE_4).max_w(px(460.)))
 }

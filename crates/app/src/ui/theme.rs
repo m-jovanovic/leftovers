@@ -10,6 +10,26 @@
 //!
 //! Onest sets all text, Spline Sans Mono only what a terminal would show:
 //! paths and commands.
+//!
+//! What holds the window together, so that nobody has to think about it:
+//!
+//! - **One step.** Every margin, padding and gap is a `SPACE_…`. Things that
+//!   belong together are 4 or 8 apart, parts of a card 12, cards 12 to 20.
+//! - **One edge.** Cards, menus and buttons on the ground start at the gutter.
+//!   Words do not: whether on the ground or in a card, they start at
+//!   `Sizes::edge`, so the eye runs down one line.
+//! - **Corners share a middle.** The corner of what is outside is the corner of
+//!   what is inside plus the room between them: 8 in 12 in 16 with 4 around
+//!   each, and 12 in 20 with 8 around.
+//! - **Three heights.** Controls are 36 high, 32 in menus and narrow windows,
+//!   and 28 inside another control or a row. Only the banner's is higher.
+//! - **A shadow or a line, for a reason.** What lies on the ground has the one
+//!   soft shadow. A button on a card has a line instead. Nothing else has a
+//!   border, but for boxes to tick.
+//! - **What can be pressed looks like it.** The mouse becomes a hand over
+//!   everything that does something, and over nothing else.
+//!
+//! A test in `ui/tests.rs` refuses distances and corners that are not from here.
 
 use gpui::{App, BoxShadow, Hsla, Pixels, Window, px, rgb, rgba};
 
@@ -24,16 +44,49 @@ pub const SIZE_SMALL: Pixels = px(12.);
 pub const SIZE_BODY: Pixels = px(13.);
 pub const SIZE_PROJECT: Pixels = px(16.);
 pub const LINE: Pixels = px(18.);
-/// Of buttons and fields.
+
+/// Half a step, for lines of text that belong together.
+pub const SPACE_2: Pixels = px(2.);
+pub const SPACE_4: Pixels = px(4.);
+pub const SPACE_8: Pixels = px(8.);
+pub const SPACE_12: Pixels = px(12.);
+pub const SPACE_16: Pixels = px(16.);
+pub const SPACE_20: Pixels = px(20.);
+pub const SPACE_24: Pixels = px(24.);
+
+/// Of boxes to tick.
+pub const RADIUS_MARK: Pixels = px(6.);
+/// Of what is inside a control or a block.
+pub const RADIUS_SMALL: Pixels = px(8.);
+/// Of buttons, fields, tiles, rows, and blocks in a card.
 pub const RADIUS: Pixels = px(12.);
-/// Of cards.
-pub const RADIUS_CARD: Pixels = px(18.);
+/// Of cards and menus.
+pub const RADIUS_CARD: Pixels = px(16.);
+/// Of what floats over everything: sheets and the bar with what is selected.
+pub const RADIUS_SHEET: Pixels = px(20.);
+
+/// Heights of buttons and fields.
+pub const CONTROL: Pixels = px(36.);
+/// In menus and narrow windows.
+pub const CONTROL_MIDDLE: Pixels = px(32.);
+/// Inside another control, a block or a row.
+pub const CONTROL_SMALL: Pixels = px(28.);
+/// Around the icon of a small button.
+pub const ICON_ROOM: Pixels = px(6.);
+/// Above and below text beside a small button, which makes a line of it as high.
+pub const LINE_ROOM: Pixels = px(5.);
+/// The coloured square that says what something is.
+pub const TILE: Pixels = px(40.);
+/// Around the rows of a card.
+pub const CARD_INSET: Pixels = SPACE_4;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
     pub press: Hsla,
     pub field: Hsla,
+    /// Around buttons on a card, and between lines of text.
     pub line: Hsla,
+    /// Stronger: boxes to tick, switches, scrollbars, and under links.
     pub edge: Hsla,
 
     pub ink: Hsla,
@@ -78,7 +131,10 @@ pub struct Theme {
 #[derive(Debug, Clone, Copy)]
 pub struct Sizes {
     pub width: Pixels,
+    /// Beside cards.
     pub gutter: Pixels,
+    /// Inside cards.
+    pub pad: Pixels,
     pub headline: Pixels,
     pub headline_line: Pixels,
 }
@@ -86,10 +142,32 @@ pub struct Sizes {
 impl Sizes {
     fn new(width: Pixels) -> Self {
         if width <= px(640.) {
-            Self { width, gutter: px(12.), headline: px(21.), headline_line: px(27.) }
+            Self {
+                width,
+                gutter: SPACE_12,
+                pad: SPACE_12,
+                headline: px(21.),
+                headline_line: px(27.),
+            }
         } else {
-            Self { width, gutter: px(20.), headline: px(27.), headline_line: px(33.) }
+            Self {
+                width,
+                gutter: SPACE_20,
+                pad: SPACE_16,
+                headline: px(27.),
+                headline_line: px(33.),
+            }
         }
+    }
+
+    /// Where words start, on the ground and in cards.
+    pub fn edge(&self) -> Pixels {
+        self.gutter + self.pad
+    }
+
+    /// Beside what is in a row, which has the inset of its card around it.
+    pub fn row_pad(&self) -> Pixels {
+        self.pad - CARD_INSET
     }
 
     /// Too narrow for the filters and the menus side by side.
@@ -119,7 +197,7 @@ impl Theme {
         self.ground.l < 0.5
     }
 
-    /// Under cards and the controls that stand on the ground.
+    /// The only shadow: under cards and the controls that stand on the ground.
     pub fn soft_shadow(&self) -> Vec<BoxShadow> {
         let shadow = |y, blur, alpha| {
             let color = if self.is_dark() { gpui::black() } else { rgb(0x1a3542).into() };
@@ -136,7 +214,7 @@ impl Theme {
         Self {
             press: rgb(0xedf2f5).into(),
             field: rgb(0xffffff).into(),
-            line: rgb(0xe3eaee).into(),
+            line: rgb(0xd3dde2).into(),
             edge: rgb(0x6f838e).into(),
             ink: rgb(0x14232b).into(),
             ink_soft: rgb(0x566974).into(),
@@ -167,7 +245,7 @@ impl Theme {
         Self {
             press: rgb(0x27373f).into(),
             field: rgb(0x16222a).into(),
-            line: rgb(0x2c3c44).into(),
+            line: rgb(0x3b4d57).into(),
             edge: rgb(0x8298a4).into(),
             ink: rgb(0xeef5f8).into(),
             ink_soft: rgb(0xa5b8c2).into(),

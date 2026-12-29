@@ -12,22 +12,21 @@ use leftovers::model::{Agent, Status};
 use super::{
     MainView, art,
     assets::Icon,
-    controls::{icon, inner_ring, named, tip},
+    controls::{icon, inner_ring, named, tick_box, tip},
     keys::{Dismiss, Down, First, Last, Left, Up},
-    list::{CARD_INSET, Step},
+    list::Step,
     motion::{ease_out, progress, settling},
     shapes::Unfold,
     text::visible,
-    theme::{SIZE_BODY, SIZE_LABEL, SIZE_SMALL, Theme},
+    theme::{
+        CARD_INSET, CONTROL_SMALL, RADIUS, RADIUS_SMALL, SIZE_BODY, SIZE_LABEL, SIZE_SMALL,
+        SPACE_2, SPACE_8, SPACE_12, TILE, Theme,
+    },
 };
 use crate::{
     format::{full_date, short_age, time_ago},
     items::{Item, Kind, Sort, status_label},
 };
-
-pub(super) const TILE: Pixels = px(38.);
-/// Of a row inside its card.
-const ROUND: Pixels = px(14.);
 
 /// Quick, and a little too far before it comes to rest.
 const POP: SpringConfig = SpringConfig::new(620., 24., 1.);
@@ -104,10 +103,10 @@ impl MainView {
             .relative()
             .flex()
             .items_center()
-            .gap(px(if theme.size.narrow() { 11. } else { 13. }))
+            .gap(SPACE_12)
             .h(height(theme))
-            .px(px(11.))
-            .rounded(ROUND)
+            .px(theme.size.row_pad())
+            .rounded(RADIUS)
             .when(selected && joined.above, |row| row.rounded_t(px(0.)))
             .when(selected && joined.below && details.is_none(), |row| row.rounded_b(px(0.)))
             .when_some(ground, |row, ground| row.bg(ground))
@@ -202,7 +201,7 @@ impl MainView {
             .cursor_default()
             .opacity(share)
             // Under the words, not under the tile.
-            .when(!theme.size.narrow(), |panel| panel.pl(px(46.)))
+            .when(!theme.size.narrow(), |panel| panel.pl(TILE + SPACE_12))
             .child(self.details(item, theme, cx));
         if share >= 1. {
             return Some(details.into_any_element());
@@ -235,9 +234,9 @@ pub(super) fn leaving(item: &Item, now: i64, theme: &Theme) -> Div {
     let row = div()
         .flex()
         .items_center()
-        .gap(px(13.))
+        .gap(SPACE_12)
         .h(height(theme))
-        .px(px(11.))
+        .px(theme.size.row_pad())
         .child(tile(item, false, false, theme));
     face(row, item, now, false, theme)
 }
@@ -261,19 +260,14 @@ fn tile(item: &Item, selected: bool, near: bool, theme: &Theme) -> gpui::Statefu
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(12.))
+        .rounded(RADIUS)
+        .cursor_pointer()
         .bg(ground)
         .active(|style| style.top(px(1.)))
         .when(!selected, |tile| {
             tile.child(if near {
                 // What a click would do.
-                div()
-                    .size(px(19.))
-                    .rounded(px(6.))
-                    .bg(theme.field)
-                    .border_2()
-                    .border_color(ink)
-                    .into_any_element()
+                tick_box(false, ink, theme).into_any_element()
             } else {
                 icon(shape, ink).size(px(19.)).into_any_element()
             })
@@ -288,7 +282,7 @@ fn tile(item: &Item, selected: bool, near: bool, theme: &Theme) -> gpui::Statefu
                 mark.size(side)
                     .top((TILE - side) / 2.)
                     .left((TILE - side) / 2.)
-                    .rounded(px(12.) * pop.clamp(0., 1.))
+                    .rounded(RADIUS * pop.clamp(0., 1.))
                     .opacity(shown)
                     .child(
                         icon(Icon::Check, tick).size(px(20.)).with_transformation(
@@ -318,10 +312,10 @@ fn face<T: ParentElement>(row: T, item: &Item, now: i64, alive: bool, theme: &Th
         div()
             .id("port")
             .flex_none()
-            .px(px(8.))
+            .px(SPACE_8)
             .h(px(22.))
             .line_height(px(22.))
-            .rounded(px(8.))
+            .rounded(RADIUS_SMALL)
             .bg(theme.pill_unknown[0])
             .text_color(theme.pill_unknown[1])
             .text_size(if narrow { SIZE_SMALL } else { SIZE_BODY })
@@ -349,7 +343,7 @@ fn face<T: ParentElement>(row: T, item: &Item, now: i64, alive: bool, theme: &Th
             div()
                 .flex()
                 .items_baseline()
-                .gap(px(7.))
+                .gap(SPACE_8)
                 .line_height(px(20.))
                 .whitespace_nowrap()
                 .child(
@@ -382,9 +376,9 @@ fn face<T: ParentElement>(row: T, item: &Item, now: i64, alive: bool, theme: &Th
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(SPACE_8)
                     .h(px(22.))
-                    .mt(px(1.))
+                    .mt(SPACE_2)
                     .children(port)
                     .children(agent.map(soft))
                     .children(exposed),
@@ -396,9 +390,9 @@ fn face<T: ParentElement>(row: T, item: &Item, now: i64, alive: bool, theme: &Th
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(SPACE_8)
             // One over the other when it is getting tight.
-            .when(layout.stacked(), |ports| ports.flex_col().items_end().gap(px(0.)))
+            .when(layout.stacked(), |ports| ports.flex_col().items_end().gap_0())
             .children(exposed)
             .children(port)
     });
@@ -428,12 +422,12 @@ fn pill(item: &Item, now: i64, alive: bool, theme: &Theme) -> impl IntoElement +
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(8.))
+        .gap(SPACE_8)
         .map(|pill| {
             if narrow {
-                pill.h(px(22.)).px(px(9.)).text_size(SIZE_LABEL)
+                pill.h(px(22.)).px(SPACE_8).text_size(SIZE_LABEL)
             } else {
-                pill.h(px(28.)).w(px(142.)).px(px(11.)).text_size(px(12.5))
+                pill.h(CONTROL_SMALL).w(px(144.)).px(SPACE_12).text_size(px(12.5))
             }
         })
         .rounded_full()

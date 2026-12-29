@@ -23,7 +23,10 @@ use super::{
     motion::{ease_out, progress},
     row::{self, Joined},
     text::visible,
-    theme::{RADIUS_CARD, SIZE_BODY, SIZE_PROJECT, SIZE_SMALL, Theme},
+    theme::{
+        CARD_INSET, RADIUS, RADIUS_CARD, RADIUS_SMALL, SIZE_BODY, SIZE_PROJECT, SIZE_SMALL,
+        SPACE_4, SPACE_8, SPACE_12, TILE, Theme,
+    },
 };
 use crate::{
     format::{amount, short_path},
@@ -84,8 +87,8 @@ impl Line {
             Self::Heading { .. } | Self::Gone(Gone::Heading(_)) => HEADING_HEIGHT,
             Self::Row { .. } | Self::Gone(Gone::Row(_)) => row::height(theme),
             Self::More => px(40.),
-            Self::Room { selecting: false } => px(8.),
-            Self::Room { selecting: true } => px(76.),
+            Self::Room { selecting: false } => SPACE_8,
+            Self::Room { selecting: true } => UNDER_BAR,
         }
     }
 
@@ -107,10 +110,11 @@ impl Line {
 }
 
 pub(super) const HEADING_HEIGHT: Pixels = px(44.);
-/// Around the rows of a card.
-pub(super) const CARD_INSET: Pixels = px(4.);
 /// Under a card, where its shadow falls.
-const UNDER_CARD: Pixels = px(8.);
+const UNDER_CARD: Pixels = SPACE_8;
+
+/// What the bar with the selected things covers, and some room above it.
+const UNDER_BAR: Pixels = px(76.);
 
 /// The list closes over what was cleaned up.
 const CLOSE_UP: Duration = Duration::from_millis(300);
@@ -142,11 +146,13 @@ pub(super) fn to_come(theme: &Theme, cx: &App) -> impl IntoElement + use<> {
         div()
             .flex()
             .items_center()
-            .gap(px(13.))
+            .gap(SPACE_12)
             .h(row::height(&theme))
-            .px(px(11.))
-            .child(div().flex_none().size(row::TILE).rounded(px(12.)).bg(ghost))
-            .child(div().flex().flex_col().gap(px(8.)).child(bar(name, 10.)).child(bar(reason, 8.)))
+            .px(theme.size.row_pad())
+            .child(div().flex_none().size(TILE).rounded(RADIUS).bg(ghost))
+            .child(
+                div().flex().flex_col().gap(SPACE_8).child(bar(name, 10.)).child(bar(reason, 8.)),
+            )
     };
     let project = |name: f32, rows: &[(f32, f32)]| {
         div()
@@ -155,7 +161,7 @@ pub(super) fn to_come(theme: &Theme, cx: &App) -> impl IntoElement + use<> {
                     .flex()
                     .items_center()
                     .h(HEADING_HEIGHT)
-                    .px(theme.size.gutter + px(6.))
+                    .px(theme.size.edge())
                     .child(bar(name, 12.)),
             )
             .child(
@@ -404,8 +410,8 @@ impl MainView {
                 let (row, height) = match &gone {
                     Gone::Heading(name) => {
                         let name = div()
-                            .px(theme.size.gutter + px(6.))
-                            .pt(px(12.))
+                            .px(theme.size.edge())
+                            .pt(SPACE_12)
                             .font_weight(FontWeight::BOLD)
                             .text_size(SIZE_PROJECT)
                             .child(name.clone());
@@ -442,9 +448,9 @@ impl MainView {
                 .aria_label(STILL_LOOKING)
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(SPACE_8)
                 .h(line.height(&theme))
-                .px(theme.size.gutter + px(6.))
+                .px(theme.size.edge())
                 .text_color(theme.ink_soft)
                 .child(busy_icon(theme.ink_soft, cx))
                 .child(STILL_LOOKING)
@@ -510,9 +516,9 @@ impl MainView {
         div()
             .flex()
             .flex_wrap()
-            .gap_x(px(6.))
-            .px(theme.size.gutter + px(6.))
-            .pt(px(8.))
+            .gap_x(SPACE_8)
+            .px(theme.size.edge())
+            .pt(SPACE_8)
             .text_size(SIZE_SMALL)
             .text_color(theme.ink_soft)
             .child("Some of these may be merged already.")
@@ -593,10 +599,10 @@ impl MainView {
             .id("title")
             .flex()
             .items_baseline()
-            .gap(px(9.))
+            .gap(SPACE_8)
             .min_w_0()
-            .px(px(6.))
-            .rounded(px(9.))
+            .px(SPACE_8)
+            .rounded(RADIUS_SMALL)
             .when(folds, |title| {
                 let arrow = icon(Icon::Down, theme.ink_soft).with_transformation(
                     Transformation::rotate(radians(-FRAC_PI_2 * turned.unwrap_or_default())),
@@ -609,7 +615,7 @@ impl MainView {
                         this.fold(at, !folded, window, cx);
                     }))
                     // On the line of the name.
-                    .child(div().flex_none().mr(px(-4.)).relative().bottom(px(4.)).child(arrow))
+                    .child(div().flex_none().mr(-SPACE_4).relative().bottom(px(4.)).child(arrow))
             })
             .when(folds && turned.is_some(), |title| {
                 title.role(Role::Button).aria_label(label.clone()).aria_expanded(!folded)
@@ -639,12 +645,13 @@ impl MainView {
             })
             .flex()
             .items_baseline()
-            .gap(px(9.))
+            .gap(SPACE_8)
             .w_full()
             .h(HEADING_HEIGHT)
-            .pt(px(12.))
-            .pl(theme.size.gutter)
-            .pr(theme.size.gutter + px(11.))
+            .pt(SPACE_12)
+            // The name has room around it for the mouse.
+            .pl(theme.size.edge() - SPACE_8)
+            .pr(theme.size.edge())
             .whitespace_nowrap()
             .line_height(px(24.));
         if !folded {
@@ -658,7 +665,7 @@ impl MainView {
                 }));
             return heading
                 .child(title)
-                .child(div().flex_none().ml_auto().pl(px(8.)).text_size(SIZE_SMALL).child(select))
+                .child(div().flex_none().ml_auto().pl(SPACE_8).text_size(SIZE_SMALL).child(select))
                 .into_any_element();
         }
 
@@ -677,7 +684,8 @@ impl MainView {
         let pill = |[ground, ink]: [Hsla; 2], words: String| {
             div()
                 .flex_none()
-                .px(px(9.))
+                .px(SPACE_8)
+                .line_height(px(22.))
                 .rounded_full()
                 .bg(ground)
                 .text_color(ink)
@@ -688,7 +696,7 @@ impl MainView {
             .flex()
             .flex_none()
             .items_baseline()
-            .gap(px(8.))
+            .gap(SPACE_8)
             .ml_auto()
             .text_size(SIZE_SMALL)
             .when(!theme.size.narrow() || (done.is_none() && selected == 0), |inside| {
@@ -763,7 +771,7 @@ impl MainView {
 
     /// How much of the list the bar at the bottom covers.
     fn floating(&self, cx: &Context<Self>) -> Pixels {
-        if self.store.read(cx).selected.is_empty() { px(0.) } else { px(72.) }
+        if self.store.read(cx).selected.is_empty() { px(0.) } else { UNDER_BAR }
     }
 
     /// Which line an item or a folded project is on.

@@ -14,7 +14,7 @@ use super::{
     list::Line,
     menu::{Choice, Which},
     motion::{land, progress},
-    theme::{SIZE_SMALL, Theme},
+    theme::{CONTROL, RADIUS_SHEET, SIZE_SMALL, SPACE_4, SPACE_8, SPACE_12, SPACE_16, Theme},
 };
 use crate::{
     format::plural,
@@ -154,8 +154,7 @@ impl MainView {
         let quiet = on_bar.opacity(0.14);
         let part = |id: &'static str, label: SharedString| {
             bare_pill(id, label, theme)
-                .gap(px(7.))
-                .px(px(14.))
+                .gap(SPACE_8)
                 .font_weight(FontWeight::SEMIBOLD)
                 .focus_visible(ring(theme, bar))
         };
@@ -178,7 +177,8 @@ impl MainView {
             .child(icon(Icon::Down, on_bar))
             .children(menu);
         let clear = part("clear-selection", "Clear the selection".into())
-            .px(px(9.))
+            .w(CONTROL)
+            .px_0()
             .hover(move |style| style.bg(quiet))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.store.update(cx, |store, cx| store.clear_selection(cx))
@@ -189,7 +189,7 @@ impl MainView {
         Some(
             div()
                 .absolute()
-                .bottom(px(14. - 56. * (1. - land(along))))
+                .bottom(px(16. - 56. * (1. - land(along))))
                 .opacity((along * 2.).min(1.))
                 .left_0()
                 .right_0()
@@ -202,10 +202,10 @@ impl MainView {
                         .aria_label(words.clone())
                         .occlude()
                         .max_w_full()
-                        .mx(px(12.))
-                        .p(px(8.))
-                        .pl(px(18.))
-                        .rounded(px(18.))
+                        .mx(SPACE_12)
+                        .p(SPACE_8)
+                        .pl(SPACE_16)
+                        .rounded(RADIUS_SHEET)
                         .bg(bar)
                         .text_color(on_bar)
                         .font_weight(FontWeight::SEMIBOLD)
@@ -214,9 +214,9 @@ impl MainView {
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(8.))
+                                .gap(SPACE_8)
                                 .whitespace_nowrap()
-                                .child(div().pr(px(4.)).child(words))
+                                .child(div().pr(SPACE_4).child(words))
                                 .child(clean_up)
                                 .child(hand_off)
                                 .child(clear),
@@ -226,8 +226,8 @@ impl MainView {
                                 .id("said")
                                 .role(Role::Status)
                                 .aria_label(said.clone())
-                                .pt(px(5.))
-                                .pb(px(3.))
+                                .pt(SPACE_4)
+                                .pb(SPACE_4)
                                 .max_w(px(330.))
                                 .text_size(SIZE_SMALL)
                                 .font_weight(FontWeight::NORMAL)

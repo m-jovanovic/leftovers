@@ -7,10 +7,14 @@ use super::{
     MainView,
     assets::Icon,
     controls::{
-        CHECKING, bare_soft, code_path, code_words, icon, main_button, named, ring, soft_button,
+        CHECKING, bare_soft, block, code_path, code_words, icon, main_button, named, ring,
+        soft_button,
     },
     text::visible,
-    theme::{CODE, RADIUS, SIZE_SMALL, Theme},
+    theme::{
+        CODE, CONTROL_SMALL, LINE_ROOM, RADIUS_SMALL, SIZE_SMALL, SPACE_2, SPACE_4, SPACE_8,
+        SPACE_12, SPACE_16, Theme,
+    },
 };
 use crate::{
     format::{amount, bytes, capital, full_date, plural, time_ago},
@@ -245,23 +249,25 @@ impl MainView {
             _ => 4,
         };
         div()
-            .p(px(if size.narrow() { 14. } else { 18. }))
+            .px(size.row_pad())
+            .pt(SPACE_12)
+            .pb(SPACE_16)
             .flex()
             .flex_col()
-            .gap(px(14.))
+            .gap(SPACE_12)
             .child(
                 div()
                     .grid()
                     .grid_cols(if size.stacked() { 1 } else { 2 })
-                    .gap(px(14.))
+                    .gap(SPACE_12)
                     .children(blocks),
             )
             .child(
                 div()
                     .grid()
                     .grid_cols(columns)
-                    .gap_x(px(18.))
-                    .gap_y(px(12.))
+                    .gap_x(SPACE_16)
+                    .gap_y(SPACE_12)
                     .children(short.into_iter().map(|fact| draw(fact, theme))),
             )
             .child(self.detail_buttons(item, theme, cx))
@@ -295,8 +301,12 @@ impl MainView {
             .track_focus(&focus)
             .relative()
             .flex_none()
-            .p(px(6.))
-            .rounded(px(9.))
+            .size(CONTROL_SMALL)
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(RADIUS_SMALL)
+            .cursor_pointer()
             .hover(move |style| style.bg(press))
             .focus_visible(ring(theme, theme.ground))
             .on_click(cx.listener(move |this, _, _, cx| this.copy(name.clone(), raw.clone(), cx)))
@@ -304,16 +314,8 @@ impl MainView {
                 icon(if copied { Icon::Check } else { Icon::Copy }, theme.ink_soft).size(px(14.)),
             )
             .child(in_view(&focus));
-        div().child(term(fact.term, theme).mb(px(4.))).child(
-            div()
-                .flex()
-                .items_start()
-                .gap(px(8.))
-                .rounded(RADIUS)
-                .bg(theme.ground)
-                .pl(px(12.))
-                .pr(px(4.))
-                .py(px(4.))
+        div().child(term(fact.term, theme).mb(SPACE_4)).child(
+            block(theme)
                 .child(
                     div()
                         .id(fact.term)
@@ -321,7 +323,7 @@ impl MainView {
                         .aria_label(spoken)
                         .flex_1()
                         .min_w_0()
-                        .py(px(4.))
+                        .py(LINE_ROOM)
                         .child(value)
                         .children(
                             fact.note
@@ -388,7 +390,7 @@ impl MainView {
                     .into_any_element(),
             );
         }
-        div().flex().flex_wrap().gap(px(8.)).mt(px(2.)).children(buttons)
+        div().flex().flex_wrap().gap(SPACE_8).mt(SPACE_2).children(buttons)
     }
 
     /// A button that copies, and says so in place without changing its width.
@@ -403,7 +405,7 @@ impl MainView {
     ) -> AnyElement {
         let copied = self.just_copied(&name);
         let focus = self.handle(name.clone(), cx);
-        let face = || div().flex().items_center().justify_center().gap(px(6.));
+        let face = || div().flex().items_center().justify_center().gap(SPACE_8);
         let done_face = || face().child(icon(Icon::Check, theme.card)).child(done);
         bare_soft(name.clone(), if copied { done } else { label }, theme)
             .track_focus(&focus)
@@ -476,7 +478,7 @@ fn draw(fact: Fact, theme: &Theme) -> impl IntoElement + use<> {
         .when(fact.wide, Styled::col_span_full)
         .child(term(fact.term, theme))
         .child(
-            div().flex().flex_wrap().gap_x(px(6.)).child(value.min_w_0().max_w_full()).children(
+            div().flex().flex_wrap().gap_x(SPACE_8).child(value.min_w_0().max_w_full()).children(
                 fact.note.map(|note| div().text_color(theme.ink_soft).child(visible(&note))),
             ),
         )

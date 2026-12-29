@@ -412,3 +412,57 @@ fn ticked_rows_are_reviewed_and_handed_off(cx: &mut TestAppContext) {
     press("escape", cx);
     assert_eq!(ticked(cx), 0);
 }
+
+/// Every distance and corner comes from `theme.rs`, so that what belongs
+/// together stays the same everywhere.
+#[test]
+fn distances_come_from_the_theme() {
+    const SETS: [&str; 24] = [
+        "p",
+        "px",
+        "py",
+        "pt",
+        "pb",
+        "pl",
+        "pr",
+        "m",
+        "mx",
+        "my",
+        "mt",
+        "mb",
+        "ml",
+        "mr",
+        "gap",
+        "gap_x",
+        "gap_y",
+        "rounded",
+        "rounded_t",
+        "rounded_b",
+        "rounded_l",
+        "rounded_r",
+        "border",
+        "scroll_m",
+    ];
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src/ui");
+    let mut own = Vec::new();
+    for file in std::fs::read_dir(folder).unwrap() {
+        let path = file.unwrap().path();
+        if path.is_dir() || path.file_name().is_some_and(|name| name == "tests.rs") {
+            continue;
+        }
+        let code = std::fs::read_to_string(&path).unwrap();
+        for set in SETS {
+            for (at, found) in code.match_indices(&format!(".{set}(px(")) {
+                let value = &code[at + found.len()..];
+                // Something worked out, such as half a height, is not a distance of its own.
+                // Nothing at all is always fine.
+                let value = &value[..value.find(')').unwrap_or_default()];
+                if value.parse::<f32>().is_ok_and(|value| value != 0.) {
+                    let line = code[..at].lines().count();
+                    own.push(format!("{}:{line}: {}{value})", path.display(), &found[1..]));
+                }
+            }
+        }
+    }
+    assert!(own.is_empty(), "use SPACE_… or RADIUS_… from theme.rs:\n{}", own.join("\n"));
+}

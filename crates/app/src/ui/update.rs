@@ -1,13 +1,13 @@
 //! A strip above the last line, only there when a newer version is out.
 
-use gpui::{Context, FontWeight, Role, div, prelude::*, px};
+use gpui::{Context, FontWeight, Role, div, prelude::*};
 
 use super::{
     MainView, art,
     assets::Icon,
     controls::{busy_icon, icon_button, main_button, soft_button},
     text::visible,
-    theme::{SIZE_SMALL, Theme},
+    theme::{ICON_ROOM, SIZE_SMALL, SPACE_4, SPACE_8, SPACE_12, Theme},
 };
 use crate::update::THIS;
 
@@ -53,23 +53,22 @@ impl MainView {
             .min_w_0()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title.clone()))
             .child(div().text_size(SIZE_SMALL).text_color(theme.ink_soft).child(below.clone()));
-        let later = icon_button("skip-update", "Not now", Icon::Close, theme, theme.card).on_click(
-            cx.listener(|this, _, _, cx| {
+        let later = icon_button("skip-update", "Not now", Icon::Close, theme, theme.card)
+            .mr(-ICON_ROOM)
+            .on_click(cx.listener(|this, _, _, cx| {
                 this.store.update(cx, |store, cx| store.skip_update(cx));
-            }),
-        );
+            }));
         Some(
-            div().flex_none().px(theme.size.gutter).pt(px(8.)).pb(px(4.)).child(
+            div().flex_none().px(theme.size.gutter).pt(SPACE_8).pb(SPACE_4).child(
                 art::card(theme)
                     .id("update-strip")
                     .role(Role::Status)
                     .aria_label(format!("{title}. {below}"))
                     .flex()
-                    .gap(px(if narrow { 8. } else { 14. }))
+                    .gap(if narrow { SPACE_8 } else { SPACE_12 })
                     .items_center()
-                    .pl(px(18.))
-                    .pr(px(10.))
-                    .py(px(10.))
+                    .px(theme.size.pad)
+                    .py(SPACE_12)
                     .when(update.running, |strip| strip.child(busy_icon(theme.ink_soft, cx)))
                     .child(words)
                     .children(download)

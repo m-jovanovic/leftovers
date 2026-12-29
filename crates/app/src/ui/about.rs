@@ -8,7 +8,7 @@ use super::{
     cleanup::beside,
     controls::{icon_button, soft_button},
     text::visible,
-    theme::{RADIUS_CARD, SIZE_SMALL, Theme},
+    theme::{RADIUS_SHEET, SIZE_SMALL, SPACE_4, SPACE_8, SPACE_12, SPACE_16, SPACE_24, Theme},
 };
 use crate::{
     store::{Check, Store},
@@ -59,12 +59,12 @@ impl MainView {
             .dialog("about-sheet", title.clone(), div(), theme)
             .items_center()
             .w(px(340.))
-            .px(px(24.))
-            .pt(px(28.))
-            .pb(px(24.))
-            .rounded(RADIUS_CARD)
+            .px(SPACE_24)
+            .pt(SPACE_24)
+            .pb(SPACE_24)
+            .rounded(RADIUS_SHEET)
             .child(
-                div().absolute().top(px(10.)).right(px(10.)).child(
+                div().absolute().top(SPACE_12).right(SPACE_12).child(
                     icon_button("close-about", "Close", Icon::Close, theme, theme.ground)
                         .track_focus(&close)
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -75,7 +75,7 @@ impl MainView {
             .child(img(LOGO).size(px(64.)))
             .child(
                 div()
-                    .mt(px(12.))
+                    .mt(SPACE_12)
                     .text_size(px(20.))
                     .line_height(px(26.))
                     .font_weight(FontWeight::BOLD)
@@ -83,7 +83,7 @@ impl MainView {
             )
             .child(
                 div()
-                    .mt(px(4.))
+                    .mt(SPACE_4)
                     .text_center()
                     .text_color(theme.ink_soft)
                     .child(div().child("Shows what coding agents leave behind."))
@@ -91,14 +91,14 @@ impl MainView {
             )
             .child(
                 div()
-                    .mt(px(18.))
+                    .mt(SPACE_16)
                     .flex()
-                    .gap(px(8.))
+                    .gap(SPACE_8)
                     .child(link("changes", "What’s new", CHANGES))
                     .child(link("source", "GitHub", SOURCE)),
             )
             .when(may_check, |panel| {
-                panel.child(div().mt(px(8.)).child(
+                panel.child(div().mt(SPACE_8).child(
                     soft_button("check-updates", "Check for updates", theme).on_click(
                         cx.listener(|this, _, _, cx| this.store.update(cx, Store::check_now)),
                     ),
@@ -109,7 +109,7 @@ impl MainView {
                     .id("checked")
                     .role(Role::Status)
                     .aria_label(said.clone())
-                    .mt(px(10.))
+                    .mt(SPACE_12)
                     .text_center()
                     .text_size(SIZE_SMALL)
                     .text_color(theme.ink_soft)

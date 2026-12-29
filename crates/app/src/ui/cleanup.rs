@@ -14,13 +14,16 @@ use super::{
     MainView, Sheet, art,
     assets::Icon,
     controls::{
-        Scroll, busy_icon, code_words, icon, main_button, named, reveal, ring, scrollbar,
-        section_title, soft_button,
+        Scroll, bare_soft, busy_icon, code_words, icon, main_button, named, notice, reveal, ring,
+        scrollbar, section_title, soft_button, tick_box,
     },
     motion::progress,
     result,
     text::visible,
-    theme::{CODE, LINE, SIZE_LABEL, SIZE_SMALL, Theme},
+    theme::{
+        CODE, CONTROL_SMALL, LINE, RADIUS, RADIUS_SHEET, RADIUS_SMALL, SIZE_LABEL, SIZE_SMALL,
+        SPACE_4, SPACE_8, SPACE_12, SPACE_16, SPACE_20, TILE, Theme,
+    },
 };
 use crate::{
     format::{amount, join_words, plural},
@@ -29,12 +32,9 @@ use crate::{
 
 /// As wide as the sheet gets, with the margin around it.
 const WIDTH: f32 = 640.;
-const MARGIN: f32 = 10.;
+const MARGIN: f32 = 12.;
 const TITLE: Pixels = px(24.);
 const SIZE_NAME: Pixels = px(14.);
-/// Of what lies in a card.
-const INNER_ROUND: Pixels = px(12.);
-const SHEET_ROUND: Pixels = px(22.);
 
 /// A tile pops when its plan is done.
 const POP: Duration = Duration::from_millis(320);
@@ -105,22 +105,22 @@ impl Part {
         let run = match self {
             Self::Plan(at) => &cleanup.plans[at],
             Self::GotBack { .. } => return px(230.),
-            Self::WhatRan => return px(40.),
-            Self::Skipped(at) => return px(if at == 0 { 98. } else { 52. }),
-            Self::Room => return px(10.),
+            Self::WhatRan => return px(42.),
+            Self::Skipped(at) => return px(if at == 0 { 102. } else { 52. }),
+            Self::Room => return SPACE_8,
         };
-        let inner = f32::from(room - theme.size.gutter * 2.) - 28.;
+        let inner = f32::from(room - theme.size.edge() * 2.);
         let steps = run.plan.steps.iter().map(|step| {
             // The width of a letter in Spline Sans Mono.
-            10. + lines(&step.shown(), f32::from(SIZE_SMALL) * 0.6, inner - 46.)
+            8. + lines(&step.shown(), f32::from(SIZE_SMALL) * 0.6, inner - 48.)
         });
         let steps: f32 = steps.sum();
         let words = match (&run.result, &run.plan.warning) {
-            (Some(Err(why)), _) => 26. + lines(why, 6.8, inner - 24.),
-            (None, Some(warning)) => 24. + lines(warning, 6.8, inner - 48.),
+            (Some(Err(why)), _) => 28. + lines(why, 6.8, inner - 24.),
+            (None, Some(warning)) => 28. + lines(warning, 6.8, inner - 48.),
             _ => 0.,
         };
-        px(92. + steps + words)
+        theme.size.pad * 2. + TILE + px(32. + steps + words)
     }
 }
 
@@ -333,12 +333,11 @@ impl MainView {
         let done = finished_steps(&cleanup.plans);
         let label = now_running(cleanup, commands);
 
-        let gutter = theme.size.gutter;
         let head = div()
             .flex_none()
-            .px(gutter)
-            .pt(px(22.))
-            .pb(px(16.))
+            .px(theme.size.edge())
+            .pt(SPACE_20)
+            .pb(SPACE_16)
             .child(
                 div()
                     .id("cleanup-title")
@@ -355,7 +354,7 @@ impl MainView {
                     .id("cleanup-about")
                     .role(Role::Paragraph)
                     .aria_label(about.clone())
-                    .mt(px(4.))
+                    .mt(SPACE_4)
                     .max_w(px(500.))
                     .text_color(theme.ink_soft)
                     .child(about),
@@ -415,7 +414,7 @@ impl MainView {
                         div()
                             .relative()
                             .px(theme.size.gutter)
-                            .pb(px(10.))
+                            .pb(SPACE_12)
                             .child(result::cards(&wins, theme))
                             // In front of what comes after it too.
                             .child(deferred(art::confetti(along, theme))),
@@ -430,7 +429,7 @@ impl MainView {
                     |skip| skipped(at, last, skip, theme).into_any_element(),
                 )
             }
-            Part::Room => div().h(px(10.)).into_any_element(),
+            Part::Room => div().h(SPACE_8).into_any_element(),
         }
     }
 
@@ -449,13 +448,13 @@ impl MainView {
             .flex_none()
             .items_center()
             .justify_end()
-            .gap(px(8.))
+            .gap(SPACE_8)
             .min_h(px(68.))
             .px(theme.size.gutter)
-            .py(px(14.))
-            .rounded_b(SHEET_ROUND)
+            .py(SPACE_16)
+            .rounded_b(RADIUS_SHEET)
             .bg(theme.card)
-            .shadow(art::lift(theme));
+            .shadow(theme.soft_shadow());
         match self.sheet.stage {
             Stage::Closed | Stage::Review => {
                 let cancel = self.handle("cancel-cleanup", cx);
@@ -467,7 +466,9 @@ impl MainView {
                 )
                 .children((!nothing).then(|| {
                     if commands == 0 {
-                        return soft_button("run-nothing", "Nothing to run", theme)
+                        return bare_soft("run-nothing", "Nothing to run", theme)
+                            .child("Nothing to run")
+                            .cursor_default()
                             .opacity(0.6)
                             .tab_stop(false)
                             .aria_description("Everything is left out");
@@ -482,6 +483,7 @@ impl MainView {
                 let share = |done: usize| done as f32 / commands.max(1) as f32;
                 let (from, to) = (share(done.saturating_sub(1)), share(done));
                 bar.flex_col()
+                    .px(theme.size.edge())
                     .items_start()
                     .justify_center()
                     .child(
@@ -507,7 +509,7 @@ impl MainView {
                             .aria_max_numeric_value(commands as f64)
                             .w_full()
                             .h(px(12.))
-                            .p(px(3.))
+                            .p(SPACE_4)
                             .rounded_full()
                             .bg(art::track(theme))
                             .child(
@@ -579,8 +581,8 @@ impl MainView {
             .flex_1()
             .min_w_0()
             .items_center()
-            .gap(px(12.))
-            .children(review.then(|| tick_box(!left_out, theme)))
+            .gap(SPACE_12)
+            .children(review.then(|| tick_box(!left_out, theme.edge, theme)))
             .child(mark)
             .child(
                 div()
@@ -605,9 +607,10 @@ impl MainView {
                 .track_focus(&focus)
                 .relative()
                 // Air inside the focus ring.
-                .p(px(4.))
-                .m(px(-4.))
-                .rounded(INNER_ROUND)
+                .p(SPACE_4)
+                .m(-SPACE_4)
+                .rounded(RADIUS)
+                .cursor_pointer()
                 .focus_visible(ring(theme, theme.card))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !this.sheet.left_out.remove(&at) {
@@ -646,20 +649,21 @@ impl MainView {
 
         let warning = run.plan.warning.as_ref().filter(|_| run.result.is_none()).map(|warning| {
             let warning = visible(warning);
-            div()
+            notice(theme.pill_done)
                 .id("warning")
                 .role(Role::Note)
                 .aria_label(warning.clone())
                 .flex()
-                .gap(px(8.))
-                .mt(px(8.))
-                .px(px(12.))
-                .py(px(8.))
-                .rounded(INNER_ROUND)
-                .bg(theme.pill_done[0])
-                .text_color(theme.pill_done[1])
+                .gap(SPACE_8)
+                .mt(SPACE_12)
                 .font_weight(FontWeight::MEDIUM)
-                .child(div().pt(px(1.)).child(icon(Icon::Warning, theme.pill_done[1])))
+                .child(
+                    div()
+                        .h(LINE)
+                        .flex()
+                        .items_center()
+                        .child(icon(Icon::Warning, theme.pill_done[1])),
+                )
                 .child(div().min_w_0().child(warning))
         });
         let failure = match &run.result {
@@ -682,10 +686,10 @@ impl MainView {
                 }))
             })
             .px(theme.size.gutter)
-            .pb(px(10.))
+            .pb(SPACE_12)
             .child(
                 art::card(theme)
-                    .p(px(if theme.size.narrow() { 12. } else { 14. }))
+                    .p(theme.size.pad)
                     .when(current, |card| card.shadow(art::halo(theme)))
                     .when(left_out, |card| card.opacity(0.55))
                     .child(
@@ -693,7 +697,7 @@ impl MainView {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(12.))
+                            .gap(SPACE_12)
                             .child(heading)
                             .children(aside),
                     )
@@ -740,10 +744,13 @@ impl MainView {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(5.))
-            .h(px(30.))
-            .px(px(10.))
-            .rounded(px(10.))
+            .gap(SPACE_4)
+            .h(CONTROL_SMALL)
+            .px(SPACE_8)
+            // Its words end where the card's do.
+            .mr(-SPACE_8)
+            .rounded(RADIUS_SMALL)
+            .cursor_pointer()
             .text_size(SIZE_SMALL)
             .text_color(if copied { theme.ink } else { theme.ink_soft })
             .hover(move |style| style.bg(press).text_color(ink))
@@ -759,17 +766,12 @@ impl MainView {
 
     /// What git or Docker answered, in their own words.
     fn failure(&self, message: &str, theme: &Theme) -> impl IntoElement + use<> {
-        div()
+        notice([theme.alarm_ground, theme.alarm])
             .id("failure")
             .role(Role::Alert)
             .aria_label(visible(message))
-            .mt(px(10.))
-            .px(px(12.))
-            .py(px(8.))
-            .rounded(INNER_ROUND)
-            .bg(theme.alarm_ground)
+            .mt(SPACE_12)
             .font_weight(FontWeight::MEDIUM)
-            .text_color(theme.alarm)
             .children(
                 message
                     .lines()
@@ -821,7 +823,7 @@ impl MainView {
             .min_w_0()
             .max_w(px(width - 2. * MARGIN))
             .m(px(MARGIN))
-            .rounded(SHEET_ROUND)
+            .rounded(RADIUS_SHEET)
             .with_animation(
                 "arrive",
                 Animation::new(std::time::Duration::from_millis(180)).with_easing(ease_out_quint()),
@@ -858,7 +860,7 @@ fn steps(
     cx: &Context<MainView>,
 ) -> impl IntoElement + use<> {
     let failed = matches!(entry.run.result, Some(Err(_)));
-    div().relative().mt(px(10.)).py(px(3.)).rounded(INNER_ROUND).bg(theme.ground).children(
+    div().relative().mt(SPACE_12).py(SPACE_4).rounded(RADIUS).bg(theme.ground).children(
         commands.iter().enumerate().map(|(ix, command)| {
             let number = entry.numbers.start + ix + 1;
             let done = ix < entry.run.done;
@@ -879,8 +881,8 @@ fn steps(
                 .aria_label(format!("Command {number}: {}{state}", visible(command)))
                 .flex()
                 .items_start()
-                .py(px(5.))
-                .pr(px(12.))
+                .py(SPACE_4)
+                .pr(SPACE_12)
                 // Commands after one that failed never ran.
                 .when(failed && ix > entry.run.done, |line| line.opacity(0.55))
                 .child(
@@ -889,7 +891,7 @@ fn steps(
                         .flex_none()
                         .justify_center()
                         .items_center()
-                        .w(px(34.))
+                        .w(px(36.))
                         .h(LINE)
                         .font_family(CODE)
                         .text_size(SIZE_LABEL)
@@ -905,8 +907,9 @@ fn steps(
 fn word(word: &'static str, [ground, ink]: [Hsla; 2]) -> Div {
     div()
         .flex_none()
-        .px(px(11.))
-        .py(px(4.))
+        .px(SPACE_12)
+        .h(CONTROL_SMALL)
+        .line_height(CONTROL_SMALL)
         .rounded_full()
         .bg(ground)
         .text_color(ink)
@@ -916,26 +919,7 @@ fn word(word: &'static str, [ground, ink]: [Hsla; 2]) -> Div {
 }
 
 fn heading(title: &'static str, theme: &Theme) -> impl IntoElement + use<> {
-    section_title(title).px(theme.size.gutter + px(6.)).pt(px(10.)).pb(px(8.))
-}
-
-fn tick_box(on: bool, theme: &Theme) -> Div {
-    let [ground, ink] = art::marked(theme);
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(22.))
-        .border_2()
-        .rounded(px(8.))
-        .map(|tick| {
-            if on {
-                tick.bg(ground).border_color(ground).child(icon(Icon::Check, ink).size(px(14.)))
-            } else {
-                tick.border_color(theme.edge)
-            }
-        })
+    section_title(title).px(theme.size.edge()).pt(SPACE_12).pb(SPACE_8)
 }
 
 /// One line of the card with what stays. The card is cut into as many pieces, so
@@ -968,15 +952,15 @@ fn skipped(
         div().relative().child(piece).child(
             div()
                 .relative()
-                .px(theme.size.gutter + px(16.))
-                .when(first, |line| line.pt(px(6.)))
-                .when(last, |line| line.pb(px(6.)))
+                .px(theme.size.edge())
+                .when(first, |line| line.pt(SPACE_8))
+                .when(last, |line| line.pb(SPACE_8))
                 .child(
                     div()
                         .id(("skipped", at))
                         .role(Role::Paragraph)
                         .aria_label(format!("{name}: {why}"))
-                        .py(px(8.))
+                        .py(SPACE_8)
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
                         .child(div().text_color(theme.ink_soft).child(why)),
                 ),

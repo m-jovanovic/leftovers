@@ -346,7 +346,7 @@ fn the_scrollbar_moves_the_list(cx: &mut TestAppContext) {
     mouse(400., false, cx);
     assert_eq!(top(&view, cx), low, "let go");
     // On the thumb itself: nothing jumps.
-    mouse(610., true, cx);
+    mouse(600., true, cx);
     assert_eq!(top(&view, cx), low);
     mouse(100., false, cx);
     assert_eq!(top(&view, cx), 0);

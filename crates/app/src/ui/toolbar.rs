@@ -12,7 +12,10 @@ use super::{
     empty::first_run,
     keys::Find,
     menu::Which,
-    theme::{CODE, RADIUS, SIZE_SMALL, Theme},
+    theme::{
+        CODE, CONTROL, CONTROL_MIDDLE, RADIUS, RADIUS_MARK, SIZE_SMALL, SPACE_4, SPACE_8, SPACE_12,
+        SPACE_16, Theme,
+    },
 };
 use crate::{
     format::plural,
@@ -45,7 +48,7 @@ impl MainView {
             .justify_end()
             .min_w_0()
             .when(!stacked, |tools| tools.flex_1())
-            .gap(px(if narrow { 6. } else { 8. }))
+            .gap(SPACE_8)
             .children(menus)
             .when(stacked, |tools| tools.child(div().flex_1()))
             .children(field.map(|field| field.flex_1().min_w(px(120.)).max_w(px(230.))))
@@ -54,16 +57,16 @@ impl MainView {
             .child(self.scan_button(theme, cx))
             .child(
                 icon_chip("settings", "Settings", icon(Icon::Settings, theme.ink_soft), theme)
-                    .when(narrow, |button| button.size(px(32.)))
+                    .when(narrow, |button| button.size(CONTROL_MIDDLE))
                     .when(!self.sheet_open(cx), |button| button.tooltip(tip("Settings")))
                     .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
             );
         div()
             .flex()
             .flex_none()
-            .gap(px(if stacked { 8. } else { 16. }))
+            .gap(if stacked { SPACE_8 } else { SPACE_16 })
             .px(size.gutter)
-            .pb(px(6.))
+            .pb(SPACE_8)
             .when(stacked, |bar| bar.flex_col())
             .children(segments)
             .child(tools)
@@ -94,14 +97,14 @@ impl MainView {
             let on = filter == chosen;
             segment(name, format!("{name}, {}", plural(count, "item", "items")), on, theme)
                 .aria_toggled(on.into())
-                .when(narrow, |part| part.h(px(28.)).px(px(10.)).text_size(SIZE_SMALL))
+                .when(narrow, |part| part.px(SPACE_12).text_size(SIZE_SMALL))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let next = if on { Filter::All } else { filter };
                     this.store.update(cx, |store, cx| store.set_filter(next, cx));
                 }))
                 .child(name)
                 .child(count.to_string())
-                .gap(px(4.))
+                .gap(SPACE_4)
         });
         div()
             .id("filters")
@@ -110,7 +113,7 @@ impl MainView {
             .flex()
             .flex_none()
             .self_start()
-            .p(px(3.))
+            .p(SPACE_4)
             .rounded(RADIUS)
             .bg(theme.chip)
             .shadow(theme.soft_shadow())
@@ -140,13 +143,13 @@ impl MainView {
                     .min_w(px(44.))
                     .when(open && !on, |pill| pill.bg(theme.chip_hover).text_color(theme.ink))
                     .when(narrow, |pill| {
-                        pill.h(px(32.)).px(px(10.)).gap(px(3.)).text_size(SIZE_SMALL)
+                        pill.h(CONTROL_MIDDLE).px(SPACE_8).gap(SPACE_4).text_size(SIZE_SMALL)
                     })
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.open_menu(which, window, cx)),
                     )
                     .child(div().min_w_0().max_w(px(110.)).truncate().child(words))
-                    .child(icon(Icon::Down, ink).mr(px(-3.)))
+                    .child(icon(Icon::Down, ink).mr(-SPACE_4))
                     .children(menu)
                     .into_any_element()
             })
@@ -168,7 +171,7 @@ impl MainView {
             if fold { ("Collapse all", Icon::Fold) } else { ("Expand all", Icon::Unfold) };
         Some(
             icon_chip("fold-all", label, icon(shape, theme.ink_soft), theme)
-                .when(theme.size.narrow(), |button| button.size(px(32.)))
+                .when(theme.size.narrow(), |button| button.size(CONTROL_MIDDLE))
                 .when(!self.sheet_open(cx), |button| button.tooltip(tip(label)))
                 .on_click(cx.listener(move |this, _, window, cx| this.fold_all(fold, window, cx))),
         )
@@ -182,7 +185,7 @@ impl MainView {
             ("Scan again", icon(Icon::Refresh, theme.ink_soft))
         };
         icon_chip("scan", label, shape, theme)
-            .when(theme.size.narrow(), |button| button.size(px(32.)))
+            .when(theme.size.narrow(), |button| button.size(CONTROL_MIDDLE))
             .when(!scanning && !self.sheet_open(cx), |button| button.tooltip(tip("Scan again")))
             .on_click(cx.listener(|this, _, _, cx| this.scan(cx)))
     }
@@ -208,7 +211,7 @@ impl MainView {
 
     fn search_button(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         icon_chip("open-search", "Search", icon(Icon::Search, theme.ink_soft), theme)
-            .when(theme.size.narrow(), |button| button.size(px(32.)))
+            .when(theme.size.narrow(), |button| button.size(CONTROL_MIDDLE))
             .when(!self.sheet_open(cx), |button| button.tooltip(tip("Search")))
             .on_click(cx.listener(|this, _, window, cx| this.find(&Find, window, cx)))
     }
@@ -232,10 +235,10 @@ impl MainView {
             })
             .flex()
             .items_center()
-            .gap(px(7.))
-            .h(px(36.))
-            .pl(px(12.))
-            .pr(px(9.))
+            .gap(SPACE_8)
+            .h(CONTROL)
+            .pl(SPACE_12)
+            .pr(SPACE_8)
             .rounded(RADIUS)
             .bg(theme.chip)
             .shadow(theme.soft_shadow())
@@ -250,7 +253,7 @@ impl MainView {
                 div()
                     .w(px(18.))
                     .text_center()
-                    .rounded(px(5.))
+                    .rounded(RADIUS_MARK)
                     .bg(theme.press)
                     .font_family(CODE)
                     .text_size(px(11.))

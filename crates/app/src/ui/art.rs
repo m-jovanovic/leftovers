@@ -11,26 +11,17 @@ use super::{
     assets::Icon,
     controls::icon,
     motion,
-    theme::{RADIUS, RADIUS_CARD, Theme},
+    theme::{RADIUS, RADIUS_CARD, TILE, Theme},
 };
-
-/// The soft shadow under a card.
-pub fn lift(theme: &Theme) -> Vec<BoxShadow> {
-    let ink: Hsla = if theme.is_dark() { gpui::black() } else { rgb(0x1a3542).into() };
-    let [near, far] = if theme.is_dark() { [0.35, 0.12] } else { [0.10, 0.06] };
-    let shadow =
-        |y, blur, alpha| BoxShadow::new(px(0.), px(y), ink.opacity(alpha)).blur_radius(px(blur));
-    vec![shadow(1., 2., near), shadow(6., 20., far)]
-}
 
 /// Around the card whose commands are running.
 pub fn halo(theme: &Theme) -> Vec<BoxShadow> {
-    let ring = BoxShadow::new(px(0.), px(0.), theme.done).spread_radius(px(2.5));
-    lift(theme).into_iter().chain([ring]).collect()
+    let ring = BoxShadow::new(px(0.), px(0.), theme.done).spread_radius(px(2.));
+    theme.soft_shadow().into_iter().chain([ring]).collect()
 }
 
 pub fn card(theme: &Theme) -> Div {
-    div().rounded(RADIUS_CARD).bg(theme.card).shadow(lift(theme))
+    div().rounded(RADIUS_CARD).bg(theme.card).shadow(theme.soft_shadow())
 }
 
 /// The coloured square that says what something is.
@@ -39,14 +30,7 @@ pub fn tile(shape: Icon, [ground, ink]: [Hsla; 2]) -> Div {
 }
 
 pub fn tile_around(what: impl IntoElement) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(38.))
-        .rounded(RADIUS)
-        .child(what)
+    div().flex().flex_none().items_center().justify_center().size(TILE).rounded(RADIUS).child(what)
 }
 
 /// Ground and mark of what is ticked or switched on.
@@ -66,7 +50,7 @@ pub fn tick(t: f32, theme: &Theme) -> Div {
     let [ink, ground] = theme.worktree;
     let ink = if theme.is_dark() { ink } else { gpui::white() };
     let mark = tile_around(icon(Icon::Check, ink).size(px(20. * t)));
-    tile_around(mark.size(px(38. * t)).rounded(RADIUS * t).bg(ground))
+    tile_around(mark.size(TILE * t).rounded(RADIUS * t).bg(ground))
 }
 
 /// Draws in units of its own, placed and scaled into the window.

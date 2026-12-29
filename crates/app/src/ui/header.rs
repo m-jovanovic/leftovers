@@ -7,11 +7,11 @@ use gpui::{
 };
 
 use super::{
-    MainView,
+    MainView, art,
     controls::{CHECKING, clean_up_button},
     empty::{headline, paragraph},
     shapes,
-    theme::{RADIUS_CARD, Theme},
+    theme::{CONTROL, RADIUS_CARD, SPACE_4, SPACE_12, SPACE_16, SPACE_24, Theme},
 };
 use crate::format::plural;
 
@@ -29,16 +29,14 @@ impl MainView {
     ) -> impl IntoElement + use<> {
         let size = theme.size;
         let banner = match self.instead_of_headline(theme, cx) {
-            Some(instead) => {
-                Some(calm(theme).px(px(20.)).py(px(16.)).flex().child(instead).into_any_element())
-            }
+            Some(instead) => Some(calm(theme).flex().child(instead).into_any_element()),
             None => self.banner(theme, window, cx),
         };
         div()
             .flex_none()
             .px(size.gutter)
-            .pt(px(if size.narrow() { 12. } else { 18. }))
-            .children(banner.map(|banner| div().pb(px(14.)).child(banner)))
+            .pt(size.gutter)
+            .children(banner.map(|banner| div().pb(size.pad).child(banner)))
     }
 
     fn banner(&self, theme: &Theme, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -70,7 +68,7 @@ impl MainView {
                     .id("summary")
                     .role(Role::Paragraph)
                     .aria_label(summary.detail.join(" "))
-                    .mt(px(3.))
+                    .mt(SPACE_4)
                     .font_weight(FontWeight::MEDIUM)
                     .children(summary.shown.iter().enumerate().take(if low { 1 } else { 2 }).map(
                         |(at, line)| {
@@ -87,7 +85,7 @@ impl MainView {
             );
         if !done {
             // Nothing to do about it, so nothing asks for attention.
-            return Some(calm(theme).px(px(20.)).py(px(14.)).child(words).into_any_element());
+            return Some(calm(theme).child(words).into_any_element());
         }
 
         let label = match self.store.read(cx).checking_first() {
@@ -95,7 +93,7 @@ impl MainView {
             false => format!("Clean up {count}…"),
         };
         let button = clean_up_button("review-all", label, theme)
-            .when(narrow, |button| button.h(px(36.)).px(px(16.)).rounded(px(12.)))
+            .when(narrow, |button| button.h(CONTROL).px(SPACE_16))
             .aria_description(format!(
                 "Shows the commands that clean up {}",
                 plural(count, "leftover", "leftovers")
@@ -135,13 +133,13 @@ impl MainView {
                 .flex()
                 .map(|card| {
                     if narrow {
-                        card.flex_col().items_start().gap(px(10.)).p(px(16.))
+                        card.flex_col().items_start().gap(SPACE_12).p(size.pad)
                     } else {
-                        card.items_center().gap(px(24.)).px(px(22.)).py(px(if low {
-                            14.
+                        card.items_center().gap(SPACE_24).px(size.pad).py(if low {
+                            SPACE_12
                         } else {
-                            18.
-                        }))
+                            SPACE_16
+                        })
                     }
                 })
                 .rounded(RADIUS_CARD)
@@ -163,11 +161,11 @@ impl MainView {
 fn looking(about: SharedString, theme: &Theme) -> AnyElement {
     let title = headline("Looking through your projects".into(), theme);
     let title = title.text_size(px(18.)).line_height(px(24.));
-    let about = paragraph(about, theme).mt(px(3.));
-    calm(theme).px(px(20.)).py(px(14.)).child(title).child(about).into_any_element()
+    let about = paragraph(about, theme).mt(SPACE_4);
+    calm(theme).child(title).child(about).into_any_element()
 }
 
 /// The banner when nothing asks to be done.
 fn calm(theme: &Theme) -> Div {
-    div().w_full().rounded(RADIUS_CARD).bg(theme.card).shadow(theme.soft_shadow())
+    art::card(theme).w_full().p(theme.size.pad)
 }

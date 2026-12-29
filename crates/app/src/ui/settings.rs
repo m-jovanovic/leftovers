@@ -10,13 +10,20 @@ use super::{
     MainView, art,
     assets::Icon,
     controls::{
-        Scroll, icon_button, named, reveal, ring, scrollbar, section_title, soft_button, tip,
+        Scroll, block, icon_button, named, notice, reveal, ring, scrollbar, section_title,
+        soft_button, tip,
     },
     keys::{Down, Left, Right, Up},
     text::visible,
-    theme::{RADIUS, Theme},
+    theme::{
+        CONTROL, ICON_ROOM, LINE_ROOM, RADIUS, SPACE_4, SPACE_8, SPACE_12, SPACE_16, SPACE_20,
+        Theme,
+    },
 };
 use crate::{appearance::Appearance, format::hours, settings::Settings};
+
+/// How wide a switch is.
+const SWITCH: gpui::Pixels = px(46.);
 
 impl MainView {
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -85,14 +92,14 @@ impl MainView {
                 sections.push(self.limits(&settings, theme, cx));
                 sections.push(self.network(&settings, theme, cx));
                 sections.push(
-                    div().px(px(6.)).text_color(theme.ink_soft).child(
+                    div().px(theme.size.pad).text_color(theme.ink_soft).child(
                         "Changes are saved as you make them. None of them removes anything.",
                     ),
                 );
             }
         }
 
-        let gutter = theme.size.gutter;
+        let (gutter, edge) = (theme.size.gutter, theme.size.edge());
         let content = div()
             .id("settings-scroll")
             .flex_1()
@@ -103,21 +110,16 @@ impl MainView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(20.))
+                    .gap(SPACE_20)
                     .px(gutter)
-                    .pt(px(4.))
-                    .pb(px(16.))
+                    .pt(SPACE_4)
+                    .pb(SPACE_16)
                     .children(error.map(|error| {
                         let error = visible(&error);
-                        div()
+                        notice([theme.alarm_ground, theme.alarm])
                             .id("settings-error")
                             .role(Role::Alert)
                             .aria_label(error.clone())
-                            .px(px(14.))
-                            .py(px(10.))
-                            .rounded(px(14.))
-                            .bg(theme.alarm_ground)
-                            .text_color(theme.alarm)
                             .child(error)
                     }))
                     .children(sections),
@@ -130,9 +132,9 @@ impl MainView {
                     .flex_none()
                     .items_center()
                     .justify_between()
-                    .px(gutter)
-                    .pt(px(18.))
-                    .pb(px(10.))
+                    .px(edge)
+                    .pt(SPACE_20)
+                    .pb(SPACE_12)
                     .child(
                         div()
                             .font_weight(FontWeight::BOLD)
@@ -149,7 +151,7 @@ impl MainView {
                             theme.ground,
                         )
                         .track_focus(&close)
-                        .mr(px(-6.))
+                        .mr(-ICON_ROOM)
                         .on_click(
                             cx.listener(|this, _, window, cx| this.close_settings(window, cx)),
                         ),
@@ -163,7 +165,7 @@ impl MainView {
                     .flex_1()
                     .min_h_0()
                     // Clear of the round corners.
-                    .mb(px(10.))
+                    .mb(SPACE_12)
                     .child(content)
                     .child(scrollbar(Scroll::Area(self.sheet.scroll.clone()), grab, theme)),
             );
@@ -180,21 +182,13 @@ impl MainView {
                 let shown = visible(&root.to_string_lossy());
                 let focus = self.handle(format!("remove-root:{shown}"), cx);
                 let (path, add) = (root.clone(), add.clone());
-                div()
+                block(theme)
                     .id(("root", at))
                     .role(Role::ListItem)
                     .aria_label(shown.clone())
-                    .flex()
-                    .items_start()
-                    .gap(px(8.))
-                    .pl(px(12.))
-                    .pr(px(4.))
-                    .py(px(4.))
-                    .rounded(RADIUS)
-                    .bg(theme.ground)
                     .child(
                         super::controls::code_path(&root.to_string_lossy())
-                            .py(px(5.))
+                            .py(LINE_ROOM)
                             .min_w_0()
                             .flex_1(),
                     )
@@ -207,9 +201,7 @@ impl MainView {
                             theme.ground,
                         )
                         .aria_label(format!("Stop looking in {shown}"))
-                        .rounded(px(9.))
                         .track_focus(&focus)
-                        .relative()
                         .tooltip(tip("Stop looking here"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             // The button goes away with its row, so the focus moves on first.
@@ -226,7 +218,7 @@ impl MainView {
             div()
                 .child(if folders.is_empty() {
                     div()
-                        .mb(px(12.))
+                        .mb(SPACE_12)
                         .text_color(theme.ink_soft)
                         .child("None yet, so only running processes and containers are listed.")
                         .into_any_element()
@@ -237,8 +229,8 @@ impl MainView {
                         .aria_label("Folders to look in")
                         .flex()
                         .flex_col()
-                        .gap(px(6.))
-                        .mb(px(12.))
+                        .gap(SPACE_8)
+                        .mb(SPACE_12)
                         .children(folders)
                         .into_any_element()
                 })
@@ -287,7 +279,7 @@ impl MainView {
                     theme,
                     cx,
                 ))
-                .child(div().h(px(16.)))
+                .child(div().h(SPACE_16))
                 .child(self.choices(
                     "An abandoned process that has been running for",
                     times(&[6, 24, 72, 168], settings.process_age_hours),
@@ -338,16 +330,19 @@ impl MainView {
                     // One stop for Tab; the arrow keys choose.
                     .track_focus(&handle.clone().tab_stop(on))
                     .relative()
-                    .px(px(13.))
-                    .py(px(7.))
+                    .flex()
+                    .items_center()
+                    .h(CONTROL)
+                    .px(SPACE_12)
                     .rounded(RADIUS)
+                    .cursor_pointer()
                     .bg(theme.ground)
                     .font_weight(FontWeight::MEDIUM)
                     .map(|option| {
                         if on {
                             option
                                 .bg(theme.ink)
-                                .text_color(theme.card)
+                                .text_color(theme.ground)
                                 .font_weight(FontWeight::SEMIBOLD)
                         } else {
                             option.hover(move |style| style.bg(press))
@@ -374,8 +369,8 @@ impl MainView {
             .on_action(cx.listener(move |this, _: &Up, window, cx| up(this, window, cx)))
             .on_action(cx.listener(move |this, _: &Right, window, cx| right(this, window, cx)))
             .on_action(cx.listener(move |this, _: &Down, window, cx| down(this, window, cx)))
-            .child(div().mb(px(9.)).font_weight(FontWeight::MEDIUM).child(legend))
-            .child(div().flex().flex_wrap().gap(px(6.)).children(options))
+            .child(div().mb(SPACE_8).font_weight(FontWeight::MEDIUM).child(legend))
+            .child(div().flex().flex_wrap().gap(SPACE_8).children(options))
     }
 
     fn network(&mut self, settings: &Settings, theme: &Theme, cx: &mut Context<Self>) -> Div {
@@ -397,7 +392,7 @@ impl MainView {
             theme,
             cx,
         );
-        let both = div().flex().flex_col().gap(px(18.)).child(updates).child(github).child(
+        let both = div().flex().flex_col().gap(SPACE_20).child(updates).child(github).child(
             div()
                 .text_color(theme.ink_soft)
                 .child("With both off, Leftovers never uses the network."),
@@ -430,10 +425,11 @@ impl MainView {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(16.))
-                    .p(px(6.))
-                    .m(px(-6.))
+                    .gap(SPACE_16)
+                    .p(SPACE_8)
+                    .m(-SPACE_8)
                     .rounded(RADIUS)
+                    .cursor_pointer()
                     .focus_visible(ring(theme, theme.card))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.save(|settings| set(settings, !on), cx)
@@ -443,9 +439,9 @@ impl MainView {
                         div()
                             .flex()
                             .flex_none()
-                            .w(px(46.))
+                            .w(SWITCH)
                             .h(px(28.))
-                            .p(px(4.))
+                            .p(SPACE_4)
                             .border_1()
                             .rounded_full()
                             .map(|track| {
@@ -463,7 +459,7 @@ impl MainView {
                     )
                     .child(self.reveal_in_sheet(&focus)),
             )
-            .child(div().mt(px(8.)).pr(px(54.)).text_color(theme.ink_soft).child(about))
+            .child(div().mt(SPACE_8).pr(SWITCH + SPACE_8).text_color(theme.ink_soft).child(about))
     }
 }
 
@@ -479,6 +475,6 @@ fn times(usual: &[u32], stored: u32) -> Vec<(u32, SharedString)> {
 /// A heading, and a card for what belongs to it.
 fn section(title: &'static str, theme: &Theme, content: impl IntoElement) -> Div {
     div()
-        .child(section_title(title).px(px(6.)).mb(px(7.)))
-        .child(art::card(theme).p(px(16.)).child(content))
+        .child(section_title(title).px(theme.size.pad).mb(SPACE_8))
+        .child(art::card(theme).p(theme.size.pad).child(content))
 }
