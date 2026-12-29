@@ -413,11 +413,11 @@ fn ticked_rows_are_reviewed_and_handed_off(cx: &mut TestAppContext) {
     assert_eq!(ticked(cx), 0);
 }
 
-/// Every distance and corner comes from `theme.rs`, so that what belongs
+/// Every distance, corner and text size comes from `theme.rs`, so that what belongs
 /// together stays the same everywhere.
 #[test]
-fn distances_come_from_the_theme() {
-    const SETS: [&str; 24] = [
+fn distances_and_sizes_come_from_the_theme() {
+    const SETS: [&str; 25] = [
         "p",
         "px",
         "py",
@@ -442,6 +442,7 @@ fn distances_come_from_the_theme() {
         "rounded_r",
         "border",
         "scroll_m",
+        "text_size",
     ];
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src/ui");
     let mut own = Vec::new();
@@ -464,5 +465,5 @@ fn distances_come_from_the_theme() {
             }
         }
     }
-    assert!(own.is_empty(), "use SPACE_… or RADIUS_… from theme.rs:\n{}", own.join("\n"));
+    assert!(own.is_empty(), "use SPACE_…, RADIUS_… or SIZE_… from theme.rs:\n{}", own.join("\n"));
 }

@@ -24,8 +24,8 @@ use super::{
     row::{self, Joined},
     text::visible,
     theme::{
-        CARD_INSET, RADIUS, RADIUS_CARD, RADIUS_SMALL, SIZE_BODY, SIZE_PROJECT, SIZE_SMALL,
-        SPACE_4, SPACE_8, SPACE_12, TILE, Theme,
+        CARD_INSET, LINE_PROJECT, RADIUS, RADIUS_CARD, RADIUS_SMALL, SIZE_BODY, SIZE_PROJECT,
+        SIZE_SMALL, SPACE_4, SPACE_8, SPACE_12, TILE, Theme,
     },
 };
 use crate::{
@@ -653,7 +653,7 @@ impl MainView {
             .pl(theme.size.edge() - SPACE_8)
             .pr(theme.size.edge())
             .whitespace_nowrap()
-            .line_height(px(24.));
+            .line_height(LINE_PROJECT);
         if !folded {
             let words = if selected == group.items.len() { "Select none" } else { "Select all" };
             let select = quiet(("select-all", at), words, theme)

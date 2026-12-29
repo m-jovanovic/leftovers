@@ -19,8 +19,9 @@ use super::{
     long_list::LongList,
     text,
     theme::{
-        CODE, CONTROL, CONTROL_SMALL, ICON, ICON_ROOM, RADIUS, RADIUS_MARK, RADIUS_SMALL,
-        SIZE_PROJECT, SIZE_SMALL, SPACE_4, SPACE_8, SPACE_12, SPACE_16, SPACE_20, TEXT, Theme,
+        CODE, CONTROL, CONTROL_SMALL, ICON, ICON_ROOM, LINE_PROJECT, RADIUS, RADIUS_MARK,
+        RADIUS_SMALL, SIZE_NAME, SIZE_PROJECT, SIZE_SMALL, SPACE_4, SPACE_8, SPACE_12, SPACE_16,
+        SPACE_20, TEXT, Theme,
     },
 };
 
@@ -465,7 +466,7 @@ pub fn clean_up_button(
         .px(SPACE_20)
         .bg(ink)
         .text_color(gpui::white())
-        .text_size(px(14.5))
+        .text_size(SIZE_NAME)
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .hover(move |style| style.bg(lit))
         .focus_visible(move |style| style.shadow(rings))
@@ -521,6 +522,6 @@ pub fn section_title(title: &'static str) -> Stateful<Div> {
         .aria_label(title)
         .font_weight(FontWeight::BOLD)
         .text_size(SIZE_PROJECT)
-        .line_height(px(22.))
+        .line_height(LINE_PROJECT)
         .child(title)
 }

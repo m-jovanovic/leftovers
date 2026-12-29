@@ -16,8 +16,8 @@ use super::{
     keys::{Down, Left, Right, Up},
     text::visible,
     theme::{
-        CONTROL, ICON_ROOM, LINE_ROOM, RADIUS, SPACE_4, SPACE_8, SPACE_12, SPACE_16, SPACE_20,
-        Theme,
+        CONTROL, ICON_ROOM, LINE_ROOM, LINE_SHEET, RADIUS, SIZE_SHEET, SPACE_4, SPACE_8, SPACE_12,
+        SPACE_16, SPACE_20, Theme,
     },
 };
 use crate::{appearance::Appearance, format::hours, settings::Settings};
@@ -138,8 +138,8 @@ impl MainView {
                     .child(
                         div()
                             .font_weight(FontWeight::BOLD)
-                            .text_size(px(23.))
-                            .line_height(px(30.))
+                            .text_size(SIZE_SHEET)
+                            .line_height(LINE_SHEET)
                             .child("Settings"),
                     )
                     .child(

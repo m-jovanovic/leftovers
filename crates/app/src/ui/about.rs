@@ -8,7 +8,10 @@ use super::{
     cleanup::beside,
     controls::{icon_button, soft_button},
     text::visible,
-    theme::{RADIUS_SHEET, SIZE_SMALL, SPACE_4, SPACE_8, SPACE_12, SPACE_16, SPACE_24, Theme},
+    theme::{
+        LINE_TITLE, RADIUS_SHEET, SIZE_SMALL, SIZE_TITLE, SPACE_4, SPACE_8, SPACE_12, SPACE_16,
+        SPACE_24, Theme,
+    },
 };
 use crate::{
     store::{Check, Store},
@@ -76,8 +79,8 @@ impl MainView {
             .child(
                 div()
                     .mt(SPACE_12)
-                    .text_size(px(20.))
-                    .line_height(px(26.))
+                    .text_size(SIZE_TITLE)
+                    .line_height(LINE_TITLE)
                     .font_weight(FontWeight::BOLD)
                     .child(title),
             )

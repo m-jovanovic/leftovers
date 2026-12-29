@@ -21,7 +21,7 @@ A free, open source tray app that shows what coding agents (Claude Code, Codex, 
 | `crates/scanner/src/cleanup.rs` | Turns findings into exact commands and runs them once the person agrees. |
 | `crates/app` | The tray app, all Rust. The window is drawn with [GPUI](https://gpui.rs). |
 | `crates/app/src/store.rs` | The app's state. `ui/` draws it, `tray/` and `window.rs` keep it alive. |
-| `crates/app/src/ui/theme.rs` | The design system: its rules, colours, text sizes, distances, corners and control heights. Read the notes at its top before you change how something looks. A test refuses distances and corners that are not from it. |
+| `crates/app/src/ui/theme.rs` | The design system: its rules, colours, text sizes, distances, corners and control heights. Read the notes at its top before you change how something looks. A test refuses distances, corners and text sizes that are not from it. |
 | `crates/app/src/saved.rs` | The last results, kept in one file so that the window has something to show at once. |
 | `crates/app/src/appearance.rs` | Light, dark or like the system, also for the title bar that the system draws. |
 | `crates/app/src/update.rs` | Asks for the latest version, and runs the install script when the person presses "Update and restart". |

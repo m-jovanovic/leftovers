@@ -1,12 +1,12 @@
 //! What the person got back, once the commands have run. Only what is known to
 //! be gone counts, and disk space only as far as it was measured.
 
-use gpui::{FontWeight, Role, div, prelude::*, px};
+use gpui::{FontWeight, Role, div, prelude::*};
 
 use super::{
     art,
     row::look,
-    theme::{SIZE_SMALL, SPACE_8, SPACE_12, Theme},
+    theme::{LINE_HEADLINE, SIZE_HEADLINE, SIZE_SMALL, SPACE_8, SPACE_12, Theme},
 };
 use crate::{format::bytes, items::Sort, store::Frees};
 
@@ -104,8 +104,8 @@ fn card(ix: usize, win: &Win, theme: &Theme) -> impl IntoElement + use<> {
                 .justify_between()
                 .mb(SPACE_8)
                 .font_weight(FontWeight::BOLD)
-                .text_size(px(30.))
-                .line_height(px(38.))
+                .text_size(SIZE_HEADLINE)
+                .line_height(LINE_HEADLINE)
                 .whitespace_nowrap()
                 .child(win.number.clone())
                 .child(art::tile(shape, colors)),

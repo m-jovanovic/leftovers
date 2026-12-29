@@ -21,6 +21,8 @@
 //! - **Corners share a middle.** The corner of what is outside is the corner of
 //!   what is inside plus the room between them: 8 in 12 in 16 with 4 around
 //!   each, and 12 in 20 with 8 around.
+//! - **Seven sizes of text.** What has the same rank has the same size: `SIZE_…`
+//!   says what each is for. Nothing is smaller than 12.
 //! - **Three heights.** Controls are 36 high, 32 in menus and narrow windows,
 //!   and 28 inside another control or a row. Only the banner's is higher.
 //! - **A shadow or a line, for a reason.** What lies on the ground has the one
@@ -32,7 +34,7 @@
 //! - **What can be pressed looks like it.** The mouse becomes a hand over
 //!   everything that does something, and over nothing else.
 //!
-//! A test in `ui/tests.rs` refuses distances and corners that are not from here.
+//! A test in `ui/tests.rs` refuses distances, corners and text sizes that are not from here.
 
 use gpui::{App, BoxShadow, Hsla, Pixels, Window, px, rgb, rgba};
 
@@ -42,10 +44,23 @@ use crate::appearance;
 pub const TEXT: &str = "Leftovers Onest";
 pub const CODE: &str = "Leftovers Spline Sans Mono";
 
-pub const SIZE_LABEL: Pixels = px(11.);
 pub const SIZE_SMALL: Pixels = px(12.);
 pub const SIZE_BODY: Pixels = px(13.);
+/// The name of a thing, and the button on the banner.
+pub const SIZE_NAME: Pixels = px(14.);
+/// Projects, and the parts of a sheet.
 pub const SIZE_PROJECT: Pixels = px(16.);
+/// What a screen says when it asks for nothing, and headlines in a narrow window.
+pub const SIZE_TITLE: Pixels = px(20.);
+/// The heading of a sheet.
+pub const SIZE_SHEET: Pixels = px(24.);
+/// Headlines and large numbers.
+pub const SIZE_HEADLINE: Pixels = px(28.);
+/// Line heights of the last four.
+pub const LINE_PROJECT: Pixels = px(24.);
+pub const LINE_TITLE: Pixels = px(26.);
+pub const LINE_SHEET: Pixels = px(30.);
+pub const LINE_HEADLINE: Pixels = px(34.);
 pub const LINE: Pixels = px(18.);
 
 /// Half a step, for lines of text that belong together.
@@ -154,16 +169,16 @@ impl Sizes {
                 width,
                 gutter: SPACE_12,
                 pad: SPACE_12,
-                headline: px(21.),
-                headline_line: px(27.),
+                headline: SIZE_TITLE,
+                headline_line: LINE_TITLE,
             }
         } else {
             Self {
                 width,
                 gutter: SPACE_20,
                 pad: SPACE_16,
-                headline: px(27.),
-                headline_line: px(33.),
+                headline: SIZE_HEADLINE,
+                headline_line: LINE_HEADLINE,
             }
         }
     }

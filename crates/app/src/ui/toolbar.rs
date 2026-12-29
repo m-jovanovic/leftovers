@@ -256,7 +256,7 @@ impl MainView {
                     .rounded(RADIUS_MARK)
                     .bg(theme.press)
                     .font_family(CODE)
-                    .text_size(px(11.))
+                    .text_size(SIZE_SMALL)
                     .line_height(px(18.))
                     .text_color(theme.ink_soft)
                     .child("/")

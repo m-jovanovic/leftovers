@@ -6,7 +6,7 @@ use super::{
     MainView,
     controls::{Scroll, link, scrollbar},
     text::visible,
-    theme::{SIZE_LABEL, SPACE_2, SPACE_4, SPACE_8, SPACE_16, Theme},
+    theme::{SIZE_SMALL, SPACE_2, SPACE_4, SPACE_8, SPACE_16, Theme},
 };
 use crate::{
     format::{plural, time_ago},
@@ -42,7 +42,7 @@ impl MainView {
         });
         div()
             .flex_none()
-            .text_size(SIZE_LABEL)
+            .text_size(SIZE_SMALL)
             .when(open, |footer| {
                 footer.child(
                     div()

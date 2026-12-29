@@ -19,7 +19,7 @@ use super::{
     shapes::Unfold,
     text::visible,
     theme::{
-        CARD_INSET, CONTROL_SMALL, ICON_TILE, RADIUS, RADIUS_SMALL, SIZE_BODY, SIZE_LABEL,
+        CARD_INSET, CONTROL_SMALL, ICON_TILE, RADIUS, RADIUS_SMALL, SIZE_BODY, SIZE_NAME,
         SIZE_SMALL, SPACE_2, SPACE_8, SPACE_12, TILE, Theme,
     },
 };
@@ -349,7 +349,7 @@ fn face<T: ParentElement>(row: T, item: &Item, now: i64, alive: bool, theme: &Th
                 .child(
                     div()
                         .min_w_0()
-                        .text_size(px(14.))
+                        .text_size(SIZE_NAME)
                         .font_weight(FontWeight::SEMIBOLD)
                         .truncate()
                         .child(name),
@@ -425,9 +425,9 @@ fn pill(item: &Item, now: i64, alive: bool, theme: &Theme) -> impl IntoElement +
         .gap(SPACE_8)
         .map(|pill| {
             if narrow {
-                pill.h(px(22.)).px(SPACE_8).text_size(SIZE_LABEL)
+                pill.h(px(22.)).px(SPACE_8).text_size(SIZE_SMALL)
             } else {
-                pill.h(CONTROL_SMALL).w(px(144.)).px(SPACE_12).text_size(px(12.5))
+                pill.h(CONTROL_SMALL).w(px(144.)).px(SPACE_12).text_size(SIZE_SMALL)
             }
         })
         .rounded_full()

@@ -21,8 +21,9 @@ use super::{
     result,
     text::visible,
     theme::{
-        CODE, CONTROL_SMALL, ICON_TILE, LINE, RADIUS, RADIUS_SHEET, RADIUS_SMALL, SIZE_LABEL,
-        SIZE_SMALL, SPACE_4, SPACE_8, SPACE_12, SPACE_16, SPACE_20, TILE, Theme,
+        CODE, CONTROL_SMALL, ICON_TILE, LINE, LINE_SHEET, LINE_TITLE, RADIUS, RADIUS_SHEET,
+        RADIUS_SMALL, SIZE_NAME, SIZE_SHEET, SIZE_SMALL, SIZE_TITLE, SPACE_4, SPACE_8, SPACE_12,
+        SPACE_16, SPACE_20, TILE, Theme,
     },
 };
 use crate::{
@@ -33,8 +34,6 @@ use crate::{
 /// As wide as the sheet gets, with the margin around it.
 const WIDTH: f32 = 640.;
 const MARGIN: f32 = 12.;
-const TITLE: Pixels = px(24.);
-const SIZE_NAME: Pixels = px(14.);
 
 /// A tile pops when its plan is done.
 const POP: Duration = Duration::from_millis(320);
@@ -105,8 +104,8 @@ impl Part {
         let run = match self {
             Self::Plan(at) => &cleanup.plans[at],
             Self::GotBack { .. } => return px(230.),
-            Self::WhatRan => return px(42.),
-            Self::Skipped(at) => return px(if at == 0 { 102. } else { 52. }),
+            Self::WhatRan => return px(44.),
+            Self::Skipped(at) => return px(if at == 0 { 104. } else { 52. }),
             Self::Room => return SPACE_8,
         };
         let inner = f32::from(room - theme.size.edge() * 2.);
@@ -345,8 +344,8 @@ impl MainView {
                     .aria_level(2)
                     .aria_label(title.clone())
                     .font_weight(FontWeight::BOLD)
-                    .text_size(if theme.size.narrow() { px(21.) } else { TITLE })
-                    .line_height(px(if theme.size.narrow() { 27. } else { 30. }))
+                    .text_size(if theme.size.narrow() { SIZE_TITLE } else { SIZE_SHEET })
+                    .line_height(if theme.size.narrow() { LINE_TITLE } else { LINE_SHEET })
                     .child(title.clone()),
             )
             .child(
@@ -894,7 +893,7 @@ fn steps(
                         .w(px(36.))
                         .h(LINE)
                         .font_family(CODE)
-                        .text_size(SIZE_LABEL)
+                        .text_size(SIZE_SMALL)
                         .text_color(theme.ink_soft)
                         .child(mark),
                 )

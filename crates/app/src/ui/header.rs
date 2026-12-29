@@ -11,7 +11,10 @@ use super::{
     controls::{CHECKING, clean_up_button},
     empty::{headline, paragraph},
     shapes,
-    theme::{CONTROL, RADIUS_CARD, SPACE_4, SPACE_12, SPACE_16, SPACE_24, Theme},
+    theme::{
+        CONTROL, LINE, LINE_TITLE, RADIUS_CARD, SIZE_NAME, SIZE_SMALL, SIZE_TITLE, SPACE_4,
+        SPACE_12, SPACE_16, SPACE_24, Theme,
+    },
 };
 use crate::format::plural;
 
@@ -61,7 +64,7 @@ impl MainView {
             .min_w_0()
             .child(
                 headline(sentence.into(), theme)
-                    .when(!done, |text| text.text_size(px(18.)).line_height(px(24.))),
+                    .when(!done, |text| text.text_size(SIZE_TITLE).line_height(LINE_TITLE)),
             )
             .child(
                 div()
@@ -73,11 +76,14 @@ impl MainView {
                     .children(summary.shown.iter().enumerate().take(if low { 1 } else { 2 }).map(
                         |(at, line)| {
                             // The second one is only there for who wants to know.
-                            let (text, height) =
-                                if at == 0 && !narrow { (14., 20.) } else { (12.5, 18.) };
+                            let (text, height) = if at == 0 && !narrow {
+                                (SIZE_NAME, px(20.))
+                            } else {
+                                (SIZE_SMALL, LINE)
+                            };
                             div()
-                                .text_size(px(text))
-                                .line_height(px(height))
+                                .text_size(text)
+                                .line_height(height)
                                 .opacity(if at == 0 { 0.85 } else { 0.72 })
                                 .child(line.clone())
                         },
@@ -160,7 +166,7 @@ impl MainView {
 /// The banner while the first list fills in.
 fn looking(about: SharedString, theme: &Theme) -> AnyElement {
     let title = headline("Looking through your projects".into(), theme);
-    let title = title.text_size(px(18.)).line_height(px(24.));
+    let title = title.text_size(SIZE_TITLE).line_height(LINE_TITLE);
     let about = paragraph(about, theme).mt(SPACE_4);
     calm(theme).child(title).child(about).into_any_element()
 }
