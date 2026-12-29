@@ -310,9 +310,7 @@ impl MainView {
             .hover(move |style| style.bg(press))
             .focus_visible(ring(theme, theme.ground))
             .on_click(cx.listener(move |this, _, _, cx| this.copy(name.clone(), raw.clone(), cx)))
-            .child(
-                icon(if copied { Icon::Check } else { Icon::Copy }, theme.ink_soft).size(px(14.)),
-            )
+            .child(icon(if copied { Icon::Check } else { Icon::Copy }, theme.ink_soft))
             .child(in_view(&focus));
         div().child(term(fact.term, theme).mb(SPACE_4)).child(
             block(theme)

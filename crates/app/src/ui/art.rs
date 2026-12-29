@@ -11,7 +11,7 @@ use super::{
     assets::Icon,
     controls::icon,
     motion,
-    theme::{RADIUS, RADIUS_CARD, TILE, Theme},
+    theme::{ICON_TILE, RADIUS, RADIUS_CARD, TILE, Theme},
 };
 
 /// Around the card whose commands are running.
@@ -26,7 +26,7 @@ pub fn card(theme: &Theme) -> Div {
 
 /// The coloured square that says what something is.
 pub fn tile(shape: Icon, [ground, ink]: [Hsla; 2]) -> Div {
-    tile_around(icon(shape, ink).size(px(18.))).bg(ground)
+    tile_around(icon(shape, ink).size(ICON_TILE)).bg(ground)
 }
 
 pub fn tile_around(what: impl IntoElement) -> Div {
@@ -49,7 +49,7 @@ pub fn tick(t: f32, theme: &Theme) -> Div {
     let t = motion::land(t).max(0.);
     let [ink, ground] = theme.worktree;
     let ink = if theme.is_dark() { ink } else { gpui::white() };
-    let mark = tile_around(icon(Icon::Check, ink).size(px(20. * t)));
+    let mark = tile_around(icon(Icon::Check, ink).size(ICON_TILE * t));
     tile_around(mark.size(TILE * t).rounded(RADIUS * t).bg(ground))
 }
 

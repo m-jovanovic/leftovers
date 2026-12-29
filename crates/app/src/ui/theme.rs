@@ -26,6 +26,9 @@
 //! - **A shadow or a line, for a reason.** What lies on the ground has the one
 //!   soft shadow. A button on a card has a line instead. Nothing else has a
 //!   border, but for boxes to tick.
+//! - **One sign, one meaning.** A cross closes or takes away. What failed has a
+//!   red triangle, and what to know first a yellow one. Icons are 16 wide, or 20
+//!   on a tile, drawn with one thickness and round ends.
 //! - **What can be pressed looks like it.** The mouse becomes a hand over
 //!   everything that does something, and over nothing else.
 //!
@@ -64,6 +67,11 @@ pub const RADIUS: Pixels = px(12.);
 pub const RADIUS_CARD: Pixels = px(16.);
 /// Of what floats over everything: sheets and the bar with what is selected.
 pub const RADIUS_SHEET: Pixels = px(20.);
+
+/// Icons in buttons and beside words.
+pub const ICON: Pixels = px(16.);
+/// Icons on a tile.
+pub const ICON_TILE: Pixels = px(20.);
 
 /// Heights of buttons and fields.
 pub const CONTROL: Pixels = px(36.);

@@ -19,8 +19,8 @@ use super::{
     shapes::Unfold,
     text::visible,
     theme::{
-        CARD_INSET, CONTROL_SMALL, RADIUS, RADIUS_SMALL, SIZE_BODY, SIZE_LABEL, SIZE_SMALL,
-        SPACE_2, SPACE_8, SPACE_12, TILE, Theme,
+        CARD_INSET, CONTROL_SMALL, ICON_TILE, RADIUS, RADIUS_SMALL, SIZE_BODY, SIZE_LABEL,
+        SIZE_SMALL, SPACE_2, SPACE_8, SPACE_12, TILE, Theme,
     },
 };
 use crate::{
@@ -269,7 +269,7 @@ fn tile(item: &Item, selected: bool, near: bool, theme: &Theme) -> gpui::Statefu
                 // What a click would do.
                 tick_box(false, ink, theme).into_any_element()
             } else {
-                icon(shape, ink).size(px(19.)).into_any_element()
+                icon(shape, ink).size(ICON_TILE).into_any_element()
             })
         })
         .child(div().absolute().flex().items_center().justify_center().bg(tick_ground).with_spring(
@@ -285,7 +285,7 @@ fn tile(item: &Item, selected: bool, near: bool, theme: &Theme) -> gpui::Statefu
                     .rounded(RADIUS * pop.clamp(0., 1.))
                     .opacity(shown)
                     .child(
-                        icon(Icon::Check, tick).size(px(20.)).with_transformation(
+                        icon(Icon::Check, tick).size(ICON_TILE).with_transformation(
                             Transformation::scale(size(pop.max(0.), pop.max(0.))),
                         ),
                     )

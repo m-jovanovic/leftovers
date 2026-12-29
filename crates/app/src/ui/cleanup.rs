@@ -21,8 +21,8 @@ use super::{
     result,
     text::visible,
     theme::{
-        CODE, CONTROL_SMALL, LINE, RADIUS, RADIUS_SHEET, RADIUS_SMALL, SIZE_LABEL, SIZE_SMALL,
-        SPACE_4, SPACE_8, SPACE_12, SPACE_16, SPACE_20, TILE, Theme,
+        CODE, CONTROL_SMALL, ICON_TILE, LINE, RADIUS, RADIUS_SHEET, RADIUS_SMALL, SIZE_LABEL,
+        SIZE_SMALL, SPACE_4, SPACE_8, SPACE_12, SPACE_16, SPACE_20, TILE, Theme,
     },
 };
 use crate::{
@@ -567,9 +567,9 @@ impl MainView {
                 art::tick(progress(ended, POP, window, cx), theme).into_any_element()
             }
             Some(Err(_)) => {
-                art::tile(Icon::Close, [theme.alarm_ground, theme.alarm]).into_any_element()
+                art::tile(Icon::Warning, [theme.alarm_ground, theme.alarm]).into_any_element()
             }
-            None if current => art::tile_around(busy_icon(theme.done_ink, cx).size(px(18.)))
+            None if current => art::tile_around(busy_icon(theme.done_ink, cx).size(ICON_TILE))
                 .bg(theme.done)
                 .into_any_element(),
             None => art::tile(shape, colors).into_any_element(),
@@ -867,7 +867,7 @@ fn steps(
             let (mark, state) = if done {
                 (icon(Icon::Check, theme.ink_soft).into_any_element(), ", done")
             } else if failed && ix == entry.run.done {
-                (icon(Icon::Close, theme.alarm).into_any_element(), ", did not finish")
+                (icon(Icon::Warning, theme.alarm).into_any_element(), ", did not finish")
             } else if entry.current && ix == entry.run.done {
                 (busy_icon(theme.ink, cx).into_any_element(), ", running")
             } else if entry.left_out {

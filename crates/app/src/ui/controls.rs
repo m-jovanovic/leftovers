@@ -19,13 +19,13 @@ use super::{
     long_list::LongList,
     text,
     theme::{
-        CODE, CONTROL, CONTROL_SMALL, ICON_ROOM, RADIUS, RADIUS_MARK, RADIUS_SMALL, SIZE_PROJECT,
-        SIZE_SMALL, SPACE_4, SPACE_8, SPACE_12, SPACE_16, SPACE_20, TEXT, Theme,
+        CODE, CONTROL, CONTROL_SMALL, ICON, ICON_ROOM, RADIUS, RADIUS_MARK, RADIUS_SMALL,
+        SIZE_PROJECT, SIZE_SMALL, SPACE_4, SPACE_8, SPACE_12, SPACE_16, SPACE_20, TEXT, Theme,
     },
 };
 
 pub fn icon(icon: Icon, color: Hsla) -> Svg {
-    svg().path(icon.path()).size(px(16.)).flex_none().text_color(color)
+    svg().path(icon.path()).size(ICON).flex_none().text_color(color)
 }
 
 /// Turns while something is going on, unless less motion was asked for.
@@ -180,7 +180,7 @@ pub fn tick_box(on: bool, line: Hsla, theme: &Theme) -> Div {
         .rounded(RADIUS_MARK)
         .map(|tick| {
             if on {
-                tick.bg(ground).border_color(ground).child(icon(Icon::Check, ink).size(px(14.)))
+                tick.bg(ground).border_color(ground).child(icon(Icon::Check, ink))
             } else {
                 tick.bg(theme.field).border_color(line)
             }
